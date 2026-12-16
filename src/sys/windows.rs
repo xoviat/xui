@@ -1,0 +1,617 @@
+//! Win32 implementation of the platform layer.
+
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+use std::ffi::c_void;
+use std::iter;
+use std::rc::Rc;
+use std::sync::OnceLock;
+
+use windows::Win32::Foundation::{COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM};
+use windows::Win32::Graphics::Gdi::{
+    CreateFontIndirectW, GetDC, GetStockObject, GetTextExtentPoint32W, GetTextMetricsW,
+    GetSysColor, ReleaseDC, SelectObject, SetBkMode, SetTextColor, COLOR_WINDOW,
+    COLOR_WINDOWTEXT, DEFAULT_GUI_FONT, HBRUSH, HDC, HFONT, HGDIOBJ, LOGFONTW, TEXTMETRICW,
+    TRANSPARENT,
+};
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::Controls::BCM_GETIDEALSIZE;
+use windows::Win32::UI::HiDpi::{AdjustWindowRectExForDpi, GetDpiForSystem, GetDpiForWindow};
+use windows::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, GetFocus, IsWindowEnabled, SetFocus};
+use windows::Win32::UI::WindowsAndMessaging::*;
+use windows::core::{BOOL, PCWSTR, w};
+
+use super::{Measure, lookup};
+use crate::core::{Core, Kind};
+use crate::error::{Error, Result};
+use crate::geometry::{Rectangle, Size, size_from_96dpi};
+
+const MAIN_WINDOW_CLASS: PCWSTR = w!("XUI_MainWindow_Class");
+const COMPOSITE_CLASS: PCWSTR = w!("XUI_Composite_Class");
+
+/// Default top-level window size, in 1/96 inch units.
+const DEFAULT_WINDOW_SIZE: Size = Size::new(800, 600);
+
+// The form whose dialog keys (Tab, Enter, ...) `IsDialogMessage`
+// translates. Walk tracks this with window groups; with the forms of
+// this stage a single slot suffices.
+thread_local! {
+    static ACTIVE_FORM: Cell<NativeId> = const { Cell::new(0) };
+}
+
+use super::NativeId;
+
+// ---------------------------------------------------------------------------
+// Window classes and fonts
+// ---------------------------------------------------------------------------
+
+fn ensure_window_classes() -> Result<()> {
+    static REGISTERED: OnceLock<()> = OnceLock::new();
+    if REGISTERED.get().is_some() {
+        return Ok(());
+    }
+
+    unsafe {
+        let hinstance = GetModuleHandleW(PCWSTR::null())
+            .map_err(|e| Error::Platform(format!("GetModuleHandleW: {e}")))?;
+
+        let class = WNDCLASSW {
+            style: CS_DBLCLKS,
+            lpfnWndProc: Some(wnd_proc),
+            cbClsExtra: 0,
+            cbWndExtra: 0,
+            hInstance: HINSTANCE(hinstance.0),
+            hIcon: Default::default(),
+            hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
+            // COLOR_WINDOW + 1: ask the system for the default brush.
+            hbrBackground: HBRUSH(((COLOR_WINDOW.0 + 1) as usize) as *mut c_void),
+            lpszMenuName: PCWSTR::null(),
+            lpszClassName: MAIN_WINDOW_CLASS,
+        };
+        let _ = RegisterClassW(&class);
+
+        let composite = WNDCLASSW {
+            lpszClassName: COMPOSITE_CLASS,
+            ..class
+        };
+        let _ = RegisterClassW(&composite);
+    }
+
+    let _ = REGISTERED.set(());
+    Ok(())
+}
+
+fn mul_div(a: i32, b: i32, c: i32) -> i32 {
+    ((i64::from(a) * i64::from(b) + i64::from(c) / 2) / i64::from(c)) as i32
+}
+
+/// The default control font, "MS Shell Dlg 2" at 8 point, as walk's
+/// `defaultFont`. Cached per DPI for the lifetime of the process, like
+/// walk's font cache.
+fn default_font(dpi: u32) -> HFONT {
+    thread_local! {
+        static FONTS: RefCell<HashMap<u32, HFONT>> = RefCell::new(HashMap::new());
+    }
+
+    FONTS.with(|fonts| {
+        if let Some(&font) = fonts.borrow().get(&dpi) {
+            return font;
+        }
+
+        let mut face = [0u16; 32];
+        for (dst, src) in face.iter_mut().zip("MS Shell Dlg 2".encode_utf16()) {
+            *dst = src;
+        }
+        let logfont = LOGFONTW {
+            lfHeight: -mul_div(8, dpi as i32, 72),
+            lfWeight: 400, // FW_NORMAL
+            lfFaceName: face,
+            ..Default::default()
+        };
+        let font = unsafe { CreateFontIndirectW(&logfont) };
+        fonts.borrow_mut().insert(dpi, font);
+        font
+    })
+}
+
+/// Gives a newly created control the default font, so that measuring
+/// uses the same font the control draws with.
+fn apply_default_font(id: NativeId) {
+    unsafe {
+        let hwnd = HWND(id as _);
+        let dpi = GetDpiForWindow(hwnd);
+        let dpi = if dpi == 0 { 96 } else { dpi };
+        let font = default_font(dpi);
+        SendMessageW(
+            hwnd,
+            WM_SETFONT,
+            Some(WPARAM(font.0 as usize)),
+            Some(LPARAM(1)), // redraw
+        );
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Message dispatch. Native messages are translated into portable
+// notifications here; walk does the same in each widget's WndProc.
+// ---------------------------------------------------------------------------
+
+unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    // Notifications from child controls go to the control that sent
+    // them, as in walk's ContainerBase.WndProc.
+    if msg == WM_COMMAND
+        && lp.0 != 0
+        && let Some(core) = lookup(lp.0 as NativeId)
+    {
+        let code = ((wp.0 >> 16) & 0xffff) as u16; // HIWORD
+        route_command(&core, code);
+        return LRESULT(0);
+    }
+
+    if let Some(core) = lookup(hwnd.0 as NativeId)
+        && let Some(result) = dispatch(&core, msg, wp.0, lp.0)
+    {
+        return LRESULT(result);
+    }
+
+    unsafe { DefWindowProcW(hwnd, msg, wp, lp) }
+}
+
+/// Translates a control notification code into a portable event.
+fn route_command(core: &Core, code: u16) {
+    // BN_CLICKED is 0; only buttons send it.
+    if core.kind == Kind::PushButton && code == 0 {
+        core.raise_clicked();
+    }
+}
+
+fn dispatch(core: &Rc<Core>, msg: u32, wp: usize, lp: isize) -> Option<isize> {
+    if msg == WM_CTLCOLORSTATIC {
+        // Static controls ask their parent for colors: draw the text
+        // transparently over the parent background, like walk does.
+        unsafe {
+            let hdc = HDC(wp as *mut c_void);
+            SetTextColor(hdc, COLORREF(GetSysColor(COLOR_WINDOWTEXT)));
+            SetBkMode(hdc, TRANSPARENT);
+        }
+        // COLOR_WINDOW + 1: the system brush matching the class
+        // background.
+        return Some((COLOR_WINDOW.0 + 1) as isize);
+    }
+
+    if core.kind == Kind::MainWindow {
+        dispatch_form(core, msg, wp, lp)
+    } else {
+        None
+    }
+}
+
+fn dispatch_form(core: &Rc<Core>, msg: u32, wp: usize, lp: isize) -> Option<isize> {
+    match msg {
+        WM_WINDOWPOSCHANGED => {
+            let pos = unsafe { &*(lp as *const WINDOWPOS) };
+            if pos.flags.0 & SWP_SHOWWINDOW.0 != 0 {
+                crate::layout::start_layout(core);
+            }
+            if pos.flags.0 & SWP_NOSIZE.0 == 0 {
+                // Growing the window from inside start_layout sends a
+                // nested message; the guard makes that a no-op.
+                crate::layout::start_layout(core);
+            }
+            None
+        }
+
+        WM_GETMINMAXINFO => {
+            // As in walk: without a layout (or while a layout pass is
+            // running) the minimum size is left to the defaults.
+            if core.in_layout.get() || core.layout.borrow().is_none() {
+                return None;
+            }
+            let client_min = crate::layout::min_client_size(core);
+            let track = outer_size_from_client(core.id, client_min);
+            let mmi = unsafe { &mut *(lp as *mut MINMAXINFO) };
+            mmi.ptMinTrackSize = POINT {
+                x: track.width,
+                y: track.height,
+            };
+            Some(0)
+        }
+
+        WM_COMMAND => {
+            // Menu, accelerator and dialog commands (lParam == 0).
+            // Enter (IDOK) presses the focused push button, as in
+            // walk's dialogs; walk's PushButton.WndProc does this with
+            // a subclass, this achieves the same without one.
+            let low = (wp as u32) & 0xffff;
+            let high = ((wp as u32) >> 16) & 0xffff;
+            if lp == 0 && high == 0 && low == IDOK.0 as u32 {
+                let focus = unsafe { GetFocus() };
+                if let Some(focused) = lookup(focus.0 as NativeId)
+                    && focused.kind == Kind::PushButton
+                {
+                    focused.raise_clicked();
+                    return Some(0);
+                }
+            }
+            None
+        }
+
+        WM_DESTROY => {
+            unsafe { PostQuitMessage(0) };
+            None
+        }
+
+        _ => None,
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The interface used by the portable layer
+// ---------------------------------------------------------------------------
+
+pub(crate) fn create_widget(kind: Kind, parent: Option<NativeId>, title: &str) -> Result<NativeId> {
+    ensure_window_classes()?;
+    let hinstance = unsafe { GetModuleHandleW(PCWSTR::null()) }
+        .map_err(|e| Error::Platform(format!("GetModuleHandleW: {e}")))?;
+
+    let title: Vec<u16> = title.encode_utf16().chain(iter::once(0)).collect();
+    let title = PCWSTR(title.as_ptr());
+
+    unsafe {
+        // BS_PUSHBUTTON is 0, so the push button style needs no bit.
+        let (class, style, exstyle) = match kind {
+            Kind::MainWindow => (MAIN_WINDOW_CLASS, WS_OVERLAPPEDWINDOW, WS_EX_CONTROLPARENT),
+            Kind::Composite => (COMPOSITE_CLASS, WS_CHILD | WS_VISIBLE, WS_EX_CONTROLPARENT),
+            Kind::Label => (w!("STATIC"), WS_CHILD | WS_VISIBLE, Default::default()),
+            Kind::PushButton => (
+                w!("BUTTON"),
+                WS_CHILD | WS_VISIBLE | WS_TABSTOP,
+                Default::default(),
+            ),
+        };
+
+        let hwnd = if kind == Kind::MainWindow {
+            // Position by the system, size at the system DPI; the size
+            // is re-applied below so that it is honored even if the
+            // position is CW_USEDEFAULT.
+            let system_dpi = GetDpiForSystem();
+            let size = size_from_96dpi(DEFAULT_WINDOW_SIZE, system_dpi);
+            let hwnd = CreateWindowExW(
+                exstyle,
+                class,
+                title,
+                style,
+                CW_USEDEFAULT,
+                CW_USEDEFAULT,
+                size.width,
+                size.height,
+                None,
+                None,
+                Some(HINSTANCE(hinstance.0)),
+                None,
+            )
+            .map_err(|e| Error::Platform(format!("CreateWindowExW: {e}")))?;
+
+            let dpi = GetDpiForWindow(hwnd);
+            let dpi = if dpi == 0 { system_dpi } else { dpi };
+            let size = size_from_96dpi(DEFAULT_WINDOW_SIZE, dpi);
+            let _ = SetWindowPos(
+                hwnd,
+                None,
+                0,
+                0,
+                size.width,
+                size.height,
+                SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE,
+            );
+            hwnd
+        } else {
+            let parent = parent
+                .map(|id| HWND(id as *mut c_void))
+                .ok_or_else(|| Error::Invalid("child widget without parent".into()))?;
+            CreateWindowExW(
+                exstyle,
+                class,
+                title,
+                style,
+                0,
+                0,
+                0,
+                0,
+                Some(parent),
+                None,
+                Some(HINSTANCE(hinstance.0)),
+                None,
+            )
+            .map_err(|e| Error::Platform(format!("CreateWindowExW: {e}")))?
+        };
+
+        let id = hwnd.0 as isize;
+        apply_default_font(id);
+        Ok(id)
+    }
+}
+
+pub(crate) fn destroy(id: NativeId) {
+    let hwnd = HWND(id as _);
+    unsafe {
+        if !IsWindow(Some(hwnd)).as_bool() {
+            return;
+        }
+        let _ = DestroyWindow(hwnd);
+    }
+}
+
+pub(crate) fn show(id: NativeId, visible: bool) {
+    let hwnd = HWND(id as _);
+    unsafe {
+        let _ = ShowWindow(hwnd, if visible { SW_SHOW } else { SW_HIDE });
+    }
+}
+
+pub(crate) fn set_enabled(id: NativeId, enabled: bool) {
+    unsafe {
+        let _ = EnableWindow(HWND(id as _), enabled);
+    }
+}
+
+pub(crate) fn set_text(id: NativeId, text: &str) -> Result<()> {
+    set_window_text(id, text)
+}
+
+pub(crate) fn set_title(id: NativeId, title: &str) -> Result<()> {
+    set_window_text(id, title)
+}
+
+fn set_window_text(id: NativeId, text: &str) -> Result<()> {
+    let hwnd = HWND(id as _);
+    let text: Vec<u16> = text.encode_utf16().chain(iter::once(0)).collect();
+    unsafe { SetWindowTextW(hwnd, PCWSTR(text.as_ptr())) }
+        .map_err(|e| Error::Platform(format!("SetWindowTextW: {e}")))
+}
+
+pub(crate) fn get_text(id: NativeId) -> String {
+    let hwnd = HWND(id as _);
+    unsafe {
+        let len = GetWindowTextLengthW(hwnd);
+        if len <= 0 {
+            return String::new();
+        }
+        let mut buf = vec![0u16; len as usize + 1];
+        let copied = GetWindowTextW(hwnd, &mut buf);
+        String::from_utf16_lossy(&buf[..copied as usize])
+    }
+}
+
+pub(crate) fn set_bounds(id: NativeId, bounds: Rectangle) {
+    let hwnd = HWND(id as _);
+    unsafe {
+        let _ = SetWindowPos(
+            hwnd,
+            None,
+            bounds.x,
+            bounds.y,
+            bounds.width,
+            bounds.height,
+            SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_NOZORDER,
+        );
+    }
+}
+
+pub(crate) fn set_size_pixels(id: NativeId, size: Size) {
+    let hwnd = HWND(id as _);
+    unsafe {
+        let _ = SetWindowPos(
+            hwnd,
+            None,
+            0,
+            0,
+            size.width,
+            size.height,
+            SWP_NOMOVE | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_NOZORDER,
+        );
+    }
+}
+
+pub(crate) fn client_size(id: NativeId) -> Size {
+    let hwnd = HWND(id as _);
+    unsafe {
+        let mut rect = RECT::default();
+        if GetClientRect(hwnd, &mut rect).is_err() {
+            return Size::default();
+        }
+        Size::new(rect.right - rect.left, rect.bottom - rect.top)
+    }
+}
+
+pub(crate) fn dpi(id: NativeId) -> u32 {
+    let dpi = unsafe { GetDpiForWindow(HWND(id as _)) };
+    if dpi == 0 {
+        96
+    } else {
+        dpi
+    }
+}
+
+/// The outer size that gives the widget the requested client size.
+pub(crate) fn outer_size_from_client(id: NativeId, client: Size) -> Size {
+    let hwnd = HWND(id as _);
+    unsafe {
+        let style = WINDOW_STYLE(GetWindowLongW(hwnd, GWL_STYLE) as u32);
+        let exstyle = WINDOW_EX_STYLE(GetWindowLongW(hwnd, GWL_EXSTYLE) as u32);
+        let mut rect = RECT {
+            left: 0,
+            top: 0,
+            right: client.width,
+            bottom: client.height,
+        };
+        let dpi = GetDpiForWindow(hwnd);
+        let dpi = if dpi == 0 { 96 } else { dpi };
+        if AdjustWindowRectExForDpi(&mut rect, style, false, exstyle, dpi).is_err() {
+            return client;
+        }
+        Size::new(rect.right - rect.left, rect.bottom - rect.top)
+    }
+}
+
+/// Size hints of a leaf widget, in native pixels. Walk computes these
+/// in each widget's `CreateLayoutItem`; here they are computed on
+/// demand from the native control.
+pub(crate) fn measure(core: &Core) -> Measure {
+    unsafe {
+        match core.kind {
+            Kind::Label => {
+                let text = get_text(core.id);
+                let ideal = text_size(core.id, &text);
+                Measure { min: ideal, ideal }
+            }
+            Kind::PushButton => {
+                let text = get_text(core.id);
+                let min = dialog_base_units_to_pixels(core.id, Size::new(50, 14));
+                let ideal = if text.is_empty() {
+                    min
+                } else {
+                    let hwnd = HWND(core.id as _);
+                    let mut size = SIZE::default();
+                    let _ = SendMessageW(
+                        hwnd,
+                        BCM_GETIDEALSIZE,
+                        Some(WPARAM(0)),
+                        Some(LPARAM(&mut size as *mut SIZE as isize)),
+                    );
+                    let ideal = Size::new(size.cx, size.cy);
+                    Size::new(ideal.width.max(min.width), ideal.height.max(min.height))
+                };
+                Measure { min: ideal, ideal }
+            }
+            _ => Measure::default(),
+        }
+    }
+}
+
+/// The font a control draws with, or the default GUI font.
+fn control_font(hwnd: HWND) -> HGDIOBJ {
+    unsafe {
+        let font = SendMessageW(hwnd, WM_GETFONT, Some(WPARAM(0)), Some(LPARAM(0))).0
+            as *mut c_void;
+        if font.is_null() {
+            GetStockObject(DEFAULT_GUI_FONT)
+        } else {
+            HGDIOBJ(font)
+        }
+    }
+}
+
+/// Text size in native pixels, port of walk's `calculateTextSize`:
+/// per line, the widest extent; the heights summed.
+unsafe fn text_size(id: NativeId, text: &str) -> Size {
+    unsafe {
+        let hwnd = HWND(id as _);
+        let hdc = GetDC(Some(hwnd));
+        let old = SelectObject(hdc, control_font(hwnd));
+
+        let mut size = Size::default();
+        for line in text.split('\n') {
+            let line = line.trim_end_matches(['\r', ' ']);
+            let utf16: Vec<u16> = line.encode_utf16().collect();
+            let mut extent = SIZE::default();
+            if GetTextExtentPoint32W(hdc, &utf16, &mut extent).as_bool() {
+                size.width = size.width.max(extent.cx);
+                size.height += extent.cy;
+            }
+        }
+
+        SelectObject(hdc, old);
+        ReleaseDC(Some(hwnd), hdc);
+        size
+    }
+}
+
+/// Dialog base units to pixels, port of walk's
+/// `dialogBaseUnitsToPixels`.
+unsafe fn dialog_base_units_to_pixels(id: NativeId, dlus: Size) -> Size {
+    unsafe {
+        let hwnd = HWND(id as _);
+        let hdc = GetDC(Some(hwnd));
+        let old = SelectObject(hdc, control_font(hwnd));
+
+        // The base units are derived from the extent of 52 characters,
+        // as in walk (and as GetDialogBaseUnits does internally).
+        const SAMPLE: &str = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ";
+        let utf16: Vec<u16> = SAMPLE.encode_utf16().collect();
+        let mut extent = SIZE::default();
+        let mut metrics = TEXTMETRICW::default();
+        let base = if GetTextExtentPoint32W(hdc, &utf16, &mut extent).as_bool()
+            && GetTextMetricsW(hdc, &mut metrics).as_bool()
+        {
+            Size::new((extent.cx / 26 + 1) / 2, metrics.tmHeight)
+        } else {
+            Size::new(7, 13)
+        };
+
+        SelectObject(hdc, old);
+        ReleaseDC(Some(hwnd), hdc);
+
+        Size::new(
+            mul_div(dlus.width, base.width, 4),
+            mul_div(dlus.height, base.height, 8),
+        )
+    }
+}
+
+pub(crate) fn run_message_loop() -> Result<i32> {
+    unsafe {
+        loop {
+            let mut msg = MSG::default();
+            let result = GetMessageW(&mut msg, None, 0, 0);
+            if result.0 == 0 {
+                return Ok(msg.wParam.0 as i32);
+            }
+            if result.0 < 0 {
+                return Err(Error::Platform("GetMessageW".into()));
+            }
+
+            let active = ACTIVE_FORM.with(|form| form.get());
+            if active != 0 && IsDialogMessageW(HWND(active as _), &msg).as_bool() {
+                continue;
+            }
+
+            let _ = TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+    }
+}
+
+pub(crate) fn set_active_form(id: NativeId) {
+    ACTIVE_FORM.with(|form| form.set(id));
+}
+
+/// Focuses the first focusable descendant of a window, as walk's
+/// `focusFirstCandidateDescendant` does after a layout pass.
+pub(crate) fn focus_first_tabstop(id: NativeId) {
+    unsafe extern "system" fn callback(hwnd: HWND, lparam: LPARAM) -> BOOL {
+        unsafe {
+            if !IsWindowVisible(hwnd).as_bool() || !IsWindowEnabled(hwnd).as_bool() {
+                return BOOL(1);
+            }
+            let style = GetWindowLongW(hwnd, GWL_STYLE) as u32;
+            if style & WS_TABSTOP.0 != 0 {
+                *(lparam.0 as *mut HWND) = hwnd;
+                return BOOL(0);
+            }
+            BOOL(1)
+        }
+    }
+
+    let mut found = HWND::default();
+    unsafe {
+        let _ = EnumChildWindows(
+            Some(HWND(id as _)),
+            Some(callback),
+            LPARAM(&mut found as *mut HWND as isize),
+        );
+        if !found.0.is_null() {
+            let _ = SetFocus(Some(found));
+        }
+    }
+}

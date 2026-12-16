@@ -1,0 +1,252 @@
+//! The widget object model, port of walk's `WindowBase`/`WidgetBase`/
+//! `ContainerBase` hierarchy.
+//!
+//! Every widget is a cheap `Rc` handle around a shared [`Core`] that
+//! carries the state common to all widgets: the native id, the parent and
+//! children links, geometry, visibility, and the event publishers. The
+//! public wrapper types (`Label`, `PushButton`, ...) are nominal: their
+//! methods only expose what walk exposes for the corresponding Go type.
+
+use std::cell::{Cell, RefCell};
+use std::rc::{Rc, Weak};
+
+use crate::error::Result;
+use crate::event::Event;
+use crate::geometry::{Alignment2D, Rectangle, Size};
+use crate::layout::BoxLayout;
+use crate::sys;
+
+/// What a widget is. The platform layer uses it to pick the native
+/// class, the layout engine to pick size hints, and dispatch to pick
+/// the meaning of native notifications.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Kind {
+    Label,
+    PushButton,
+    Composite,
+    MainWindow,
+}
+
+impl Kind {
+    /// Containers hold children and may carry a [`BoxLayout`].
+    pub fn is_container(self) -> bool {
+        matches!(self, Kind::Composite | Kind::MainWindow)
+    }
+}
+
+/// Geometry of a widget, in native pixels. Port of walk's `Geometry`.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Geometry {
+    pub alignment: Alignment2D,
+    /// User-set minimum outer size, from `set_min_max_size`. Zero means
+    /// no minimum.
+    pub min_size: Size,
+    /// User-set maximum outer size. Zero means no maximum.
+    pub max_size: Size,
+    /// Current bounds, relative to the parent's client area.
+    pub bounds: Rectangle,
+    /// Current client size, for containers.
+    pub client_size: Size,
+}
+
+/// State shared by all widgets. See the module docs.
+///
+/// The struct is public only so that it can appear in the [`Widget`]
+/// trait's signature; its fields and construction are crate-internal.
+pub struct Core {
+    /// Opaque native reference (HWND, GtkWidget pointer, ...).
+    pub(crate) id: sys::NativeId,
+    pub(crate) kind: Kind,
+    /// Parent link. Weak, so that the tree is owned top-down and the
+    /// registry (which holds weak references) cannot form cycles.
+    pub(crate) parent: RefCell<Weak<Core>>,
+    /// Children, for containers. Owns them: a widget lives as long as
+    /// its parent or any user handle.
+    pub(crate) children: RefCell<Vec<Rc<Core>>>,
+    /// Layout of a container.
+    pub(crate) layout: RefCell<Option<Rc<BoxLayout>>>,
+    pub(crate) geometry: RefCell<Geometry>,
+    pub(crate) visible: Cell<bool>,
+    pub(crate) enabled: Cell<bool>,
+    pub(crate) always_consume_space: Cell<bool>,
+    /// Re-entrancy guard for the form layout pass: growing the window
+    /// from inside a layout pass sends a nested resize message, which
+    /// must not start a second pass.
+    pub(crate) in_layout: Cell<bool>,
+    /// Published when the widget's text changes (labels, and later
+    /// edit controls).
+    pub(crate) text_changed: Event,
+    /// Published when a button is clicked.
+    pub(crate) clicked: Event,
+}
+
+impl Core {
+    pub(crate) fn new(id: sys::NativeId, kind: Kind, visible: bool) -> Rc<Core> {
+        Rc::new(Core {
+            id,
+            kind,
+            parent: RefCell::new(Weak::new()),
+            children: RefCell::new(Vec::new()),
+            layout: RefCell::new(None),
+            geometry: RefCell::new(Geometry::default()),
+            visible: Cell::new(visible),
+            enabled: Cell::new(true),
+            always_consume_space: Cell::new(false),
+            in_layout: Cell::new(false),
+            text_changed: Event::new(),
+            clicked: Event::new(),
+        })
+    }
+
+    /// Whether this core is a container that participates in its
+    /// parent's layout. A container without a layout is excluded, as in
+    /// walk: its children keep the bounds the program gave them.
+    pub(crate) fn has_layout(&self) -> bool {
+        self.kind.is_container() && self.layout.borrow().is_some()
+    }
+
+    pub(crate) fn raise_clicked(&self) {
+        self.clicked.publish();
+    }
+
+    pub(crate) fn raise_text_changed(&self) {
+        self.text_changed.publish();
+    }
+
+    /// A detached core for layout algorithm tests; never registered.
+    #[cfg(test)]
+    pub(crate) fn fake() -> Core {
+        Core {
+            id: 0,
+            kind: Kind::Label,
+            parent: RefCell::new(Weak::new()),
+            children: RefCell::new(Vec::new()),
+            layout: RefCell::new(None),
+            geometry: RefCell::new(Geometry::default()),
+            visible: Cell::new(true),
+            enabled: Cell::new(true),
+            always_consume_space: Cell::new(false),
+            in_layout: Cell::new(false),
+            text_changed: Event::new(),
+            clicked: Event::new(),
+        }
+    }
+}
+
+impl Drop for Core {
+    fn drop(&mut self) {
+        // Unregister first: the native window may send messages while
+        // it is destroyed, and they must fall through to the default
+        // handling now that the widget state is gone.
+        sys::unregister(self.id);
+        sys::destroy(self.id);
+    }
+}
+
+/// Common behavior of all widgets, port of walk's `Widget` interface.
+pub trait Widget {
+    /// The shared state behind this handle.
+    fn core(&self) -> &Rc<Core>;
+
+    /// Shows or hides the widget. Hidden widgets take no space in
+    /// their parent's layout.
+    fn set_visible(&self, visible: bool) {
+        let core = self.core();
+        if core.visible.replace(visible) == visible {
+            return;
+        }
+        sys::show(core.id, visible);
+        self.request_layout();
+    }
+
+    /// Returns whether the widget is visible.
+    fn visible(&self) -> bool {
+        self.core().visible.get()
+    }
+
+    /// Enables or disables the widget, recursively for containers.
+    fn set_enabled(&self, enabled: bool) {
+        fn apply(core: &Rc<Core>, enabled: bool) {
+            if core.enabled.replace(enabled) == enabled {
+                return;
+            }
+            sys::set_enabled(core.id, enabled);
+            for child in core.children.borrow().iter() {
+                apply(child, enabled);
+            }
+        }
+        apply(self.core(), enabled);
+    }
+
+    /// Returns whether the widget is enabled.
+    fn enabled(&self) -> bool {
+        self.core().enabled.get()
+    }
+
+    /// Returns the widget's bounds, relative to the parent's client
+    /// area, in native pixels.
+    fn bounds(&self) -> Rectangle {
+        self.core().geometry.borrow().bounds
+    }
+
+    /// Positions and sizes the widget directly, in native pixels.
+    ///
+    /// Widgets inside a container with a layout are repositioned by the
+    /// layout on the next layout pass; this is intended for manual
+    /// positioning in layout-less containers and for top-level windows.
+    fn set_bounds(&self, bounds: Rectangle) {
+        let core = self.core();
+        if core.geometry.borrow().bounds == bounds {
+            return;
+        }
+        sys::set_bounds(core.id, bounds);
+        core.geometry.borrow_mut().bounds = bounds;
+    }
+
+    /// Sets the minimum and maximum outer size of the widget, in native
+    /// pixels. Use `Size::default()` to make the respective limit be
+    /// ignored. Port of walk's `SetMinMaxSize`.
+    fn set_min_max_size(&self, min: Size, max: Size) {
+        {
+            let mut geometry = self.core().geometry.borrow_mut();
+            geometry.min_size = min;
+            geometry.max_size = max;
+        }
+        self.request_layout();
+    }
+
+    /// Requests a layout pass on the form containing this widget, if
+    /// the form is visible. Port of walk's `RequestLayout`.
+    fn request_layout(&self) {
+        crate::layout::request_layout(self.core());
+    }
+}
+
+/// Behavior of containers, port of walk's `Container` interface.
+pub trait Container: Widget {
+    /// Adds a child widget. Called by widget constructors after the
+    /// native child window has been created.
+    fn add_child(&self, child: &Rc<Core>) -> Result<()> {
+        let core = self.core();
+        *child.parent.borrow_mut() = Rc::downgrade(core);
+        core.children.borrow_mut().push(child.clone());
+        self.request_layout();
+        Ok(())
+    }
+
+    /// Sets the layout of the container. Port of walk's `SetLayout`.
+    fn set_layout(&self, layout: BoxLayout) {
+        *self.core().layout.borrow_mut() = Some(Rc::new(layout));
+        self.request_layout();
+    }
+
+    /// Returns the layout of the container, if any.
+    fn layout(&self) -> Option<Rc<BoxLayout>> {
+        self.core().layout.borrow().clone()
+    }
+
+    /// Returns the child widgets, in creation order.
+    fn children(&self) -> Vec<Rc<Core>> {
+        self.core().children.borrow().clone()
+    }
+}

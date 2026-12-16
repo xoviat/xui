@@ -1,0 +1,317 @@
+//! Win32 implementation of the automation facility: raw window
+//! messages, no COM and no UIA.
+
+use std::path::Path;
+use std::time::{Duration, Instant};
+
+use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+use windows::core::BOOL;
+use windows::Win32::UI::WindowsAndMessaging::{
+    EnumChildWindows, EnumWindows, GetClassNameW, GetWindowTextLengthW, GetWindowTextW,
+    IsWindowVisible, SendMessageW, WM_CLOSE, WM_GETTEXT, WM_GETTEXTLENGTH,
+};
+
+/// Press and release a button control as a mouse would.
+const BM_CLICK: u32 = 0x00F5;
+
+/// A window (top-level or child), by handle.
+#[derive(Clone, Copy, Debug)]
+pub struct Window(HWND);
+
+impl Window {
+    /// Waits for a top-level window with the given title to appear.
+    pub fn wait_for_title(title: &str, timeout: Duration) -> Window {
+        let start = Instant::now();
+        loop {
+            if let Some(window) = Self::find_by_title(title) {
+                return window;
+            }
+            if start.elapsed() >= timeout {
+                panic!("window {title:?} did not appear within {timeout:?}");
+            }
+            std::thread::sleep(Duration::from_millis(25));
+        }
+    }
+
+    /// Finds a top-level window with an exact title.
+    pub fn find_by_title(title: &str) -> Option<Window> {
+        struct Find {
+            title: String,
+            found: Option<HWND>,
+        }
+        unsafe extern "system" fn callback(hwnd: HWND, lparam: LPARAM) -> BOOL {
+            let find = unsafe { &mut *(lparam.0 as *mut Find) };
+            if text_of(hwnd) == find.title {
+                find.found = Some(hwnd);
+                return BOOL(0); // stop enumerating
+            }
+            BOOL(1)
+        }
+
+        let mut find = Find {
+            title: title.to_string(),
+            found: None,
+        };
+        unsafe {
+            let _ = EnumWindows(
+                Some(callback),
+                LPARAM(&mut find as *mut Find as isize),
+            );
+        }
+        find.found.map(Window)
+    }
+
+    /// Waits until the window is visible (the application has shown
+    /// it and run its first layout pass).
+    pub fn wait_visible(&self, timeout: Duration) {
+        let start = Instant::now();
+        loop {
+            if unsafe { IsWindowVisible(self.0) }.as_bool() {
+                return;
+            }
+            if start.elapsed() >= timeout {
+                panic!("window did not become visible within {timeout:?}");
+            }
+            std::thread::sleep(Duration::from_millis(25));
+        }
+    }
+
+    /// The window class name, e.g. "BUTTON".
+    pub fn class_name(&self) -> String {
+        let mut buf = [0u16; 256];
+        let len = unsafe { GetClassNameW(self.0, &mut buf) };
+        if len <= 0 {
+            String::new()
+        } else {
+            String::from_utf16_lossy(&buf[..len as usize])
+        }
+    }
+
+    /// The window text, read with `WM_GETTEXT` so that it works for
+    /// child windows across threads and across processes.
+    pub fn text(&self) -> String {
+        unsafe {
+            let len = SendMessageW(self.0, WM_GETTEXTLENGTH, None, None).0 as usize;
+            if len == 0 {
+                return String::new();
+            }
+            let mut buf = vec![0u16; len + 1];
+            let copied = SendMessageW(
+                self.0,
+                WM_GETTEXT,
+                Some(WPARAM(buf.len())),
+                Some(LPARAM(buf.as_mut_ptr() as isize)),
+            )
+            .0 as usize;
+            String::from_utf16_lossy(&buf[..copied])
+        }
+    }
+
+    /// All descendant windows.
+    pub fn children(&self) -> Vec<Window> {
+        struct Collect {
+            found: Vec<HWND>,
+        }
+        unsafe extern "system" fn callback(hwnd: HWND, lparam: LPARAM) -> BOOL {
+            let collect = unsafe { &mut *(lparam.0 as *mut Collect) };
+            collect.found.push(hwnd);
+            BOOL(1)
+        }
+
+        let mut collect = Collect {
+            found: Vec::new(),
+        };
+        unsafe {
+            let _ = EnumChildWindows(
+                Some(self.0),
+                Some(callback),
+                LPARAM(&mut collect as *mut Collect as isize),
+            );
+        }
+        collect.found.into_iter().map(Window).collect()
+    }
+
+    /// The first descendant window with the given class name, such as
+    /// "BUTTON" or "STATIC". The comparison is case-insensitive:
+    /// Windows registers its system classes as "Button", "Static", ...
+    pub fn find_child(&self, class: &str) -> Option<Window> {
+        self.children()
+            .into_iter()
+            .find(|window| window.class_name().eq_ignore_ascii_case(class))
+    }
+
+    /// Waits for a descendant window with the given class name to
+    /// appear.
+    pub fn wait_for_child(&self, class: &str, timeout: Duration) -> Window {
+        let start = Instant::now();
+        loop {
+            if let Some(window) = self.find_child(class) {
+                return window;
+            }
+            if start.elapsed() >= timeout {
+                panic!(
+                    "child window of class {class:?} did not appear within {timeout:?}; \
+                     window is: {}",
+                    self.describe()
+                );
+            }
+            std::thread::sleep(Duration::from_millis(25));
+        }
+    }
+
+    /// Diagnostic description: class name, text, and all descendants.
+    pub fn describe(&self) -> String {
+        let children: Vec<String> = self
+            .children()
+            .iter()
+            .map(|child| format!("{}({:?})", child.class_name(), child.text()))
+            .collect();
+        format!(
+            "class={:?} text={:?} children=[{}]",
+            self.class_name(),
+            self.text(),
+            children.join(", ")
+        )
+    }
+
+    /// Sends a message and waits for the result. The application's
+    /// thread handles it — which is what makes `click` synchronous.
+    pub fn send(&self, msg: u32, wp: usize, lp: isize) -> isize {
+        unsafe { SendMessageW(self.0, msg, Some(WPARAM(wp)), Some(LPARAM(lp))).0 }
+    }
+
+    /// Clicks a button control. `BM_CLICK` makes the control behave
+    /// as if the user pressed and released it, so `BN_CLICKED` reaches
+    /// the parent and the click handlers run before this returns.
+    pub fn click(&self) {
+        self.send(BM_CLICK, 0, 0);
+    }
+
+    /// Closes the window (`WM_CLOSE`), which ends the application's
+    /// message loop.
+    pub fn close(&self) {
+        self.send(WM_CLOSE, 0, 0);
+    }
+}
+
+fn text_of(hwnd: HWND) -> String {
+    unsafe {
+        let len = GetWindowTextLengthW(hwnd);
+        if len <= 0 {
+            return String::new();
+        }
+        let mut buf = vec![0u16; len as usize + 1];
+        let copied = GetWindowTextW(hwnd, &mut buf);
+        String::from_utf16_lossy(&buf[..copied as usize])
+    }
+}
+
+/// Captures the window to a PNG file. Best effort: returns an error
+/// instead of failing the test when the platform cannot capture.
+///
+/// The capture uses `PrintWindow`, which asks the window to paint
+/// itself into a bitmap — so it also works while the window is
+/// hidden or covered by other windows, unlike a screen grab.
+pub fn screenshot(title: &str, path: &Path) -> Result<(), String> {
+    let window = Window::find_by_title(title)
+        .ok_or_else(|| format!("window {title:?} not found"))?;
+    window.capture(path)
+}
+
+impl Window {
+    /// Captures this window, including its title bar, to a PNG file.
+    pub fn capture(&self, path: &Path) -> Result<(), String> {
+        use std::ffi::c_void;
+        use std::fs::File;
+        use std::mem::size_of;
+
+        use windows::Win32::Graphics::Gdi::{
+            BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateCompatibleDC, CreateDIBSection,
+            DIB_RGB_COLORS, DeleteDC, DeleteObject, HGDIOBJ, SelectObject,
+        };
+        use windows::Win32::Storage::Xps::{PRINT_WINDOW_FLAGS, PrintWindow};
+        use windows::Win32::UI::WindowsAndMessaging::{
+            GetWindowRect, PW_RENDERFULLCONTENT,
+        };
+
+        unsafe {
+            let mut rect = windows::Win32::Foundation::RECT::default();
+            GetWindowRect(self.0, &mut rect).map_err(|e| format!("GetWindowRect: {e}"))?;
+            let width = rect.right - rect.left;
+            let height = rect.bottom - rect.top;
+            if width <= 0 || height <= 0 {
+                return Err(format!("window has empty bounds ({width}x{height})"));
+            }
+
+            // A top-down 32 bpp DIB section: rows arrive in order.
+            let header = BITMAPINFOHEADER {
+                biSize: size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: width,
+                biHeight: -height,
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB.0,
+                ..Default::default()
+            };
+            let info = BITMAPINFO {
+                bmiHeader: header,
+                ..Default::default()
+            };
+
+            let hdc = CreateCompatibleDC(None);
+            let mut bits: *mut c_void = std::ptr::null_mut();
+            let bitmap = CreateDIBSection(
+                Some(hdc),
+                &info,
+                DIB_RGB_COLORS,
+                &mut bits,
+                None,
+                0,
+            )
+            .map_err(|e| format!("CreateDIBSection: {e}"))?;
+            let old = SelectObject(hdc, HGDIOBJ(bitmap.0));
+
+            // PW_RENDERFULLCONTENT: render the real content. The
+            // window paints itself into our bitmap, so this works
+            // even when nothing of it is on screen.
+            let printed = PrintWindow(
+                self.0,
+                hdc,
+                PRINT_WINDOW_FLAGS(PW_RENDERFULLCONTENT),
+            );
+
+            let mut rgba = Vec::with_capacity((width * height * 4) as usize);
+            if !printed.as_bool() || bits.is_null() {
+                SelectObject(hdc, old);
+                let _ = DeleteObject(HGDIOBJ(bitmap.0));
+                let _ = DeleteDC(hdc);
+                return Err("PrintWindow failed".into());
+            }
+            let src = std::slice::from_raw_parts(bits as *const u8, (width * height * 4) as usize);
+            let (src, _) = src.as_chunks::<4>();
+            for pixel in src {
+                // DIB sections are BGRA; PNG wants RGBA.
+                rgba.extend_from_slice(&[pixel[2], pixel[1], pixel[0], 255]);
+            }
+
+            SelectObject(hdc, old);
+            let _ = DeleteObject(HGDIOBJ(bitmap.0));
+            let _ = DeleteDC(hdc);
+
+            if let Some(parent) = path.parent() {
+                let _ = std::fs::create_dir_all(parent);
+            }
+            let file = File::create(path).map_err(|e| format!("create {}: {e}", path.display()))?;
+            let mut encoder = png::Encoder::new(file, width as u32, height as u32);
+            encoder.set_color(png::ColorType::Rgba);
+            encoder.set_depth(png::BitDepth::Eight);
+            let mut writer = encoder
+                .write_header()
+                .map_err(|e| format!("png header: {e}"))?;
+            writer
+                .write_image_data(&rgba)
+                .map_err(|e| format!("png data: {e}"))?;
+            Ok(())
+        }
+    }
+}

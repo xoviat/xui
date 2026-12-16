@@ -1,0 +1,36 @@
+[package]
+name = "xui"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+license = "MIT"
+description = "Cross-platform GUI library for Rust. A port of walk (Windows Application Library Kit)."
+repository = "https://github.com/xoviat/xui"
+readme = "README.md"
+
+[dependencies]
+windows = { version = "0.101", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_Storage_Xps", # PrintWindow lives here in windows-rs
+    "Win32_System_LibraryLoader",
+    "Win32_UI_Controls",
+    "Win32_UI_HiDpi",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[target.'cfg(windows)'.build-dependencies]
+winresource = "0.1"
+
+# UI test facility (tests/): raw Win32 for driving the app, PrintWindow
+# for screenshots (works even when the window is hidden). Windows-only
+# for now; the Linux variant comes with the GTK backend.
+[target.'cfg(windows)'.dev-dependencies]
+png = "0.18"
+
+[lib]
+name = "xui"
+
+[[example]]
+name = "hello"

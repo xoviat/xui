@@ -1,0 +1,95 @@
+//! The main window, port of walk's `MainWindow`/`FormBase`.
+
+use std::rc::Rc;
+
+use crate::core::{Container, Core, Kind, Widget};
+use crate::error::Result;
+use crate::geometry::{int_from_96dpi, Size};
+use crate::sys;
+
+/// The application's top-level window.
+///
+/// ```no_run
+/// # use xui::{BoxLayout, Container, MainWindow, PushButton};
+/// # fn main() -> xui::Result<()> {
+/// let mw = MainWindow::new()?;
+/// mw.set_title("Hello")?;
+/// mw.set_layout(BoxLayout::vertical());
+/// let button = PushButton::new(&mw)?;
+/// button.set_text("Quit")?;
+/// button.on_clicked(|| {});
+/// mw.run()?;
+/// # Ok(())
+/// # }
+/// ```
+#[derive(Clone)]
+pub struct MainWindow(Rc<Core>);
+
+impl MainWindow {
+    /// Creates a main window. It is not shown until [`run`] is
+    /// called.
+    ///
+    /// [`run`]: MainWindow::run
+    pub fn new() -> Result<MainWindow> {
+        let id = sys::create_widget(Kind::MainWindow, None, "")?;
+        let core = Core::new(id, Kind::MainWindow, false);
+        sys::register(id, &core);
+        Ok(MainWindow(core))
+    }
+
+    /// Returns the window title.
+    pub fn title(&self) -> String {
+        sys::get_text(self.0.id)
+    }
+
+    /// Sets the window title.
+    pub fn set_title(&self, title: &str) -> Result<()> {
+        sys::set_title(self.0.id, title)
+    }
+
+    /// Sets the outer size of the window, in 1/96 inch units, as in
+    /// walk's `SetSize`.
+    pub fn set_size(&self, size: Size) {
+        let dpi = sys::dpi(self.0.id);
+        sys::set_size_pixels(self.0.id, int_from_96dpi_size(size, dpi));
+    }
+
+    /// Sets the client size of the window, in 1/96 inch units, as in
+    /// walk's `SetClientSize`.
+    pub fn set_client_size(&self, size: Size) {
+        let dpi = sys::dpi(self.0.id);
+        let client = int_from_96dpi_size(size, dpi);
+        let outer = sys::outer_size_from_client(self.0.id, client);
+        sys::set_size_pixels(self.0.id, outer);
+    }
+
+    /// Shows the window and runs the message loop until the window is
+    /// closed. Returns the exit code, as walk's `Form.Run`.
+    pub fn run(&self) -> Result<i32> {
+        sys::set_active_form(self.0.id);
+        self.set_visible(true);
+        sys::focus_first_tabstop(self.0.id);
+        sys::run_message_loop()
+    }
+}
+
+fn int_from_96dpi_size(size: Size, dpi: u32) -> Size {
+    Size::new(
+        int_from_96dpi(size.width, dpi),
+        int_from_96dpi(size.height, dpi),
+    )
+}
+
+impl Default for MainWindow {
+    fn default() -> Self {
+        Self::new().expect("failed to create the main window")
+    }
+}
+
+impl Widget for MainWindow {
+    fn core(&self) -> &Rc<Core> {
+        &self.0
+    }
+}
+
+impl Container for MainWindow {}

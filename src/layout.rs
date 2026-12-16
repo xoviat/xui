@@ -1,0 +1,975 @@
+//! Walk's layout engine, portable.
+//!
+//! The arithmetic is a faithful port of walk's `boxlayout.go` and the
+//! relevant parts of `layout.go`. The platform layer only provides
+//! three services, as proposed in walk's `multiplatform.md`: measure a
+//! widget, place a widget, and report the scale factor.
+//!
+//! Layout passes are synchronous here (walk performs them on a
+//! background goroutine and applies the results with
+//! `Synchronize`); the results are identical and the code is much
+//! simpler.
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::rc::Rc;
+
+use crate::core::{Core, Kind, Widget};
+use crate::geometry::{
+    margins_from_96dpi, Alignment2D, HAlign, Margins, Rectangle, Size, VAlign,
+};
+use crate::sys;
+
+/// Default margins of a box layout, in 1/96 inch units.
+pub const DEFAULT_MARGINS: Margins = Margins::new(9, 9, 9, 9);
+
+/// Default spacing of a box layout, in 1/96 inch units.
+pub const DEFAULT_SPACING: i32 = 6;
+
+/// How a widget wants to be treated by a layout, port of walk's
+/// `LayoutFlags`. Interpreted in respect to the widget's size hints.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct LayoutFlags(u8);
+
+impl LayoutFlags {
+    pub const NONE: Self = Self(0);
+    /// The widget can be shrunk horizontally.
+    pub const SHRINKABLE_HORZ: Self = Self(1 << 0);
+    /// The widget can be shrunk vertically.
+    pub const SHRINKABLE_VERT: Self = Self(1 << 1);
+    /// The widget can be enlarged horizontally.
+    pub const GROWABLE_HORZ: Self = Self(1 << 2);
+    /// The widget can be enlarged vertically.
+    pub const GROWABLE_VERT: Self = Self(1 << 3);
+    /// The widget prefers to take up as much space as possible,
+    /// horizontally.
+    pub const GREEDY_HORZ: Self = Self(1 << 4);
+    /// The widget prefers to take up as much space as possible,
+    /// vertically.
+    pub const GREEDY_VERT: Self = Self(1 << 5);
+
+    pub fn contains(self, other: Self) -> bool {
+        self.0 & other.0 == other.0
+    }
+
+    pub fn union(self, other: Self) -> Self {
+        Self(self.0 | other.0)
+    }
+
+    pub fn is_empty(self) -> bool {
+        self.0 == 0
+    }
+}
+
+impl std::ops::BitOr for LayoutFlags {
+    type Output = Self;
+    fn bitor(self, rhs: Self) -> Self {
+        Self(self.0 | rhs.0)
+    }
+}
+
+impl std::ops::BitAnd for LayoutFlags {
+    type Output = Self;
+    fn bitand(self, rhs: Self) -> Self {
+        Self(self.0 & rhs.0)
+    }
+}
+
+impl std::ops::BitOrAssign for LayoutFlags {
+    fn bitor_assign(&mut self, rhs: Self) {
+        self.0 |= rhs.0;
+    }
+}
+
+/// Layout direction, port of walk's `Orientation`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Orientation {
+    Horizontal,
+    Vertical,
+}
+
+/// A box layout: lays children out in a row or a column with margins
+/// and spacing, distributing excess space by stretch factor and
+/// alignment. Port of walk's `BoxLayout`.
+pub struct BoxLayout {
+    orientation: Orientation,
+    /// Margins in 1/96 inch units, as in walk.
+    margins96: Cell<Margins>,
+    /// Spacing in 1/96 inch units, as in walk.
+    spacing96: Cell<i32>,
+    /// Default alignment for children that do not set their own.
+    alignment: Cell<Alignment2D>,
+    /// Per-widget stretch factors, keyed by native id, as in walk
+    /// (which keys them by HWND).
+    stretch: RefCell<HashMap<sys::NativeId, i32>>,
+}
+
+use std::cell::Cell;
+
+impl BoxLayout {
+    pub fn new(orientation: Orientation) -> Self {
+        Self {
+            orientation,
+            margins96: Cell::new(DEFAULT_MARGINS),
+            spacing96: Cell::new(DEFAULT_SPACING),
+            alignment: Cell::new(Alignment2D::Default),
+            stretch: RefCell::new(HashMap::new()),
+        }
+    }
+
+    /// A horizontal box layout (a row), port of walk's `NewHBoxLayout`.
+    pub fn horizontal() -> Self {
+        Self::new(Orientation::Horizontal)
+    }
+
+    /// A vertical box layout (a column), port of walk's `NewVBoxLayout`.
+    pub fn vertical() -> Self {
+        Self::new(Orientation::Vertical)
+    }
+
+    pub fn orientation(&self) -> Orientation {
+        self.orientation
+    }
+
+    /// Returns the margins in 1/96 inch units.
+    pub fn margins(&self) -> Margins {
+        self.margins96.get()
+    }
+
+    /// Sets the margins in 1/96 inch units.
+    pub fn set_margins(&self, margins: Margins) {
+        self.margins96.set(margins);
+    }
+
+    /// Returns the spacing in 1/96 inch units.
+    pub fn spacing(&self) -> i32 {
+        self.spacing96.get()
+    }
+
+    /// Sets the spacing in 1/96 inch units.
+    pub fn set_spacing(&self, spacing: i32) {
+        self.spacing96.set(spacing);
+    }
+
+    /// Returns the default alignment for children.
+    pub fn alignment(&self) -> Alignment2D {
+        self.alignment.get()
+    }
+
+    /// Sets the default alignment for children.
+    pub fn set_alignment(&self, alignment: Alignment2D) {
+        self.alignment.set(alignment);
+    }
+
+    /// Returns the stretch factor of a widget, default 1.
+    pub fn stretch_factor<W: Widget>(&self, widget: &W) -> i32 {
+        self.stretch_factor_for_id(widget.core().id)
+    }
+
+    /// Sets the stretch factor of a widget. Factors must be >= 1.
+    pub fn set_stretch_factor<W: Widget>(&self, widget: &W, factor: i32) {
+        assert!(factor >= 1, "factor must be >= 1");
+        self.stretch.borrow_mut().insert(widget.core().id, factor);
+    }
+
+    pub(crate) fn stretch_factor_for_id(&self, id: sys::NativeId) -> i32 {
+        self.stretch.borrow().get(&id).copied().unwrap_or(1)
+    }
+}
+
+/// Per-pass layout state, port of walk's `LayoutContext`: the scale
+/// factor and a cache of effective minimum sizes.
+pub(crate) struct LayoutCtx {
+    pub dpi: u32,
+    min_cache: HashMap<sys::NativeId, Size>,
+}
+
+impl LayoutCtx {
+    fn new(dpi: u32) -> Self {
+        Self {
+            dpi,
+            min_cache: HashMap::new(),
+        }
+    }
+}
+
+/// A child prepared for the box layout algorithm, port of walk's
+/// `LayoutItem` plus the derived data `boxLayoutItems` reads.
+struct BoxItem {
+    core: Rc<Core>,
+    /// Effective minimum size, after `minSizeEffective`.
+    min: Size,
+    /// Preferred (ideal) size.
+    ideal: Size,
+    /// Maximum size from the widget's geometry; zero means unlimited.
+    max: Size,
+    flags: LayoutFlags,
+    stretch: i32,
+    alignment: Alignment2D,
+    /// No spacer widget yet; kept for a faithful sort.
+    is_spacer: bool,
+    /// Height-for-width is only needed by word-wrapped text controls,
+    /// which are not ported yet. Walk's branches are kept and inactive.
+    hfw: Option<Rc<dyn Fn(i32) -> i32>>,
+}
+
+impl BoxItem {
+    fn has_hfw(&self) -> bool {
+        self.hfw.is_some()
+    }
+}
+
+/// Item data for the stable sort, port of walk's `boxLayoutItemInfo`.
+#[derive(Clone, Copy, Debug)]
+struct ItemInfo {
+    index: usize,
+    pref_size: i32,
+    min_size: i32,
+    max_size: i32,
+    stretch: i32,
+    greedy: bool,
+    is_spacer: bool,
+}
+
+impl Default for ItemInfo {
+    fn default() -> Self {
+        Self {
+            index: 0,
+            pref_size: 0,
+            min_size: 0,
+            max_size: 0,
+            stretch: 1,
+            greedy: false,
+            is_spacer: false,
+        }
+    }
+}
+
+/// Requests a layout pass on the form containing `core`, walking up
+/// the parent chain like walk's `RequestLayout`: an ancestor without a
+/// layout stops the walk (its children keep manual bounds), an
+/// invisible ancestor stops it, and the form performs the pass only
+/// when it is visible.
+pub(crate) fn request_layout(core: &Rc<Core>) {
+    let mut current = core.clone();
+    loop {
+        if current.kind == Kind::MainWindow {
+            if current.visible.get() {
+                start_layout(&current);
+            }
+            return;
+        }
+        if current.kind.is_container() && current.layout.borrow().is_none() {
+            return;
+        }
+        let parent = current.parent.borrow().upgrade();
+        match parent {
+            Some(parent) => {
+                if !parent.visible.get() {
+                    return;
+                }
+                current = parent;
+            }
+            None => return,
+        }
+    }
+}
+
+/// Performs a layout pass over the form's children, growing the form
+/// if its client area is smaller than the content's minimum size.
+/// Port of walk's `FormBase.startLayout`.
+pub(crate) fn start_layout(form: &Rc<Core>) {
+    debug_assert_eq!(form.kind, Kind::MainWindow);
+    if form.in_layout.replace(true) {
+        // A nested resize message arrived while growing the window;
+        // the outer pass continues with the new client size.
+        return;
+    }
+
+    if form.layout.borrow().is_none() {
+        // Without a layout the children keep the bounds the program
+        // gave them.
+        form.in_layout.set(false);
+        return;
+    }
+
+    let mut ctx = LayoutCtx::new(sys::dpi(form.id));
+    let mut client = sys::client_size(form.id);
+
+    let min = box_min_size_for_size(form, client, &mut ctx);
+    if client.width < min.width || client.height < min.height {
+        let new_client = Size::new(client.width.max(min.width), client.height.max(min.height));
+        let outer = sys::outer_size_from_client(form.id, new_client);
+        sys::set_size_pixels(form.id, outer);
+        // The nested resize message was swallowed by the guard above;
+        // continue with the actual new client size.
+        client = sys::client_size(form.id);
+    }
+
+    if let Some(layout) = form.layout.borrow().clone() {
+        layout_container(form, &layout, client, &mut ctx);
+    }
+
+    form.in_layout.set(false);
+}
+
+/// The form's minimum client size, for `WM_GETMINMAXINFO`. Port of
+/// walk's `FormBase.WndProc` handling of that message.
+pub(crate) fn min_client_size(form: &Rc<Core>) -> Size {
+    debug_assert_eq!(form.kind, Kind::MainWindow);
+    let mut ctx = LayoutCtx::new(sys::dpi(form.id));
+    let client = sys::client_size(form.id);
+    box_min_size_for_size(form, client, &mut ctx)
+}
+
+/// Lays out the children of `container` over a `size` client area and
+/// recurses into child containers. All sizes are native pixels.
+fn layout_container(container: &Rc<Core>, layout: &Rc<BoxLayout>, size: Size, ctx: &mut LayoutCtx) {
+    container.geometry.borrow_mut().client_size = size;
+
+    let margins = margins_from_96dpi(layout.margins(), ctx.dpi);
+    let spacing = int_from_96dpi(layout.spacing(), ctx.dpi);
+
+    let items = build_items(container, layout, ctx);
+    if items.is_empty() {
+        return;
+    }
+
+    let bounds = Rectangle::new(0, 0, size.width, size.height);
+    let results = box_layout_items(
+        &items,
+        layout.orientation(),
+        layout.alignment(),
+        bounds,
+        margins,
+        spacing,
+    );
+
+    for (item, rect) in items.iter().zip(results) {
+        let child = &item.core;
+        if child.geometry.borrow().bounds != rect {
+            sys::set_bounds(child.id, rect);
+            child.geometry.borrow_mut().bounds = rect;
+        }
+        // Walk recurses into every container in the results, even when
+        // its own bounds did not change: a grandchild may have changed.
+        if child.kind.is_container()
+            && let Some(child_layout) = child.layout.borrow().clone()
+        {
+            layout_container(child, &child_layout, rect.size(), ctx);
+        }
+    }
+}
+
+fn int_from_96dpi(value: i32, dpi: u32) -> i32 {
+    crate::geometry::int_from_96dpi(value, dpi)
+}
+
+/// Whether a widget takes part in its parent's layout at all. Walk
+/// returns a nil layout item for a container without a layout, and nil
+/// items are excluded everywhere.
+fn is_layout_participant(core: &Rc<Core>) -> bool {
+    !(core.kind.is_container() && core.layout.borrow().is_none())
+}
+
+/// Port of walk's `shouldLayoutItem`.
+fn should_layout_item(core: &Rc<Core>) -> bool {
+    core.visible.get() || core.always_consume_space.get()
+}
+
+/// Port of walk's `itemsToLayout`: visible participants whose size
+/// hints or flags say they want space.
+fn build_items(container: &Rc<Core>, layout: &Rc<BoxLayout>, ctx: &mut LayoutCtx) -> Vec<BoxItem> {
+    let children = container.children.borrow().clone();
+    let mut items = Vec::with_capacity(children.len());
+    for child in children {
+        if !is_layout_participant(&child) || !should_layout_item(&child) {
+            continue;
+        }
+        let ideal = item_ideal_size(&child, ctx);
+        let flags = flags_of(&child);
+        if ideal.is_empty() && flags == LayoutFlags::NONE {
+            continue;
+        }
+        let min = item_min_effective(&child, ctx);
+        let geometry = *child.geometry.borrow();
+        let stretch = layout.stretch_factor_for_id(child.id);
+        items.push(BoxItem {
+            core: child,
+            min,
+            ideal,
+            max: geometry.max_size,
+            flags,
+            stretch,
+            alignment: geometry.alignment,
+            is_spacer: false,
+            hfw: None,
+        });
+    }
+    items
+}
+
+/// The ideal (preferred) size of a widget, port of walk's `IdealSizer`
+/// as used by `boxLayoutItems`. Containers prefer their minimum size.
+fn item_ideal_size(core: &Rc<Core>, ctx: &mut LayoutCtx) -> Size {
+    if core.has_layout() {
+        let client = core.geometry.borrow().client_size;
+        box_min_size_for_size(core, client, ctx)
+    } else {
+        sys::measure(core).ideal
+    }
+}
+
+/// The effective minimum size of a widget: at least its size hint and
+/// its user-set minimum, clamped by its user-set maximum. Cached per
+/// pass, as walk caches it in `LayoutContext`. Port of walk's
+/// `minSizeEffective`.
+fn item_min_effective(core: &Rc<Core>, ctx: &mut LayoutCtx) -> Size {
+    if let Some(&cached) = ctx.min_cache.get(&core.id) {
+        return cached;
+    }
+
+    let base = if core.has_layout() {
+        let client = core.geometry.borrow().client_size;
+        box_min_size_for_size(core, client, ctx)
+    } else {
+        sys::measure(core).min
+    };
+
+    let geometry = *core.geometry.borrow();
+    let mut size = Size::new(
+        geometry.min_size.width.max(base.width),
+        geometry.min_size.height.max(base.height),
+    );
+    if geometry.max_size.width > 0 && size.width > geometry.max_size.width {
+        size.width = geometry.max_size.width;
+    }
+    if geometry.max_size.height > 0 && size.height > geometry.max_size.height {
+        size.height = geometry.max_size.height;
+    }
+
+    ctx.min_cache.insert(core.id, size);
+    size
+}
+
+/// The minimum size of a container's content for a given client size.
+/// Port of walk's `boxLayoutItem.MinSizeForSize`.
+fn box_min_size_for_size(container: &Rc<Core>, size: Size, ctx: &mut LayoutCtx) -> Size {
+    let layout = container
+        .layout
+        .borrow()
+        .clone()
+        .expect("box_min_size_for_size on a container without layout");
+
+    let margins = margins_from_96dpi(layout.margins(), ctx.dpi);
+    let spacing = int_from_96dpi(layout.spacing(), ctx.dpi);
+
+    let items = build_items(container, &layout, ctx);
+
+    // Walk calls boxLayoutItems here only to obtain the computed
+    // widths for height-for-width children; without such children the
+    // call has no effect on the result.
+    let computed = if items.iter().any(BoxItem::has_hfw) {
+        box_layout_items(
+            &items,
+            layout.orientation(),
+            layout.alignment(),
+            Rectangle::new(0, 0, size.width, size.height),
+            margins,
+            spacing,
+        )
+    } else {
+        Vec::new()
+    };
+
+    let horizontal = layout.orientation() == Orientation::Horizontal;
+    let mut s = Size::new(margins.h_near + margins.h_far, margins.v_near + margins.v_far);
+    let mut max_secondary = 0;
+
+    for (i, item) in items.iter().enumerate() {
+        let min = item_min_effective(&item.core, ctx);
+        let (width, height) = if let Some(hfw) = &item.hfw {
+            // Bounds at this point come from boxLayoutItems, as in walk.
+            (min.width, hfw(computed[i].width))
+        } else {
+            (min.width, min.height)
+        };
+
+        if horizontal {
+            max_secondary = max_secondary.max(height);
+            s.width += width;
+        } else {
+            max_secondary = max_secondary.max(width);
+            s.height += height;
+        }
+    }
+
+    // Note: with no items this yields margins minus one spacing, which
+    // is what walk computes; kept identical on purpose.
+    let count = items.len() as i32;
+    if horizontal {
+        s.width += (count - 1) * spacing;
+        s.height += max_secondary;
+    } else {
+        s.height += (count - 1) * spacing;
+        s.width += max_secondary;
+    }
+
+    s
+}
+
+/// The layout flags of a widget: for a container the union of its
+/// children's flags, for a leaf a per-kind constant. Port of walk's
+/// `LayoutFlags` implementations.
+fn flags_of(core: &Rc<Core>) -> LayoutFlags {
+    if core.has_layout() {
+        box_layout_flags(core)
+    } else {
+        leaf_layout_flags(core)
+    }
+}
+
+/// Port of walk's `boxLayoutFlags`.
+fn box_layout_flags(container: &Rc<Core>) -> LayoutFlags {
+    let children = container.children.borrow().clone();
+    let mut flags = LayoutFlags::NONE;
+    for child in children {
+        if !is_layout_participant(&child) || !should_layout_item(&child) {
+            continue;
+        }
+        flags = flags.union(flags_of(&child));
+    }
+    flags
+}
+
+/// Port of the leaf `LayoutFlags` implementations: a push button is
+/// `GrowableHorz` (`pushButtonLayoutItem`), a label follows its text
+/// alignment (`staticLayoutItem`; with the default near alignment and
+/// no ellipsis mode the flags are zero).
+fn leaf_layout_flags(core: &Core) -> LayoutFlags {
+    match core.kind {
+        Kind::PushButton => LayoutFlags::GROWABLE_HORZ,
+        Kind::Label | Kind::Composite | Kind::MainWindow => LayoutFlags::NONE,
+    }
+}
+
+/// The box layout algorithm itself: given per-child size hints, compute
+/// each child's bounds inside `bounds`. Port of walk's
+/// `boxLayoutItems`. Results are in the order of `items`.
+fn box_layout_items(
+    items: &[BoxItem],
+    orientation: Orientation,
+    container_alignment: Alignment2D,
+    bounds: Rectangle,
+    margins: Margins,
+    spacing: i32,
+) -> Vec<Rectangle> {
+    let n = items.len();
+    if n == 0 {
+        return Vec::new();
+    }
+    let horizontal = orientation == Orientation::Horizontal;
+
+    let mut growable2 = vec![false; n];
+    let mut min_sizes = vec![0i32; n];
+    let mut max_sizes = vec![0i32; n];
+    let mut pref_sizes2 = vec![0i32; n];
+    let mut shrinkable_amount1 = vec![0i32; n];
+    let mut shrinkable2 = vec![false; n];
+    let mut stretch_factors = vec![1i32; n];
+    let mut sorted = vec![ItemInfo::default(); n];
+    let mut min_sizes_remaining = 0i32;
+    let mut shrinkable_amount1_total = 0i32;
+    let mut greedy_non_spacer_count = 0usize;
+    let mut greedy_spacer_count = 0usize;
+    let mut stretch_totals = [0i32; 3];
+
+    for (i, item) in items.iter().enumerate() {
+        let sf = item.stretch;
+        stretch_factors[i] = sf;
+        let flags = item.flags;
+        let geo_max = item.max;
+
+        // Walk skips the ideal size for height-for-width items.
+        let pref = if item.has_hfw() { Size::default() } else { item.ideal };
+
+        if horizontal {
+            growable2[i] = flags.contains(LayoutFlags::GROWABLE_VERT);
+            min_sizes[i] = item.min.width;
+            if geo_max.width > 0 {
+                max_sizes[i] = geo_max.width;
+            } else if pref.width > 0 && !flags.contains(LayoutFlags::GROWABLE_HORZ) {
+                max_sizes[i] = pref.width;
+            } else {
+                max_sizes[i] = 32768;
+            }
+            pref_sizes2[i] = pref.height;
+            sorted[i].pref_size = pref.width;
+            sorted[i].greedy = flags.contains(LayoutFlags::GREEDY_HORZ);
+        } else {
+            growable2[i] = flags.contains(LayoutFlags::GROWABLE_HORZ);
+            if let Some(hfw) = &item.hfw {
+                min_sizes[i] = hfw(bounds.width - margins.h_near - margins.h_far);
+            } else {
+                min_sizes[i] = item.min.height;
+            }
+            if geo_max.height > 0 {
+                max_sizes[i] = geo_max.height;
+            } else if item.has_hfw() && !flags.contains(LayoutFlags::GROWABLE_VERT) {
+                max_sizes[i] = min_sizes[i];
+            } else if pref.height > 0 && !flags.contains(LayoutFlags::GROWABLE_VERT) {
+                max_sizes[i] = pref.height;
+            } else {
+                max_sizes[i] = 32768;
+            }
+            pref_sizes2[i] = pref.width;
+            sorted[i].pref_size = pref.height;
+            sorted[i].greedy = flags.contains(LayoutFlags::GREEDY_VERT);
+        }
+
+        sorted[i].index = i;
+        sorted[i].min_size = min_sizes[i];
+        sorted[i].max_size = max_sizes[i];
+        sorted[i].stretch = sf;
+        sorted[i].is_spacer = item.is_spacer;
+
+        let shrinkable_main = if horizontal {
+            (flags & (LayoutFlags::SHRINKABLE_HORZ
+                | LayoutFlags::GROWABLE_HORZ
+                | LayoutFlags::GREEDY_HORZ))
+                == LayoutFlags::SHRINKABLE_HORZ
+        } else {
+            (flags & (LayoutFlags::SHRINKABLE_VERT
+                | LayoutFlags::GROWABLE_VERT
+                | LayoutFlags::GREEDY_VERT))
+                == LayoutFlags::SHRINKABLE_VERT
+        };
+        if shrinkable_main {
+            let amount = sorted[i].pref_size - min_sizes[i];
+            if amount > 0 {
+                shrinkable_amount1[i] = amount;
+                shrinkable_amount1_total += amount;
+            }
+        }
+        shrinkable2[i] = if horizontal {
+            flags.contains(LayoutFlags::SHRINKABLE_VERT)
+        } else {
+            flags.contains(LayoutFlags::SHRINKABLE_HORZ)
+        };
+
+        if shrinkable_amount1[i] > 0 {
+            min_sizes_remaining += sorted[i].pref_size;
+        } else {
+            min_sizes_remaining += min_sizes[i];
+        }
+
+        if sorted[i].greedy {
+            if !item.is_spacer {
+                greedy_non_spacer_count += 1;
+                stretch_totals[0] += sf;
+            } else {
+                greedy_spacer_count += 1;
+                stretch_totals[1] += sf;
+            }
+        } else {
+            stretch_totals[2] += sf;
+        }
+    }
+
+    // Stable sort, port of walk's `boxLayoutItemInfoList.Less`: greedy
+    // items first, then non-spacers, then by minimum size descending,
+    // then by maximum size over stretch factor ascending.
+    sorted.sort_by(|a, b| {
+        if a.greedy != b.greedy {
+            return if a.greedy {
+                std::cmp::Ordering::Less
+            } else {
+                std::cmp::Ordering::Greater
+            };
+        }
+        if a.is_spacer != b.is_spacer {
+            return if b.is_spacer {
+                std::cmp::Ordering::Less
+            } else {
+                std::cmp::Ordering::Greater
+            };
+        }
+        let min_diff = a.min_size - b.min_size;
+        if min_diff == 0 {
+            (a.max_size / a.stretch).cmp(&(b.max_size / b.stretch))
+        } else if min_diff > 0 {
+            std::cmp::Ordering::Less
+        } else {
+            std::cmp::Ordering::Greater
+        }
+    });
+
+    let (start1, start2, mut space1, space2);
+    if horizontal {
+        start1 = bounds.x + margins.h_near;
+        start2 = bounds.y + margins.v_near;
+        space1 = bounds.width - margins.h_near - margins.h_far;
+        space2 = bounds.height - margins.v_near - margins.v_far;
+    } else {
+        start1 = bounds.y + margins.v_near;
+        start2 = bounds.x + margins.h_near;
+        space1 = bounds.height - margins.v_near - margins.v_far;
+        space2 = bounds.width - margins.h_near - margins.h_far;
+    }
+
+    let mut spacing_remaining = spacing * (n as i32 - 1);
+    let excess = f64::from(space1 - min_sizes_remaining - spacing_remaining);
+
+    let offsets = [
+        0usize,
+        greedy_non_spacer_count,
+        greedy_non_spacer_count + greedy_spacer_count,
+    ];
+    let counts = [
+        greedy_non_spacer_count,
+        greedy_spacer_count,
+        n - greedy_non_spacer_count - greedy_spacer_count,
+    ];
+    let mut sizes = vec![0i32; n];
+
+    for group in 0..3 {
+        let mut stretch_remaining = stretch_totals[group];
+        for j in 0..counts[group] {
+            let info = sorted[offsets[group] + j];
+            let k = info.index;
+            let stretch = stretch_factors[k];
+            let min_size = info.min_size;
+            let max_size = info.max_size;
+
+            let mut size;
+            let mut corrected = false;
+            if shrinkable_amount1[k] > 0 {
+                size = info.pref_size;
+                if excess < 0.0 {
+                    let share = -excess / f64::from(shrinkable_amount1_total)
+                        * f64::from(shrinkable_amount1[k]);
+                    size -= shrinkable_amount1[k].min(share.round() as i32);
+                    corrected = true;
+                }
+            } else {
+                size = min_size;
+            }
+
+            if !corrected && min_size < max_size {
+                let excess_space = f64::from(space1 - min_sizes_remaining - spacing_remaining);
+                size += (excess_space * f64::from(stretch) / f64::from(stretch_remaining))
+                    .round() as i32;
+                if size < min_size {
+                    size = min_size;
+                } else if size > max_size {
+                    size = max_size;
+                }
+            }
+
+            sizes[k] = size;
+
+            if shrinkable_amount1[k] > 0 {
+                min_sizes_remaining -= info.pref_size;
+            } else {
+                min_sizes_remaining -= min_size;
+            }
+            stretch_remaining -= stretch;
+            space1 -= size + spacing;
+            spacing_remaining -= spacing;
+        }
+    }
+
+    let excess_total = space1 - min_sizes_remaining - spacing_remaining;
+    let excess_share = excess_total / n as i32;
+    let half_excess_share = excess_total / (n as i32 * 2);
+    let mut p1 = start1;
+    let mut results = Vec::with_capacity(n);
+
+    for i in 0..n {
+        let s1 = sizes[i];
+
+        let s2 = if horizontal && items[i].has_hfw() {
+            items[i].hfw.as_ref().unwrap()(s1)
+        } else if shrinkable2[i] || growable2[i] {
+            space2
+        } else {
+            pref_sizes2[i]
+        };
+
+        let align = if items[i].alignment == Alignment2D::Default {
+            container_alignment
+        } else {
+            items[i].alignment
+        };
+        let h = align.h();
+        let v = align.v();
+
+        let (x, y, w, hgt);
+        if horizontal {
+            // Advance before the item.
+            match h {
+                HAlign::Near => {}
+                HAlign::Far => p1 += excess_share,
+                HAlign::Center => p1 += half_excess_share,
+            }
+            let p2 = match v {
+                VAlign::Near => start2,
+                VAlign::Far => start2 + space2 - s2,
+                VAlign::Center => start2 + (space2 - s2) / 2,
+            };
+            (x, y, w, hgt) = (p1, p2, s1, s2);
+        } else {
+            match v {
+                VAlign::Near => {}
+                VAlign::Far => p1 += excess_share,
+                VAlign::Center => p1 += half_excess_share,
+            }
+            let p2 = match h {
+                HAlign::Near => start2,
+                HAlign::Far => start2 + space2 - s2,
+                HAlign::Center => start2 + (space2 - s2) / 2,
+            };
+            (x, y, w, hgt) = (p2, p1, s2, s1);
+        }
+
+        // Advance after the item.
+        if horizontal {
+            match h {
+                HAlign::Near => p1 += excess_share,
+                HAlign::Far => {}
+                HAlign::Center => p1 += half_excess_share,
+            }
+        } else {
+            match v {
+                VAlign::Near => p1 += excess_share,
+                VAlign::Far => {}
+                VAlign::Center => p1 += half_excess_share,
+            }
+        }
+
+        p1 += s1 + spacing;
+        results.push(Rectangle::new(x, y, w, hgt));
+    }
+
+    results
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Builds a leaf item for the algorithm tests without touching the
+    /// platform layer.
+    fn leaf(
+        min: Size,
+        ideal: Size,
+        flags: LayoutFlags,
+        stretch: i32,
+        alignment: Alignment2D,
+    ) -> BoxItem {
+        BoxItem {
+            core: Rc::new(Core::fake()),
+            min,
+            ideal,
+            max: Size::default(),
+            flags,
+            stretch,
+            alignment,
+            is_spacer: false,
+            hfw: None,
+        }
+    }
+
+    fn run(items: &[BoxItem], orientation: Orientation, bounds: Size) -> Vec<Rectangle> {
+        box_layout_items(
+            items,
+            orientation,
+            Alignment2D::Default,
+            Rectangle::new(0, 0, bounds.width, bounds.height),
+            DEFAULT_MARGINS,
+            DEFAULT_SPACING,
+        )
+    }
+
+    // The expectations below are derived by hand from walk's
+    // `boxLayoutItems`, which this port follows line by line. Two
+    // behaviors are worth noting, both inherited from walk:
+    //
+    // * The default alignment (`AlignHVDefault`) is not matched by any
+    //   case in walk's placement switches, so it takes their `default`
+    //   branch: items are centered in the cross axis and the excess is
+    //   shared equally before and after each item.
+    // * Even `Near`-aligned items advance by one excess share after
+    //   themselves, so a box whose children are all non-greedy spreads
+    //   them out. In practice greedy children (text edits, splitters)
+    //   absorb the excess first and the shares shrink to zero.
+
+    #[test]
+    fn vertical_box_near_aligned_items_start_at_top() {
+        let near = Alignment2D::HNearVNear;
+        let items = [
+            leaf(Size::new(50, 12), Size::new(50, 12), LayoutFlags::NONE, 1, near),
+            leaf(Size::new(60, 20), Size::new(60, 20), LayoutFlags::NONE, 1, near),
+            leaf(Size::new(40, 8), Size::new(40, 8), LayoutFlags::NONE, 1, near),
+        ];
+        let results = run(&items, Orientation::Vertical, Size::new(200, 300));
+
+        // space1 = 282, mins 40, spacing 12, excess 230, share 76.
+        assert_eq!(results[0], Rectangle::new(9, 9, 50, 12));
+        assert_eq!(results[1], Rectangle::new(9, 103, 60, 20));
+        assert_eq!(results[2], Rectangle::new(9, 205, 40, 8));
+    }
+
+    #[test]
+    fn vertical_box_greedy_child_takes_excess() {
+        // Flags as walk's fill-style controls have them: growable in
+        // both directions, greedy along the layout's main axis.
+        let fill = LayoutFlags::GROWABLE_HORZ
+            | LayoutFlags::GROWABLE_VERT
+            | LayoutFlags::GREEDY_VERT;
+        let items = [
+            leaf(Size::new(50, 12), Size::new(50, 12), LayoutFlags::NONE, 1, Alignment2D::Default),
+            leaf(Size::new(50, 20), Size::new(50, 20), fill, 1, Alignment2D::Default),
+        ];
+        let results = run(&items, Orientation::Vertical, Size::new(200, 300));
+
+        // The greedy child absorbs the excess, so the alignment
+        // shares are zero: the label sits at the top margin, centered
+        // horizontally (default cross-axis alignment), and the fill
+        // child takes the full width down to the bottom margin.
+        assert_eq!(results[0], Rectangle::new(75, 9, 50, 12));
+        assert_eq!(results[1], Rectangle::new(9, 27, 182, 264));
+    }
+
+    #[test]
+    fn horizontal_box_gives_extra_width_by_stretch_factor() {
+        let grow = LayoutFlags::GROWABLE_HORZ;
+        let items = [
+            leaf(Size::new(40, 20), Size::new(40, 20), grow, 1, Alignment2D::Default),
+            leaf(Size::new(40, 20), Size::new(40, 20), grow, 3, Alignment2D::Default),
+        ];
+        let results = run(&items, Orientation::Horizontal, Size::new(400, 100));
+
+        // space1 = 382, mins 40 + 40, spacing 6, excess 296 split
+        // 1:3 => 74 and 222 on top of the minimums; the row fills
+        // exactly: 114 + 6 + 262 = 382.
+        assert_eq!(results[0], Rectangle::new(9, 40, 114, 20));
+        assert_eq!(results[1], Rectangle::new(129, 40, 262, 20));
+    }
+
+    #[test]
+    fn vertical_box_centers_default_aligned_child_in_cross_axis() {
+        let items = [leaf(
+            Size::new(40, 20),
+            Size::new(40, 20),
+            LayoutFlags::NONE,
+            1,
+            Alignment2D::Default,
+        )];
+        let results = run(&items, Orientation::Vertical, Size::new(200, 100));
+
+        // Cross axis: 9 + (182 - 40) / 2 = 80. Main axis: one item,
+        // excess 62, half share 31 before: 9 + 31 = 40.
+        assert_eq!(results[0], Rectangle::new(80, 40, 40, 20));
+    }
+}
