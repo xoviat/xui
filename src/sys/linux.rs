@@ -22,7 +22,7 @@ use gtk4::{Button, Fixed, Label, Window};
 use super::{Measure, NativeId, lookup};
 use crate::core::{Core, Kind};
 use crate::error::{Error, Result};
-use crate::geometry::{Rectangle, Size};
+use crate::geometry::{Margins, Rectangle, Size};
 use crate::layout::Orientation;
 
 thread_local! {
@@ -48,6 +48,17 @@ thread_local! {
     /// fraction, so walk's min/max live here.
     static PROGRESS_RANGE: RefCell<HashMap<NativeId, (i32, i32)>> =
         RefCell::new(HashMap::new());
+}
+
+thread_local! {
+    /// Group box container id → its `GtkFrame`, which is chrome:
+    /// sys-internal, resized with the container, and the carrier of
+    /// its title (walk's hWndGroupBox).
+    static FRAMES: RefCell<HashMap<NativeId, NativeId>> = RefCell::new(HashMap::new());
+
+    /// Group box container id → its layout inset, the area below the
+    /// title (walk's compositePos).
+    static INSETS: RefCell<HashMap<NativeId, Margins>> = RefCell::new(HashMap::new());
 }
 
 fn init() -> Result<()> {
@@ -180,7 +191,47 @@ pub(crate) fn create_widget(
             });
             (check.upcast(), Some(toggled), None)
         }
+        Kind::GroupBox => (Fixed::new().upcast(), None, None),
     };
+
+    if kind == Kind::GroupBox {
+        // The frame is chrome: sys-internal, resized with the
+        // container in set_bounds, carrying the title (walk's
+        // hWndGroupBox). Children are siblings of it inside the
+        // container, so walk's layout places them directly.
+        let frame = gtk4::Frame::new(None);
+        frame.set_size_request(80, 24);
+        // walk measures the title as the height of "gM"; a probe
+        // label with the same font gives GTK's equivalent.
+        let probe = gtk4::Label::new(Some("gM"));
+        let (_, title_height, _, _) = probe.measure(gtk4::Orientation::Vertical, -1);
+
+        if let Ok(fixed) = created.clone().downcast::<Fixed>() {
+            fixed.put(&frame, 0.0, 0.0);
+        }
+        let frame_id = next_id();
+        WIDGETS.with(|widgets| {
+            widgets.borrow_mut().insert(frame_id, Native {
+                widget: frame.upcast(),
+                toggled: None,
+                value_changed: None,
+            });
+        });
+        FRAMES.with(|frames| {
+            frames.borrow_mut().insert(id, frame_id);
+        });
+        INSETS.with(|insets| {
+            insets.borrow_mut().insert(
+                id,
+                Margins {
+                    h_near: 1,
+                    v_near: title_height.max(0),
+                    h_far: 1,
+                    v_far: 4,
+                },
+            );
+        });
+    }
 
     if let Some(parent_id) = parent {
         let parent_widget = widget(parent_id)?;
@@ -254,6 +305,17 @@ fn relayout_on_resize(fixed: &Fixed, id: NativeId) {
 }
 
 pub(crate) fn destroy(id: NativeId) {
+    // A group box's frame is destroyed with its container.
+    if let Some(frame_id) = FRAMES.with(|frames| frames.borrow_mut().remove(&id))
+        && let Some(frame) = WIDGETS.with(|widgets| widgets.borrow_mut().remove(&frame_id))
+        && frame.widget.parent().is_some()
+    {
+        frame.widget.unparent();
+    }
+    INSETS.with(|insets| {
+        insets.borrow_mut().remove(&id);
+    });
+
     let Some(native) = WIDGETS.with(|widgets| widgets.borrow_mut().remove(&id)) else {
         return;
     };
@@ -461,6 +523,19 @@ pub(crate) fn set_text(id: NativeId, text: &str) -> Result<()> {
 }
 
 pub(crate) fn set_title(id: NativeId, title: &str) -> Result<()> {
+    // A group box's title lives on its frame.
+    if lookup(id).is_some_and(|core| core.kind == Kind::GroupBox) {
+        let frame_id = FRAMES
+            .with(|frames| frames.borrow().get(&id).copied())
+            .ok_or_else(|| Error::Invalid("group box without frame".into()))?;
+        let frame = widget(frame_id)?;
+        let frame = frame
+            .downcast::<gtk4::Frame>()
+            .map_err(|_| Error::Invalid("not a frame".into()))?;
+        frame.set_label(Some(title));
+        return Ok(());
+    }
+
     let widget = widget(id)?;
     let window = widget
         .downcast::<Window>()
@@ -470,6 +545,18 @@ pub(crate) fn set_title(id: NativeId, title: &str) -> Result<()> {
 }
 
 pub(crate) fn get_text(id: NativeId) -> String {
+    // A group box's title lives on its frame.
+    if lookup(id).is_some_and(|core| core.kind == Kind::GroupBox)
+        && let Some(frame_id) = FRAMES.with(|frames| frames.borrow().get(&id).copied())
+        && let Ok(frame) = widget(frame_id).and_then(|widget| {
+            widget
+                .downcast::<gtk4::Frame>()
+                .map_err(|_| Error::Invalid("not a frame".into()))
+        })
+    {
+        return frame.label().map(|label| label.to_string()).unwrap_or_default();
+    }
+
     let Ok(widget) = widget(id) else {
         return String::new();
     };
@@ -489,6 +576,18 @@ pub(crate) fn get_text(id: NativeId) -> String {
 }
 
 pub(crate) fn set_bounds(id: NativeId, bounds: Rectangle) {
+    // A group box's frame is chrome: it always covers the widget.
+    if let Some(frame_id) = FRAMES.with(|frames| frames.borrow().get(&id).copied())
+        && let Ok(frame) = widget(frame_id)
+    {
+        frame.set_size_request(bounds.width, bounds.height);
+        if let Some(parent) = frame.parent()
+            && let Ok(fixed) = parent.downcast::<Fixed>()
+        {
+            fixed.move_(&frame, 0.0, 0.0);
+        }
+    }
+
     let Ok(widget) = widget(id) else {
         return;
     };
@@ -498,6 +597,14 @@ pub(crate) fn set_bounds(id: NativeId, bounds: Rectangle) {
     {
         fixed.move_(&widget, bounds.x as f64, bounds.y as f64);
     }
+}
+
+/// The layout inset of a group box (walk's `compositePos`): the
+/// area below the title that children are laid out in. Zero for
+/// every other widget.
+pub(crate) fn layout_inset(id: NativeId) -> Margins {
+    INSETS.with(|insets| insets.borrow().get(&id).copied())
+        .unwrap_or_default()
 }
 
 pub(crate) fn set_size_pixels(id: NativeId, size: Size) {

@@ -12,7 +12,7 @@ use std::rc::{Rc, Weak};
 
 use crate::error::Result;
 use crate::event::Event;
-use crate::geometry::{Alignment2D, Rectangle, Size};
+use crate::geometry::{Alignment2D, Margins, Rectangle, Size};
 use crate::layout::BoxLayout;
 use crate::sys;
 
@@ -27,6 +27,7 @@ pub enum Kind {
     LineEdit,
     ProgressBar,
     Slider,
+    GroupBox,
     Composite,
     MainWindow,
 }
@@ -34,7 +35,10 @@ pub enum Kind {
 impl Kind {
     /// Containers hold children and may carry a [`BoxLayout`].
     pub fn is_container(self) -> bool {
-        matches!(self, Kind::Composite | Kind::MainWindow)
+        matches!(
+            self,
+            Kind::GroupBox | Kind::Composite | Kind::MainWindow
+        )
     }
 }
 
@@ -76,6 +80,10 @@ pub struct Core {
     /// Orientation of orientation-sensitive widgets (the slider);
     /// also decides their layout flags.
     pub(crate) orientation: Cell<crate::layout::Orientation>,
+    /// Insets of the layout area inside the widget, in native
+    /// pixels: a group box lays its children out below its title
+    /// (walk's `compositePos`). Zero for everything else.
+    pub(crate) layout_inset: Cell<Margins>,
     /// Re-entrancy guard for the form layout pass: growing the window
     /// from inside a layout pass sends a nested resize message, which
     /// must not start a second pass.
@@ -106,6 +114,7 @@ impl Core {
             enabled: Cell::new(true),
             always_consume_space: Cell::new(false),
             orientation: Cell::new(crate::layout::Orientation::Horizontal),
+            layout_inset: Cell::new(Margins::default()),
             in_layout: Cell::new(false),
             text_changed: Event::new(),
             clicked: Event::new(),
@@ -151,6 +160,7 @@ impl Core {
             enabled: Cell::new(true),
             always_consume_space: Cell::new(false),
             orientation: Cell::new(crate::layout::Orientation::Horizontal),
+            layout_inset: Cell::new(Margins::default()),
             in_layout: Cell::new(false),
             text_changed: Event::new(),
             clicked: Event::new(),
@@ -168,6 +178,26 @@ impl Drop for Core {
         sys::unregister(self.id);
         sys::destroy(self.id);
     }
+}
+
+/// Applies bounds to a widget: skips unchanged bounds and clamps
+/// non-positive sizes. A layout pass over a container that is not
+/// allocated yet can transiently produce negative extents, and the
+/// backends react differently to them — GTK logs a critical,
+/// Win32 silently ignores them — so no invalid size ever crosses
+/// the platform seam.
+pub(crate) fn apply_bounds(core: &Rc<Core>, bounds: Rectangle) {
+    let bounds = Rectangle::new(
+        bounds.x,
+        bounds.y,
+        bounds.width.max(0),
+        bounds.height.max(0),
+    );
+    if core.geometry.borrow().bounds == bounds {
+        return;
+    }
+    sys::set_bounds(core.id, bounds);
+    core.geometry.borrow_mut().bounds = bounds;
 }
 
 /// Common behavior of all widgets, port of walk's `Widget` interface.
@@ -228,12 +258,7 @@ pub trait Widget {
     /// pass; this is intended for manual positioning in layout-less
     /// containers and for top-level windows.
     fn set_bounds(&self, bounds: Rectangle) {
-        let core = self.core();
-        if core.geometry.borrow().bounds == bounds {
-            return;
-        }
-        sys::set_bounds(core.id, bounds);
-        core.geometry.borrow_mut().bounds = bounds;
+        apply_bounds(self.core(), bounds);
     }
 
     /// Sets the minimum and maximum outer size of the widget, in native

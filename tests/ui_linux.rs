@@ -28,8 +28,8 @@ use std::time::Duration;
 
 use support::UiTestLock;
 use xui::{
-    Application, BoxLayout, CheckBox, Container, Label, LineEdit, MainWindow, ProgressBar,
-    PushButton, Slider, Size, Widget,
+    Application, BoxLayout, CheckBox, Container, GroupBox, Label, LineEdit, MainWindow,
+    ProgressBar, PushButton, Slider, Size, Widget,
 };
 
 /// Shared state of the in-loop check.
@@ -42,6 +42,8 @@ struct Check {
     checkbox: CheckBox,
     progress: ProgressBar,
     slider: Slider,
+    group: GroupBox,
+    inner: Label,
     /// Events raised by the program's own changes, in order.
     log: Rc<RefCell<String>>,
     attempts: Cell<u32>,
@@ -63,6 +65,11 @@ fn step(state: &Rc<Check>) -> gtk4::glib::ControlFlow {
         && state.slider.value() == 30
         && state.slider.min_value() == 0
         && state.slider.max_value() == 50
+        // The group box title round-trips and its children are laid
+        // out below the header (walk's compositePos).
+        && state.group.title() == "group"
+        && state.inner.text() == "inner"
+        && state.inner.bounds().y >= 8
         && state.log.borrow().as_str() == "text;check;value;"
         && lb.width > 0
         && lb.height > 0
@@ -82,7 +89,8 @@ fn step(state: &Rc<Check>) -> gtk4::glib::ControlFlow {
         // that computes garbage either way.
         state.mw.set_layout(BoxLayout::vertical());
         let message = format!(
-            "visible={} label={:?} edit={:?} checked={} progress={} slider={} ({},{}) log={:?} | \
+            "visible={} label={:?} edit={:?} checked={} progress={} slider={} ({},{}) \
+             group={:?} inner={:?} (y={}) log={:?} | \
              bounds: label={lb:?} button={bb:?} | after forced layout: label={:?} button={:?}",
             state.mw.visible(),
             state.label.text(),
@@ -92,6 +100,9 @@ fn step(state: &Rc<Check>) -> gtk4::glib::ControlFlow {
             state.slider.value(),
             state.slider.min_value(),
             state.slider.max_value(),
+            state.group.title(),
+            state.inner.text(),
+            state.inner.bounds().y,
             state.log.borrow(),
             state.label.bounds(),
             state.button.bounds(),
@@ -118,7 +129,7 @@ fn form_shows_and_lays_out() {
 
     let app = thread::spawn(move || {
         let mw = MainWindow::new().expect("MainWindow::new");
-        mw.set_size(Size::new(320, 340));
+        mw.set_size(Size::new(320, 420));
         mw.set_layout(BoxLayout::vertical());
 
         let label = Label::new(&mw).expect("Label::new");
@@ -152,6 +163,11 @@ fn form_shows_and_lays_out() {
         slider.on_value_changed(move || log3.borrow_mut().push_str("value;"));
         slider.set_value(30);
 
+        let group = GroupBox::new(&mw).expect("GroupBox::new");
+        group.set_title("group").expect("group.set_title");
+        let inner = Label::new(&group).expect("inner label");
+        inner.set_text("inner").expect("inner.set_text");
+
         schedule(Rc::new(Check {
             tx,
             mw: mw.clone(),
@@ -161,6 +177,8 @@ fn form_shows_and_lays_out() {
             checkbox,
             progress,
             slider,
+            group,
+            inner,
             log,
             attempts: Cell::new(0),
         }));

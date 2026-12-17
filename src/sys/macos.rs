@@ -32,7 +32,7 @@ use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
 use super::{Measure, NativeId, lookup};
 use crate::core::{Core, Kind};
 use crate::error::{Error, Result};
-use crate::geometry::{Rectangle, Size};
+use crate::geometry::{Margins, Rectangle, Size};
 use crate::layout::Orientation;
 
 thread_local! {
@@ -488,6 +488,13 @@ pub(crate) fn measure(core: &Core) -> Measure {
     };
     let ideal = Size::new(fitting.width as i32, fitting.height as i32);
     Measure { min: ideal, ideal }
+}
+
+/// The layout inset of a group box (walk's `compositePos`). Group
+/// boxes are gated on macOS, so this is always zero there; every
+/// other widget has a zero inset anyway.
+pub(crate) fn layout_inset(_id: NativeId) -> Margins {
+    Margins::default()
 }
 
 pub(crate) fn run_message_loop() -> Result<i32> {

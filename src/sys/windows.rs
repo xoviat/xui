@@ -31,7 +31,7 @@ use windows::core::{BOOL, PCWSTR, w};
 use super::{Measure, lookup};
 use crate::core::{Core, Kind};
 use crate::error::{Error, Result};
-use crate::geometry::{Rectangle, Size, size_from_96dpi};
+use crate::geometry::{Margins, Rectangle, Size, int_from_96dpi, size_from_96dpi};
 use crate::layout::Orientation;
 
 /// `TBM_GETPOS`, which windows-rs does not generate: track bar
@@ -49,6 +49,17 @@ const DEFAULT_WINDOW_SIZE: Size = Size::new(800, 600);
 // this stage a single slot suffices.
 thread_local! {
     static ACTIVE_FORM: Cell<NativeId> = const { Cell::new(0) };
+}
+
+thread_local! {
+    /// Group box container id → its `BS_GROUPBOX` frame, which is
+    /// chrome: sys-internal, resized with the container, and the
+    /// carrier of its title (walk's hWndGroupBox).
+    static FRAMES: RefCell<HashMap<NativeId, NativeId>> = RefCell::new(HashMap::new());
+
+    /// Group box container id → its layout inset, the area below the
+    /// title (walk's compositePos).
+    static INSETS: RefCell<HashMap<NativeId, Margins>> = RefCell::new(HashMap::new());
 }
 
 use super::NativeId;
@@ -370,6 +381,15 @@ pub(crate) fn create_widget(
                 ),
                 Default::default(),
             ),
+            // A group box is a container in our own class — so child
+            // notifications keep reaching our window procedure —
+            // with the BS_GROUPBOX frame created below as chrome,
+            // matching walk's two-window design.
+            Kind::GroupBox => (
+                COMPOSITE_CLASS,
+                WS_CHILD | WS_VISIBLE,
+                WS_EX_CONTROLPARENT,
+            ),
         };
 
         let hwnd = if kind == Kind::MainWindow {
@@ -430,11 +450,60 @@ pub(crate) fn create_widget(
 
         let id = hwnd.0 as isize;
         apply_default_font(id);
+
+        if kind == Kind::GroupBox {
+            // The frame is chrome: not part of the widget tree, it
+            // always covers the container (resized in set_bounds) and
+            // carries the title.
+            let frame = CreateWindowExW(
+                Default::default(),
+                w!("BUTTON"),
+                PCWSTR(title.as_ptr()),
+                WINDOW_STYLE(WS_CHILD.0 | WS_VISIBLE.0 | BS_GROUPBOX as u32),
+                0,
+                0,
+                80,
+                24,
+                Some(hwnd),
+                None,
+                Some(HINSTANCE(hinstance.0)),
+                None,
+            )
+            .map_err(|e| Error::Platform(format!("CreateWindowExW: {e}")))?;
+            let frame_id = frame.0 as isize;
+            apply_default_font(frame_id);
+            FRAMES.with(|frames| {
+                frames.borrow_mut().insert(id, frame_id);
+            });
+
+            // walk's compositePos: 1/96" padding at the sides, the
+            // title height above, four native pixels below.
+            let dpi = GetDpiForWindow(hwnd);
+            let dpi = if dpi == 0 { 96 } else { dpi };
+            let header = text_size(frame_id, "gM").height;
+            INSETS.with(|insets| {
+                insets.borrow_mut().insert(
+                    id,
+                    Margins {
+                        h_near: int_from_96dpi(1, dpi),
+                        v_near: header,
+                        h_far: int_from_96dpi(1, dpi),
+                        v_far: 4,
+                    },
+                );
+            });
+        }
         Ok(id)
     }
 }
 
 pub(crate) fn destroy(id: NativeId) {
+    FRAMES.with(|frames| {
+        frames.borrow_mut().remove(&id);
+    });
+    INSETS.with(|insets| {
+        insets.borrow_mut().remove(&id);
+    });
     let hwnd = HWND(id as _);
     unsafe {
         if !IsWindow(Some(hwnd)).as_bool() {
@@ -577,6 +646,12 @@ pub(crate) fn set_text(id: NativeId, text: &str) -> Result<()> {
 }
 
 pub(crate) fn set_title(id: NativeId, title: &str) -> Result<()> {
+    // A group box's title lives on its frame.
+    if lookup(id).is_some_and(|core| core.kind == Kind::GroupBox)
+        && let Some(frame) = FRAMES.with(|frames| frames.borrow().get(&id).copied())
+    {
+        return set_window_text(frame, title);
+    }
     set_window_text(id, title)
 }
 
@@ -588,6 +663,12 @@ fn set_window_text(id: NativeId, text: &str) -> Result<()> {
 }
 
 pub(crate) fn get_text(id: NativeId) -> String {
+    // A group box's title lives on its frame.
+    if lookup(id).is_some_and(|core| core.kind == Kind::GroupBox)
+        && let Some(frame) = FRAMES.with(|frames| frames.borrow().get(&id).copied())
+    {
+        return get_text(frame);
+    }
     let hwnd = HWND(id as _);
     unsafe {
         let len = GetWindowTextLengthW(hwnd);
@@ -613,6 +694,28 @@ pub(crate) fn set_bounds(id: NativeId, bounds: Rectangle) {
             SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_NOZORDER,
         );
     }
+    // A group box's frame is chrome: it always covers the widget.
+    if let Some(frame) = FRAMES.with(|frames| frames.borrow().get(&id).copied()) {
+        unsafe {
+            let _ = SetWindowPos(
+                HWND(frame as _),
+                None,
+                0,
+                0,
+                bounds.width,
+                bounds.height,
+                SWP_NOACTIVATE | SWP_NOZORDER,
+            );
+        }
+    }
+}
+
+/// The layout inset of a group box (walk's `compositePos`): the
+/// area below the title that children are laid out in. Zero for
+/// every other widget.
+pub(crate) fn layout_inset(id: NativeId) -> Margins {
+    INSETS.with(|insets| insets.borrow().get(&id).copied())
+        .unwrap_or_default()
 }
 
 pub(crate) fn set_size_pixels(id: NativeId, size: Size) {

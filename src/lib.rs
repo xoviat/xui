@@ -75,5 +75,6 @@ pub use geometry::{
 };
 pub use layout::{BoxLayout, LayoutFlags, Orientation};
 pub use widgets::{
-    CheckBox, Composite, Label, LineEdit, MainWindow, ProgressBar, PushButton, Slider,
+    CheckBox, Composite, GroupBox, Label, LineEdit, MainWindow, ProgressBar, PushButton,
+    Slider,
 };

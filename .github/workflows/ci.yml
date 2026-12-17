@@ -41,7 +41,22 @@ jobs:
       - name: Build
         run: cargo build --all-targets
       - name: Test
-        run: xvfb-run -a cargo test
+        env:
+          # No accessibility bus on the runner; GTK recommends this
+          # to silence its warning.
+          GTK_A11Y: none
+        run: |
+          set -o pipefail
+          xvfb-run -a cargo test 2>&1 | tee test-output.log
+          # A Gtk-CRITICAL is GTK reporting a failed assertion — the
+          # backend violated the API contract (for example by
+          # passing an invalid size). Fail the step on it, as
+          # -D warnings does for our own code.
+          if grep -q "Gtk-CRITICAL" test-output.log; then
+            echo "::error::Gtk-CRITICAL messages in the test output:"
+            grep "Gtk-CRITICAL" test-output.log
+            exit 1
+          fi
       - name: Clippy
         run: cargo clippy --all-targets -- -D warnings
 

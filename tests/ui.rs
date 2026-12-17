@@ -19,8 +19,8 @@ use support::UiTestLock;
 use windows::Win32::UI::Controls::{PBM_GETPOS, TB_ENDTRACK, TBM_GETRANGEMAX};
 use windows::Win32::UI::WindowsAndMessaging::{BM_GETCHECK, WM_HSCROLL};
 use xui::{
-    Alignment2D, BoxLayout, CheckBox, Container, Label, LineEdit, MainWindow, ProgressBar,
-    PushButton, Slider, Size, Widget,
+    Alignment2D, BoxLayout, CheckBox, Container, GroupBox, Label, LineEdit, MainWindow,
+    ProgressBar, PushButton, Slider, Size, Widget,
 };
 
 const TITLE: &str = "xui ui test";
@@ -40,7 +40,7 @@ fn control_events_work() {
     // `WM_GETTEXT`.
     let app = thread::spawn(|| {
         let mw = MainWindow::new().expect("MainWindow::new");
-        mw.set_size(Size::new(320, 340));
+        mw.set_size(Size::new(320, 420));
         mw.set_layout(BoxLayout::vertical());
         // A layout property change relayouts through the container's
         // layout (exercise the contract; the exact gap has no
@@ -102,6 +102,11 @@ fn control_events_work() {
                 let _ = label.set_text("slid");
             }
         });
+
+        let group = GroupBox::new(&mw).expect("GroupBox::new");
+        group.set_title("group").expect("group.set_title");
+        let inner = Label::new(&group).expect("inner label");
+        inner.set_text("inner").expect("inner.set_text");
 
         // The title is set last: when the test sees it, the whole
         // widget tree exists.
@@ -180,6 +185,23 @@ fn control_events_work() {
     // parent like a user drag's) reaches value_changed.
     window.send(WM_HSCROLL, TB_ENDTRACK as usize, slider.handle());
     assert_eq!(label.text(), "slid");
+
+    // The group box frames its children below the title: its frame
+    // carries the title (set through GroupBox::set_title), and the
+    // inner label sits below the header instead of at the
+    // container's origin (walk's compositePos).
+    let frame = window
+        .find_child_with_text("BUTTON", "group")
+        .expect("no group box frame");
+    let inner = window
+        .find_child_with_text("STATIC", "inner")
+        .expect("no inner label");
+    let (_, frame_top, _, _) = frame.screen_bounds();
+    let (_, inner_top, _, _) = inner.screen_bounds();
+    assert!(
+        inner_top > frame_top,
+        "inner label not below the group box title: frame {frame_top}, inner {inner_top}"
+    );
 
     // The push button click still works.
     button.click();

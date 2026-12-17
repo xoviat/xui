@@ -14,7 +14,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use crate::core::{Core, Kind, Widget};
+use crate::core::{Core, Kind, Widget, apply_bounds};
 use crate::geometry::{
     margins_from_96dpi, Alignment2D, HAlign, Margins, Rectangle, Size, VAlign,
 };
@@ -357,7 +357,15 @@ fn layout_container(container: &Rc<Core>, layout: &Rc<BoxLayout>, size: Size, ct
         return;
     }
 
-    let bounds = Rectangle::new(0, 0, size.width, size.height);
+    // walk's groupbox places its content below the title
+    // (compositePos); other containers have a zero inset.
+    let inset = container.layout_inset.get();
+    let bounds = Rectangle::new(
+        inset.h_near,
+        inset.v_near,
+        size.width - inset.h_near - inset.h_far,
+        size.height - inset.v_near - inset.v_far,
+    );
     let results = box_layout_items(
         &items,
         layout.orientation(),
@@ -369,10 +377,7 @@ fn layout_container(container: &Rc<Core>, layout: &Rc<BoxLayout>, size: Size, ct
 
     for (item, rect) in items.iter().zip(results) {
         let child = &item.core;
-        if child.geometry.borrow().bounds != rect {
-            sys::set_bounds(child.id, rect);
-            child.geometry.borrow_mut().bounds = rect;
-        }
+        apply_bounds(child, rect);
         // Walk recurses into every container in the results, even when
         // its own bounds did not change: a grandchild may have changed.
         if child.kind.is_container()
@@ -537,6 +542,13 @@ pub(crate) fn box_min_size_for_size(container: &Rc<Core>, size: Size, ctx: &mut 
         s.width += max_secondary;
     }
 
+    // The inset (group box title area) is part of the minimum size,
+    // as walk's groupBoxLayoutItem adds compositePos to the child's
+    // minimum.
+    let inset = container.layout_inset.get();
+    s.width += inset.h_near + inset.h_far;
+    s.height += inset.v_near + inset.v_far;
+
     s
 }
 
@@ -593,7 +605,7 @@ fn leaf_layout_flags(core: &Core) -> LayoutFlags {
                 LayoutFlags::SHRINKABLE_HORZ | LayoutFlags::GROWABLE_HORZ
             }
         }
-        Kind::Label | Kind::Composite | Kind::MainWindow => LayoutFlags::NONE,
+        Kind::Label | Kind::GroupBox | Kind::Composite | Kind::MainWindow => LayoutFlags::NONE,
     }
 }
 
