@@ -7,25 +7,41 @@ Library Kit" for Go.
 xui follows the approach of walk's
 [`multiplatform.md`](https://github.com/lpintes/walk/blob/master/multiplatform.md):
 one public API with a separate implementation per operating system
-(`windows` and `linux` modules behind a `cfg`-selected platform
-layer), native controls, and walk's own layout engine so that forms
-look and behave the same everywhere.
+(`windows`, `linux` and `macos` modules behind a `cfg`-selected
+platform layer), native controls, and walk's own layout engine so
+that forms look and behave the same everywhere.
 
 ## Status
 
-Both platform backends work with the first controls:
+Three backends work end to end on CI (Windows, Linux, macOS):
 
-- `MainWindow`, `Composite`, `Label`, `PushButton`
-- walk's box layout engine (margins, spacing, stretch factors,
-  alignment), ported line by line and unit tested on both platforms
-- Win32 backend: message loop with dialog keys (Tab/Enter),
-  per-monitor DPI, default font, text measuring, `WM_COMMAND` routing
-- GTK 4 backend: `GtkFixed` placement under walk's own layout engine,
+- **Widgets**: `MainWindow`, `Composite`, `Label`, `PushButton`,
+  `LineEdit`, `CheckBox`, `RadioButton` (with walk's group
+  semantics), `ProgressBar`, `Slider` (horizontal and vertical),
+  `GroupBox` — see the [support matrix](#support-matrix) for
+  properties, events and the macOS gate.
+- **Layout**: walk's box layout engine ported line by line
+  (margins, spacing, stretch factors, alignment, height-for-width
+  branches ready for `TextEdit`), unit tested against both
+  hand-derived expectations and walk's own output
+  (`tests/data/walk_golden.rs`).
+- **Win32**: message loop with dialog keys (Tab/Enter), per-monitor
+  DPI, default font, `WM_COMMAND`/scroll routing, the application
+  manifest as a real `RT_MANIFEST`, `PrintWindow` screenshots that
+  work while the window is hidden.
+- **GTK 4**: `GtkFixed` placement under walk's own layout engine,
   GTK measurement, resize tracking through a tick callback, signal
-  wiring — tested end to end on CI under Xvfb
-- UI test facility: drives a real window on Windows (raw window
-  messages, `PrintWindow` screenshots that work while the window is
-  hidden) and runs the GTK application end to end on Linux
+  wiring — tested end to end on CI under Xvfb, with a guard that
+  fails the run on any `Gtk-CRITICAL`.
+- **macOS (objc2)**: the basic four widgets, AppKit frames with
+  walk's top-left coordinate flip, a stopped-and-woken
+  `NSApplication` run loop, window delegate for resize/close.
+  Widgets beyond the basic four return `Err(Unsupported)` until
+  they are ported there.
+- **Events**: portable publishers with attach/detach
+  (`Subscription`), snapshotting, and panics contained at the
+  native callback boundary; each backend translates its native
+  notification so every change is announced exactly once.
 
 ## Example
 
@@ -53,15 +69,69 @@ fn main() -> xui::Result<()> {
 }
 ```
 
+## Support matrix
+
+Common properties on every widget: `visible`/`set_visible`,
+`enabled`/`set_enabled`, `bounds`/`set_bounds`, `request_layout`.
+Containers add `set_layout` (`BoxLayout` with margins, spacing,
+alignment) and stretch factors.
+
+| Widget | Properties | Events | Windows | Linux | macOS |
+| --- | --- | --- | --- | --- | --- |
+| `MainWindow` | title, size | — | ✓ | ✓ | ✓ |
+| `Composite` | layout | — | ✓ | ✓ | ✓ |
+| `Label` | text, alignment, always_consume_space | `text_changed` | ✓ | ✓ | ✓ |
+| `PushButton` | text | `clicked` | ✓ | ✓ | ✓ |
+| `LineEdit` | text, read_only | `text_changed` | ✓ | ✓ | gated |
+| `CheckBox` | text, checked | `checked_changed`, `clicked` | ✓ | ✓ | gated |
+| `RadioButton` | text, checked, group | `checked_changed`, `clicked` | ✓ | ✓ | gated |
+| `ProgressBar` | value, range | — | ✓ | ✓ | gated |
+| `Slider` | value, range, orientation | `value_changed` | ✓ | ✓ | gated |
+| `GroupBox` | title, layout inset | — | ✓ | ✓ | gated |
+
+"Gated" means construction returns `Error::Unsupported` on that
+platform yet (walk's per-platform porting order).
+
+### Test coverage
+
+| Test | Windows | Linux | macOS | Covers |
+| --- | --- | --- | --- | --- |
+| layout/event unit tests | ✓ | ✓ | ✓ | the shared scenario table (hand-derived and against walk's golden output), event order/detach/panic containment |
+| `tests/ui.rs` | ✓ | — | — | a real window driven by raw messages: every widget's native notification, user-style clicks, the radio group dance and tab stops, the cross-backend scenario (one-way visibility/enablement plus events), screenshots |
+| `tests/ui_linux.rs` | — | ✓ | — | the same cross-backend scenario in the GTK loop: programmatic events exactly once and in order, hide/show round trips, recursive enablement. User clicks are a Windows-only stage limit |
+| `tests/ui_macos.rs` | — | — | ✓ | initial text and bounds only; the cross-backend scenario needs `LineEdit`, which is still gated — stage limit |
+
+The cross-backend scenario (one nested tree, the same visibility,
+enablement and event checks) lives in `tests/support/scenario.rs`
+and documents how each platform drives it.
+
 ## Testing
 
 ```sh
-cargo test
+cargo test                              # all platforms
 cargo clippy --all-targets -- -D warnings
+cargo clippy --target aarch64-apple-darwin --all-targets -- -D warnings  # macOS code from anywhere
 ```
 
-CI runs the build, tests and clippy with `-D warnings` on Windows and
-on Linux.
+CI runs the build, tests and clippy with `-D warnings` on
+`windows-latest`, `ubuntu-latest` (under Xvfb) and `macos-latest`.
+UI test screenshots land in `target/ui-test/`.
+
+To type-check the Linux-only code (the GTK backend and
+`tests/ui_linux.rs`) from a machine without GTK development
+packages:
+
+```powershell
+powershell -File tools/check-linux.ps1
+```
+
+It compiles a tiny `pkg-config` shim into the gitignored `.tmp/`
+(`cargo check` never links, so the probe results are unused) and
+runs `cargo check --target x86_64-unknown-linux-gnu --all-targets`
+with CI's warning policy.
+
+Layout expectations can be regenerated from a walk checkout with
+`tools/layout_golden/` (see its README).
 
 ## License
 

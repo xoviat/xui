@@ -46,6 +46,9 @@ struct Check {
     inner: Label,
     radio1: RadioButton,
     radio2: RadioButton,
+    /// The cross-backend nested scenario (support::scenario), the
+    /// same tree the Windows UI test builds.
+    scenario: support::scenario::NestedScenario,
     /// Events raised by the program's own changes, in order.
     log: Rc<RefCell<String>>,
     attempts: Cell<u32>,
@@ -58,6 +61,40 @@ fn schedule(state: Rc<Check>) {
 }
 
 fn step(state: &Rc<Check>) -> gtk4::glib::ControlFlow {
+    // The visibility round trips and the enablement cycle run on
+    // every pass and end restored, so retries repeat safely; their
+    // outcome joins `ok` below (a panic in this callback must not
+    // cross the FFI boundary).
+    let before = state.scenario.button.bounds();
+    state.scenario.inner.set_visible(false);
+    let hidden = state.scenario.button.bounds();
+    state.scenario.inner.set_visible(true);
+    let restored = state.scenario.button.bounds();
+    let container_visibility =
+        before.height > 0 && hidden.y < before.y && restored == before;
+
+    let edit_before = state.scenario.edit.bounds();
+    state.scenario.nested_label.set_visible(false);
+    let edit_hidden = state.scenario.edit.bounds();
+    state.scenario.nested_label.set_visible(true);
+    let edit_restored = state.scenario.edit.bounds();
+    let leaf_visibility =
+        edit_before.x > 0 && edit_hidden.x < edit_before.x && edit_restored == edit_before;
+
+    state.scenario.button.set_enabled(false);
+    let button_disabled = !state.scenario.button.enabled();
+    state.scenario.button.set_enabled(true);
+    state.scenario.outer.set_enabled(false);
+    let recursive_disabled = !state.scenario.inner.enabled() && !state.scenario.button.enabled();
+    state.scenario.outer.set_enabled(true);
+    let reenabled = state.scenario.inner.enabled() && state.scenario.button.enabled();
+
+    let scenario_ok = container_visibility
+        && leaf_visibility
+        && button_disabled
+        && recursive_disabled
+        && reenabled;
+
     let lb = state.label.bounds();
     let bb = state.button.bounds();
     let ok = state.label.text() == "before"
@@ -76,7 +113,12 @@ fn step(state: &Rc<Check>) -> gtk4::glib::ControlFlow {
         // first and published exactly one event for it.
         && !state.radio1.checked()
         && state.radio2.checked()
-        && state.log.borrow().as_str() == "text;check;value;uncheck;"
+        && state.log.borrow().as_str()
+            == format!(
+                "text;check;value;uncheck;{}",
+                support::scenario::EXPECTED_EVENTS
+            )
+        && scenario_ok
         && lb.width > 0
         && lb.height > 0
         && bb.width > 0
@@ -97,6 +139,8 @@ fn step(state: &Rc<Check>) -> gtk4::glib::ControlFlow {
         let message = format!(
             "visible={} label={:?} edit={:?} checked={} progress={} slider={} ({},{}) \
              group={:?} inner={:?} (y={}) radios={}/{} log={:?} | \
+             scenario vis={container_visibility}/{leaf_visibility} \
+             enable={button_disabled}/{recursive_disabled}/{reenabled} | \
              bounds: label={lb:?} button={bb:?} | after forced layout: label={:?} button={:?}",
             state.mw.visible(),
             state.label.text(),
@@ -137,7 +181,7 @@ fn form_shows_and_lays_out() {
 
     let app = thread::spawn(move || {
         let mw = MainWindow::new().expect("MainWindow::new");
-        mw.set_size(Size::new(320, 480));
+        mw.set_size(Size::new(320, 560));
         mw.set_layout(BoxLayout::vertical());
 
         let label = Label::new(&mw).expect("Label::new");
@@ -189,6 +233,18 @@ fn form_shows_and_lays_out() {
         radio2.set_text("two").expect("radio2.set_text");
         radio2.set_checked(true);
 
+        // The cross-backend scenario (support::scenario): the same
+        // nested tree and events as the Windows UI test, driven here
+        // through the portable API. The construction text is set
+        // before the handlers attach; the two changes below record
+        // in the shared order.
+        let scenario = support::scenario::build_nested_scenario(&mw, {
+            let log = log.clone();
+            move |token| log.borrow_mut().push_str(token)
+        });
+        scenario.edit.set_text("hello").expect("scenario edit");
+        scenario.checkbox.set_checked(true);
+
         schedule(Rc::new(Check {
             tx,
             mw: mw.clone(),
@@ -202,6 +258,7 @@ fn form_shows_and_lays_out() {
             inner,
             radio1,
             radio2,
+            scenario,
             log,
             attempts: Cell::new(0),
         }));

@@ -11,7 +11,9 @@
 
 mod support;
 
+use std::cell::RefCell;
 use std::path::Path;
+use std::rc::Rc;
 use std::thread;
 use std::time::Duration;
 
@@ -40,7 +42,7 @@ fn control_events_work() {
     // `WM_GETTEXT`.
     let app = thread::spawn(|| {
         let mw = MainWindow::new().expect("MainWindow::new");
-        mw.set_size(Size::new(320, 480));
+        mw.set_size(Size::new(320, 560));
         mw.set_layout(BoxLayout::vertical());
         // A layout property change relayouts through the container's
         // layout (exercise the contract; the exact gap has no
@@ -122,6 +124,27 @@ fn control_events_work() {
                 let _ = label.set_text("radio");
             }
         });
+
+        // The cross-backend scenario (support::scenario): the same
+        // nested tree and events as the Linux UI test. Its tokens go
+        // to a label — the "log" marker keeps it unique among the
+        // empty STATIC windows — because portable handles must not
+        // leave this thread; the test thread reads it with
+        // WM_GETTEXT. The visibility/enablement steps are one-way
+        // here (applied on the UI thread before the window shows),
+        // so the first layout already reflects them.
+        let log_label = Label::new(&mw).expect("scenario log label");
+        log_label.set_text("log").expect("scenario log label text");
+        let scenario = support::scenario::build_nested_scenario(&mw, {
+            let log_label = log_label.clone();
+            let accumulated = Rc::new(RefCell::new(String::new()));
+            move |token| {
+                accumulated.borrow_mut().push_str(token);
+                let _ = log_label.set_text(&format!("log{}", accumulated.borrow()));
+            }
+        });
+        scenario.nested_label.set_visible(false);
+        scenario.button.set_enabled(false);
 
         // The title is set last: when the test sees it, the whole
         // widget tree exists.
@@ -262,6 +285,63 @@ fn control_events_work() {
         radio2.style() & WS_TABSTOP,
         WS_TABSTOP,
         "checked radio lacks a tab stop"
+    );
+
+    // --- the cross-backend scenario (same tree as ui_linux.rs) ---
+    // The fixture hid the nested label and disabled the scenario's
+    // button on the UI thread, so the first layout skipped the label:
+    // the edit starts at the inner composite's left edge.
+    let nested = window
+        .find_child_with_text("STATIC", "nested")
+        .expect("no nested label");
+    assert!(
+        !nested.is_visible(),
+        "nested label visible although the fixture hid it"
+    );
+    let probe = window
+        .find_child_with_text("EDIT", "probe")
+        .expect("no scenario edit");
+    let inner = probe.parent();
+    assert!(
+        inner.class_name().eq_ignore_ascii_case("XUI_Composite_Class"),
+        "scenario edit's parent is not the inner composite: {}",
+        inner.class_name()
+    );
+    let (probe_x, ..) = probe.screen_bounds();
+    let (inner_x, ..) = inner.screen_bounds();
+    // With the label visible the edit would start after it (the
+    // default box margin plus the label's width). The hidden label
+    // consumes nothing, so the gap is just that margin.
+    let gap = probe_x - inner_x;
+    assert!(
+        (0..=12).contains(&gap),
+        "hidden nested label still consumed space: edit x {probe_x}, inner x {inner_x} (gap {gap})"
+    );
+
+    // Enablement: the fixture disabled the scenario's button.
+    let go = window
+        .find_child_with_text("BUTTON", "go")
+        .expect("no scenario button");
+    assert!(
+        !go.is_enabled(),
+        "scenario button enabled although the fixture disabled it"
+    );
+
+    // Events: drive the same pair as the Linux test — text first,
+    // then the check box — and read the shared expectation from the
+    // log label (which the fixture prefixed with "log").
+    let log = window
+        .find_child_with_text("STATIC", "log")
+        .expect("no scenario log label");
+    probe.set_text("hello");
+    let flag = window
+        .find_child_with_text("BUTTON", "flag")
+        .expect("no scenario checkbox");
+    flag.click();
+    assert_eq!(
+        log.text(),
+        format!("log{}", support::scenario::EXPECTED_EVENTS),
+        "scenario events not recorded exactly once, in order"
     );
 
     // The push button click still works.

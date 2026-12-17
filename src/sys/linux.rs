@@ -11,7 +11,7 @@
 //! changes — the counterpart of `WM_WINDOWPOSCHANGED`.
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::OnceLock;
 
@@ -31,6 +31,14 @@ thread_local! {
     /// Windows, together with the backend-side state each widget
     /// needs.
     static WIDGETS: RefCell<HashMap<NativeId, Native>> = RefCell::new(HashMap::new());
+
+    /// Ids whose text `set_text` is changing right now. GtkEntry
+    /// turns one `set_text` into two `::changed` emissions (delete
+    /// the old text, insert the new), so the handler swallows them
+    /// and `set_text` publishes the change itself — exactly once,
+    /// like the blocked `toggled`/`value_changed` handlers do for
+    /// their widgets.
+    static SETTING_TEXT: RefCell<HashSet<NativeId>> = RefCell::new(HashSet::new());
 
     /// The next widget id. Backends choose their own id scheme;
     /// Windows uses the HWND itself.
@@ -142,8 +150,13 @@ pub(crate) fn create_widget(
         Kind::LineEdit => {
             let entry = gtk4::Entry::new();
             // The `changed` signal fires for user edits and for
-            // `set_text`, as `EN_CHANGE` does on Windows.
+            // `set_text`, as `EN_CHANGE` does on Windows. During a
+            // programmatic set it is swallowed (see SETTING_TEXT)
+            // and set_text publishes the change itself.
             let _ = entry.connect_changed(move |_| {
+                if SETTING_TEXT.with(|setting| setting.borrow().contains(&id)) {
+                    return;
+                }
                 if let Some(core) = lookup(id) {
                     core.raise_text_changed();
                 }
@@ -547,7 +560,18 @@ pub(crate) fn set_text(id: NativeId, text: &str) -> Result<()> {
         button.set_label(text);
         Ok(())
     } else if let Ok(entry) = widget.clone().downcast::<gtk4::Entry>() {
+        if entry.text() == text {
+            return Ok(());
+        }
+        // GtkEntry emits `::changed` twice for one set (the delete
+        // and the insert); mark the change so the handler swallows
+        // both, then publish exactly once here.
+        SETTING_TEXT.with(|setting| setting.borrow_mut().insert(id));
         entry.set_text(text);
+        SETTING_TEXT.with(|setting| setting.borrow_mut().remove(&id));
+        if let Some(core) = lookup(id) {
+            core.raise_text_changed();
+        }
         Ok(())
     } else if let Ok(check) = widget.downcast::<gtk4::CheckButton>() {
         // GtkCheckButton is not a GtkButton in GTK 4; it has its

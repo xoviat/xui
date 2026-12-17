@@ -10,6 +10,12 @@
 //! xui does not expose native handles, so — as on Linux — they are
 //! covered by the Windows UI test.
 //!
+//! The cross-backend nested scenario (`support::scenario`) does not
+//! run here yet: it needs `LineEdit`, which is still gated as
+//! unsupported on macOS, so this test keeps to the initial text and
+//! bounds it can build. The gap is a stage limit, recorded in the
+//! README's support matrix.
+//!
 //! On other platforms this binary compiles to an empty `main`, so a
 //! plain `cargo test` stays green everywhere.
 

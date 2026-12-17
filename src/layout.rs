@@ -936,18 +936,82 @@ mod tests {
         }
     }
 
-    fn run(items: &[BoxItem], orientation: Orientation, bounds: Size) -> Vec<Rectangle> {
-        box_layout_items(
-            items,
-            orientation,
-            Alignment2D::Default,
-            Rectangle::new(0, 0, bounds.width, bounds.height),
-            DEFAULT_MARGINS,
-            DEFAULT_SPACING,
-        )
+    /// One entry of the shared scenario table: a layout problem,
+    /// its input items, and the rectangles walk's `boxLayoutItems`
+    /// produces for it. See `scenarios` for provenance.
+    struct Scenario {
+        name: &'static str,
+        items: Vec<BoxItem>,
+        orientation: Orientation,
+        bounds: Size,
+        margins: Margins,
+        spacing: i32,
+        container_alignment: Alignment2D,
+        expected: Vec<Rectangle>,
     }
 
-    // The expectations below are derived by hand from walk's
+    impl Scenario {
+        fn new(
+            name: &'static str,
+            items: Vec<BoxItem>,
+            orientation: Orientation,
+            bounds: Size,
+        ) -> Self {
+            Self {
+                name,
+                items,
+                orientation,
+                bounds,
+                margins: DEFAULT_MARGINS,
+                spacing: DEFAULT_SPACING,
+                container_alignment: Alignment2D::Default,
+                expected: Vec::new(),
+            }
+        }
+
+        fn margins(mut self, margins: Margins) -> Self {
+            self.margins = margins;
+            self
+        }
+
+        fn spacing(mut self, spacing: i32) -> Self {
+            self.spacing = spacing;
+            self
+        }
+
+        fn container_alignment(mut self, alignment: Alignment2D) -> Self {
+            self.container_alignment = alignment;
+            self
+        }
+
+        fn expected(mut self, rects: &[[i32; 4]]) -> Self {
+            self.expected = rects
+                .iter()
+                .map(|&r| Rectangle::new(r[0], r[1], r[2], r[3]))
+                .collect();
+            self
+        }
+
+        fn layout(&self) -> Vec<Rectangle> {
+            box_layout_items(
+                &self.items,
+                self.orientation,
+                self.container_alignment,
+                Rectangle::new(0, 0, self.bounds.width, self.bounds.height),
+                self.margins,
+                self.spacing,
+            )
+        }
+    }
+
+    // The shared table of layout scenarios (independent assessment
+    // item5): every scenario runs through the port in
+    // `shared_table_matches_expected_rects`, and
+    // `shared_table_matches_walk_goldens` checks the same inputs
+    // against walk's own output, committed in
+    // `tests/data/walk_golden.rs`.
+    //
+    // Most expectations are derived by hand from walk's
     // `boxLayoutItems`, which this port follows line by line. Two
     // behaviors are worth noting, both inherited from walk:
     //
@@ -959,132 +1023,277 @@ mod tests {
     //   themselves, so a box whose children are all non-greedy spreads
     //   them out. In practice greedy children (text edits, splitters)
     //   absorb the excess first and the shares shrink to zero.
-
-    #[test]
-    fn vertical_box_near_aligned_items_start_at_top() {
+    fn scenarios() -> Vec<Scenario> {
         let near = Alignment2D::HNearVNear;
-        let items = [
-            leaf(Size::new(50, 12), Size::new(50, 12), LayoutFlags::NONE, 1, near),
-            leaf(Size::new(60, 20), Size::new(60, 20), LayoutFlags::NONE, 1, near),
-            leaf(Size::new(40, 8), Size::new(40, 8), LayoutFlags::NONE, 1, near),
-        ];
-        let results = run(&items, Orientation::Vertical, Size::new(200, 300));
+        vec![
+            Scenario::new(
+                "vertical_box_near_aligned_items_start_at_top",
+                vec![
+                    leaf(Size::new(50, 12), Size::new(50, 12), LayoutFlags::NONE, 1, near),
+                    leaf(Size::new(60, 20), Size::new(60, 20), LayoutFlags::NONE, 1, near),
+                    leaf(Size::new(40, 8), Size::new(40, 8), LayoutFlags::NONE, 1, near),
+                ],
+                Orientation::Vertical,
+                Size::new(200, 300),
+            )
+            // space1 = 282, mins 40, spacing 12, excess 230, share 76.
+            .expected(&[[9, 9, 50, 12], [9, 103, 60, 20], [9, 205, 40, 8]]),
 
-        // space1 = 282, mins 40, spacing 12, excess 230, share 76.
-        assert_eq!(results[0], Rectangle::new(9, 9, 50, 12));
-        assert_eq!(results[1], Rectangle::new(9, 103, 60, 20));
-        assert_eq!(results[2], Rectangle::new(9, 205, 40, 8));
+            // Flags as walk's fill-style controls have them:
+            // growable in both directions, greedy along the layout's
+            // main axis.
+            Scenario::new(
+                "vertical_box_greedy_child_takes_excess",
+                vec![
+                    leaf(
+                        Size::new(50, 12),
+                        Size::new(50, 12),
+                        LayoutFlags::NONE,
+                        1,
+                        Alignment2D::Default,
+                    ),
+                    leaf(
+                        Size::new(50, 20),
+                        Size::new(50, 20),
+                        LayoutFlags::GROWABLE_HORZ
+                            | LayoutFlags::GROWABLE_VERT
+                            | LayoutFlags::GREEDY_VERT,
+                        1,
+                        Alignment2D::Default,
+                    ),
+                ],
+                Orientation::Vertical,
+                Size::new(200, 300),
+            )
+            // The greedy child absorbs the excess, so the alignment
+            // shares are zero: the label sits at the top margin,
+            // centered horizontally (default cross-axis alignment),
+            // and the fill child takes the full width down to the
+            // bottom margin.
+            .expected(&[[75, 9, 50, 12], [9, 27, 182, 264]]),
+
+            Scenario::new(
+                "horizontal_box_gives_extra_width_by_stretch_factor",
+                vec![
+                    leaf(
+                        Size::new(40, 20),
+                        Size::new(40, 20),
+                        LayoutFlags::GROWABLE_HORZ,
+                        1,
+                        Alignment2D::Default,
+                    ),
+                    leaf(
+                        Size::new(40, 20),
+                        Size::new(40, 20),
+                        LayoutFlags::GROWABLE_HORZ,
+                        3,
+                        Alignment2D::Default,
+                    ),
+                ],
+                Orientation::Horizontal,
+                Size::new(400, 100),
+            )
+            // space1 = 382, mins 40 + 40, spacing 6, excess 296 split
+            // 1:3 => 74 and 222 on top of the minimums; the row fills
+            // exactly: 114 + 6 + 262 = 382.
+            .expected(&[[9, 40, 114, 20], [129, 40, 262, 20]]),
+
+            Scenario::new(
+                "vertical_box_centers_default_aligned_child_in_cross_axis",
+                vec![leaf(
+                    Size::new(40, 20),
+                    Size::new(40, 20),
+                    LayoutFlags::NONE,
+                    1,
+                    Alignment2D::Default,
+                )],
+                Orientation::Vertical,
+                Size::new(200, 100),
+            )
+            // Cross axis: 9 + (182 - 40) / 2 = 80. Main axis: one
+            // item, excess 62, half share 31 before: 9 + 31 = 40.
+            .expected(&[[80, 40, 40, 20]]),
+
+            // A child whose preferred width exceeds the space: it
+            // gives up width down to, never below, its minimum.
+            Scenario::new(
+                "shrinkable_child_gives_up_width_when_space_is_short",
+                vec![leaf(
+                    Size::new(40, 20),
+                    Size::new(100, 20),
+                    LayoutFlags::SHRINKABLE_HORZ,
+                    1,
+                    Alignment2D::HNearVNear,
+                )],
+                Orientation::Horizontal,
+                Size::new(60, 60),
+            )
+            // space1 = 42, preferred 100: shrunk to the available 42,
+            // which is still above the minimum of 40.
+            .expected(&[[9, 9, 42, 20]]),
+
+            // Two growable children; the first has a maximum, so it
+            // stops there and the second takes the rest.
+            {
+                let mut first = leaf(
+                    Size::new(40, 20),
+                    Size::new(40, 20),
+                    LayoutFlags::GROWABLE_HORZ,
+                    1,
+                    Alignment2D::HNearVNear,
+                );
+                first.max = Size::new(60, 0);
+                let second = leaf(
+                    Size::new(40, 20),
+                    Size::new(40, 20),
+                    LayoutFlags::GROWABLE_HORZ,
+                    1,
+                    Alignment2D::HNearVNear,
+                );
+                Scenario::new(
+                    "maximum_size_clamps_growth",
+                    vec![first, second],
+                    Orientation::Horizontal,
+                    Size::new(400, 60),
+                )
+                // space1 = 382, mins 40 + 40, spacing 6: the excess
+                // is split by stretch (1:1), but the first child
+                // clamps at its maximum of 60. The distribution
+                // consumes space1 exactly (60 + 6 + 316 = 382), so no
+                // excess share is left for the alignment switches to
+                // advance.
+                .expected(&[[9, 9, 60, 20], [75, 9, 316, 20]])
+            },
+
+            Scenario::new(
+                "empty_item_list_lays_out_nothing",
+                vec![],
+                Orientation::Vertical,
+                Size::new(100, 100),
+            )
+            .expected(&[]),
+
+            // Far cross-axis alignment in a vertical box hugs the
+            // right edge: start2 + space2 - s2 = 9 + 182 - 40 = 151.
+            // Near on the main axis starts at the top margin and
+            // advances the full excess share only after the item.
+            Scenario::new(
+                "far_cross_axis_alignment_hugs_the_edge",
+                vec![leaf(
+                    Size::new(40, 20),
+                    Size::new(40, 20),
+                    LayoutFlags::NONE,
+                    1,
+                    Alignment2D::HFarVNear,
+                )],
+                Orientation::Vertical,
+                Size::new(200, 300),
+            )
+            .expected(&[[151, 9, 40, 20]]),
+
+            // Non-default margins (h 20/4, v 10/8) and spacing 15:
+            // the first item starts at (20, 10); the second follows
+            // after the first (40) plus one spacing (15) plus the
+            // near-aligned excess share (15): 20 + 40 + 15 + 15 = 90.
+            Scenario::new(
+                "custom_margins_and_spacing_are_honored",
+                vec![
+                    leaf(
+                        Size::new(40, 20),
+                        Size::new(40, 20),
+                        LayoutFlags::NONE,
+                        1,
+                        Alignment2D::HNearVNear,
+                    ),
+                    leaf(
+                        Size::new(40, 20),
+                        Size::new(40, 20),
+                        LayoutFlags::NONE,
+                        1,
+                        Alignment2D::HNearVNear,
+                    ),
+                ],
+                Orientation::Horizontal,
+                Size::new(150, 60),
+            )
+            .margins(Margins::new(20, 10, 4, 8))
+            .spacing(15)
+            .expected(&[[20, 10, 40, 20], [90, 10, 40, 20]]),
+
+            // An item that keeps the default alignment takes the
+            // container's: in a vertical box Far advances the full
+            // excess share (262) before the item — y = 9 + 262 = 271,
+            // flush against the bottom margin — and the cross axis
+            // ends at 9 + 182 - 40 = 151 like any Far placement.
+            Scenario::new(
+                "container_alignment_applies_to_default_items",
+                vec![leaf(
+                    Size::new(40, 20),
+                    Size::new(40, 20),
+                    LayoutFlags::NONE,
+                    1,
+                    Alignment2D::Default,
+                )],
+                Orientation::Vertical,
+                Size::new(200, 300),
+            )
+            .container_alignment(Alignment2D::HFarVFar)
+            .expected(&[[151, 271, 40, 20]]),
+        ]
     }
 
+    /// Runs every scenario through the port and compares against the
+    /// expected rectangles. The first entries' expectations were
+    /// derived by hand from walk's `boxLayoutItems` (notes kept with
+    /// each entry); `shared_table_matches_walk_goldens` checks them
+    /// independently against walk's own output.
     #[test]
-    fn vertical_box_greedy_child_takes_excess() {
-        // Flags as walk's fill-style controls have them: growable in
-        // both directions, greedy along the layout's main axis.
-        let fill = LayoutFlags::GROWABLE_HORZ
-            | LayoutFlags::GROWABLE_VERT
-            | LayoutFlags::GREEDY_VERT;
-        let items = [
-            leaf(Size::new(50, 12), Size::new(50, 12), LayoutFlags::NONE, 1, Alignment2D::Default),
-            leaf(Size::new(50, 20), Size::new(50, 20), fill, 1, Alignment2D::Default),
-        ];
-        let results = run(&items, Orientation::Vertical, Size::new(200, 300));
-
-        // The greedy child absorbs the excess, so the alignment
-        // shares are zero: the label sits at the top margin, centered
-        // horizontally (default cross-axis alignment), and the fill
-        // child takes the full width down to the bottom margin.
-        assert_eq!(results[0], Rectangle::new(75, 9, 50, 12));
-        assert_eq!(results[1], Rectangle::new(9, 27, 182, 264));
+    fn shared_table_matches_expected_rects() {
+        for scenario in scenarios() {
+            assert_eq!(
+                scenario.layout(),
+                scenario.expected,
+                "scenario {}",
+                scenario.name
+            );
+        }
     }
 
+    // walk's own boxLayoutItems output for the same scenario inputs,
+    // committed as generated data — see tools/layout_golden/README.md
+    // for how to regenerate it from a walk checkout.
+    include!("../tests/data/walk_golden.rs");
+
+    /// The differential check (independent assessment item 5): every
+    /// scenario's expectations must equal walk's own output, so the
+    /// hand-derived notes and the port are both validated against the
+    /// implementation xui is ported from. Fails in either direction —
+    /// a scenario missing on either side, or rectangles that differ.
     #[test]
-    fn horizontal_box_gives_extra_width_by_stretch_factor() {
-        let grow = LayoutFlags::GROWABLE_HORZ;
-        let items = [
-            leaf(Size::new(40, 20), Size::new(40, 20), grow, 1, Alignment2D::Default),
-            leaf(Size::new(40, 20), Size::new(40, 20), grow, 3, Alignment2D::Default),
-        ];
-        let results = run(&items, Orientation::Horizontal, Size::new(400, 100));
-
-        // space1 = 382, mins 40 + 40, spacing 6, excess 296 split
-        // 1:3 => 74 and 222 on top of the minimums; the row fills
-        // exactly: 114 + 6 + 262 = 382.
-        assert_eq!(results[0], Rectangle::new(9, 40, 114, 20));
-        assert_eq!(results[1], Rectangle::new(129, 40, 262, 20));
-    }
-
-    #[test]
-    fn vertical_box_centers_default_aligned_child_in_cross_axis() {
-        let items = [leaf(
-            Size::new(40, 20),
-            Size::new(40, 20),
-            LayoutFlags::NONE,
-            1,
-            Alignment2D::Default,
-        )];
-        let results = run(&items, Orientation::Vertical, Size::new(200, 100));
-
-        // Cross axis: 9 + (182 - 40) / 2 = 80. Main axis: one item,
-        // excess 62, half share 31 before: 9 + 31 = 40.
-        assert_eq!(results[0], Rectangle::new(80, 40, 40, 20));
-    }
-
-    #[test]
-    fn shrinkable_child_gives_up_width_when_space_is_short() {
-        // A child whose preferred width exceeds the space: it gives
-        // up width down to, never below, its minimum.
-        let items = [leaf(
-            Size::new(40, 20),
-            Size::new(100, 20),
-            LayoutFlags::SHRINKABLE_HORZ,
-            1,
-            Alignment2D::HNearVNear,
-        )];
-        let results = run(&items, Orientation::Horizontal, Size::new(60, 60));
-
-        // space1 = 42, preferred 100: shrunk to the available 42,
-        // which is still above the minimum of 40.
-        assert_eq!(results[0], Rectangle::new(9, 9, 42, 20));
-    }
-
-    #[test]
-    fn maximum_size_clamps_growth() {
-        // Two growable children; the first has a maximum, so it
-        // stops there and the second takes the rest.
-        let mut first = leaf(
-            Size::new(40, 20),
-            Size::new(40, 20),
-            LayoutFlags::GROWABLE_HORZ,
-            1,
-            Alignment2D::HNearVNear,
-        );
-        first.max = Size::new(60, 0);
-        let second = leaf(
-            Size::new(40, 20),
-            Size::new(40, 20),
-            LayoutFlags::GROWABLE_HORZ,
-            1,
-            Alignment2D::HNearVNear,
-        );
-        let results = run(
-            &[first, second],
-            Orientation::Horizontal,
-            Size::new(400, 60),
-        );
-
-        // space1 = 382, mins 40 + 40, spacing 6: the excess is
-        // split by stretch (1:1), but the first child clamps at its
-        // maximum of 60. The distribution consumes space1 exactly
-        // (60 + 6 + 316 = 382), so no excess share is left for the
-        // alignment switches to advance.
-        assert_eq!(results[0], Rectangle::new(9, 9, 60, 20));
-        assert_eq!(results[1], Rectangle::new(75, 9, 316, 20));
-    }
-
-    #[test]
-    fn empty_item_list_lays_out_nothing() {
-        assert!(
-            run(&[], Orientation::Vertical, Size::new(100, 100)).is_empty()
+    fn shared_table_matches_walk_goldens() {
+        let golden: std::collections::HashMap<&str, &[[i32; 4]]> =
+            WALK_GOLDEN.iter().copied().collect();
+        for scenario in scenarios() {
+            let Some(walk) = golden.get(scenario.name) else {
+                panic!(
+                    "scenario {} is missing from the walk golden data",
+                    scenario.name
+                );
+            };
+            let from_walk: Vec<Rectangle> = walk
+                .iter()
+                .map(|&r| Rectangle::new(r[0], r[1], r[2], r[3]))
+                .collect();
+            assert_eq!(
+                scenario.expected, from_walk,
+                "scenario {} diverges from walk's boxLayoutItems",
+                scenario.name
+            );
+        }
+        assert_eq!(
+            golden.len(),
+            scenarios().len(),
+            "walk golden data has scenarios the table lacks"
         );
     }
 

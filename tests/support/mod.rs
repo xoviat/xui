@@ -20,6 +20,10 @@ mod windows;
 #[cfg(target_os = "windows")]
 pub use windows::*;
 
+/// The cross-backend nested-tree scenario, shared by every backend's
+/// UI test (portable, so it is available on all platforms).
+pub mod scenario;
+
 /// Serializes UI tests so that a plain `cargo test` can run them
 /// alongside everything else: one UI test at a time, across test
 /// threads and across processes (two simultaneous `cargo test` runs in

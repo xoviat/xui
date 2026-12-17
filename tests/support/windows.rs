@@ -7,10 +7,11 @@ use std::time::{Duration, Instant};
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::core::BOOL;
 use windows::Win32::Foundation::RECT;
+use windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled;
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumChildWindows, EnumWindows, GetClassNameW, GetWindowLongW, GetWindowTextLengthW,
-    GetWindowTextW, GetWindowRect, IsWindowVisible, SendMessageW, WM_CLOSE, WM_GETTEXT,
-    WM_GETTEXTLENGTH, WM_SETTEXT, GWL_STYLE,
+    EnumChildWindows, EnumWindows, GetClassNameW, GetParent, GetWindowLongW,
+    GetWindowTextLengthW, GetWindowTextW, GetWindowRect, IsWindowVisible, SendMessageW,
+    WM_CLOSE, WM_GETTEXT, WM_GETTEXTLENGTH, WM_SETTEXT, GWL_STYLE,
 };
 
 /// Press and release a button control as a mouse would.
@@ -206,6 +207,22 @@ impl Window {
     /// bookkeeping such as tab stops.
     pub fn style(&self) -> u32 {
         unsafe { GetWindowLongW(self.0, GWL_STYLE) as u32 }
+    }
+
+    /// Whether the window is currently visible (`IsWindowVisible`).
+    pub fn is_visible(&self) -> bool {
+        unsafe { IsWindowVisible(self.0).as_bool() }
+    }
+
+    /// Whether the window is enabled (`IsWindowEnabled`).
+    pub fn is_enabled(&self) -> bool {
+        unsafe { IsWindowEnabled(self.0).as_bool() }
+    }
+
+    /// The parent window (`GetParent`), e.g. to reach a widget's
+    /// container without relying on creation order.
+    pub fn parent(&self) -> Window {
+        unsafe { Window(GetParent(self.0).expect("GetParent")) }
     }
 
     /// The window's rectangle in screen coordinates as
