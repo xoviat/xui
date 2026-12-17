@@ -88,6 +88,7 @@ alignment) and stretch factors.
 | `ProgressBar` | value, range | — | ✓ | ✓ | gated |
 | `Slider` | value, range, orientation | `value_changed` | ✓ | ✓ | gated |
 | `GroupBox` | title, layout inset | — | ✓ | ✓ | gated |
+| `CustomWidget` | paint callback, paint mode, invalidates_on_resize, invalidate | paint (callback, not an event) | ✓ | ✓ | gated |
 
 "Gated" means construction returns `Error::Unsupported` on that
 platform yet (walk's per-platform porting order).
@@ -97,9 +98,9 @@ platform yet (walk's per-platform porting order).
 | Test | Windows | Linux | macOS | Covers |
 | --- | --- | --- | --- | --- |
 | layout/event unit tests | ✓ | ✓ | ✓ | the shared scenario table (hand-derived and against walk's golden output), event order/detach/panic containment |
-| `tests/ui_windows.rs` | ✓ | — | — | a real window driven by raw messages: every widget's native notification, user-style clicks, the radio group dance and tab stops, the cross-backend scenario (one-way visibility/enablement plus events), screenshots |
-| `tests/ui_linux.rs` | — | ✓ | — | the same cross-backend scenario in the GTK loop: programmatic events exactly once and in order, hide/show round trips, recursive enablement. User clicks are a Windows-only stage limit |
-| `tests/ui_macos.rs` | — | — | ✓ | initial text and bounds only; the cross-backend scenario needs `LineEdit`, which is still gated — stage limit |
+| `tests/ui_windows.rs` | ✓ | — | — | a real window driven by raw messages: every widget's native notification, user-style clicks, the radio group dance and tab stops, the cross-backend scenario (one-way visibility/enablement plus events), the self-drawn widget's pixels (buffered mode, resize repaint), screenshots |
+| `tests/ui_linux.rs` | — | ✓ | — | the same cross-backend scenario in the GTK loop: programmatic events exactly once and in order, hide/show round trips, recursive enablement; the self-drawn widget's callback and API (no pixel sampling on GTK). User clicks are a Windows-only stage limit |
+| `tests/ui_macos.rs` | — | — | ✓ | initial text and bounds only; the cross-backend scenario needs `LineEdit`, which is still gated — stage limit. Asserts the `CustomWidget` gate still holds |
 
 The cross-backend scenario (one nested tree, the same visibility,
 enablement and event checks) lives in `tests/support/scenario.rs`
@@ -126,9 +127,9 @@ powershell -File tools/check-linux.ps1
 ```
 
 It compiles a tiny `pkg-config` shim into the gitignored `.tmp/`
-(`cargo check` never links, so the probe results are unused) and
-runs `cargo check --target x86_64-unknown-linux-gnu --all-targets`
-with CI's warning policy.
+(`cargo clippy` never links, so the probe results are unused) and
+runs `cargo clippy --target x86_64-unknown-linux-gnu --all-targets
+-- -D warnings` — CI's Linux clippy step, run locally.
 
 Layout expectations can be regenerated from a walk checkout with
 `tools/layout_golden/` (see its README).

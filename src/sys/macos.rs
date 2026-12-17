@@ -32,7 +32,8 @@ use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
 use super::{Measure, NativeId, lookup};
 use crate::core::{Core, Kind};
 use crate::error::{Error, Result};
-use crate::geometry::{Margins, Rectangle, Size};
+use crate::geometry::{Alignment2D, Margins, Point, Rectangle, Size};
+use crate::Color;
 use crate::layout::Orientation;
 
 thread_local! {
@@ -575,6 +576,36 @@ pub(crate) fn set_read_only(_id: NativeId, _read_only: bool) -> Result<()> {
 
 pub(crate) fn read_only(_id: NativeId) -> bool {
     false
+}
+
+pub(crate) fn invalidate(_id: NativeId) {
+    // CustomWidget construction returns Unsupported on macOS, so
+    // there is nothing to repaint yet.
+}
+
+// The canvas primitives complete the seam; a paint callback never
+// runs on macOS (CustomWidget is gated), so these are never
+// reached.
+
+pub(crate) fn canvas_fill_rect(_canvas: NativeId, _rect: Rectangle, _color: Color) {}
+
+pub(crate) fn canvas_stroke_rect(_canvas: NativeId, _rect: Rectangle, _color: Color) {}
+
+pub(crate) fn canvas_draw_line(
+    _canvas: NativeId,
+    _from: Point,
+    _to: Point,
+    _color: Color,
+) {
+}
+
+pub(crate) fn canvas_draw_text(
+    _canvas: NativeId,
+    _rect: Rectangle,
+    _text: &str,
+    _color: Color,
+    _alignment: Alignment2D,
+) {
 }
 
 pub(crate) fn radio_group(_id: NativeId, _previous: Option<NativeId>) {

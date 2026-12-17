@@ -586,6 +586,15 @@ fn leaf_layout_flags(core: &Core) -> LayoutFlags {
         // walk's Button base lays out with flags 0: check boxes and
         // radio buttons keep their natural width.
         Kind::CheckBox | Kind::RadioButton => LayoutFlags::NONE,
+        // walk's greedyLayoutItem: the self-drawn widget takes the
+        // box's excess in both directions (its min 50x50 and ideal
+        // 100x100 come from measure).
+        Kind::CustomWidget => LayoutFlags::SHRINKABLE_HORZ
+            | LayoutFlags::SHRINKABLE_VERT
+            | LayoutFlags::GROWABLE_HORZ
+            | LayoutFlags::GROWABLE_VERT
+            | LayoutFlags::GREEDY_HORZ
+            | LayoutFlags::GREEDY_VERT,
         // walk: ShrinkableHorz | GrowableHorz, plus GreedyHorz while
         // MaxLength exceeds lineEditGreedyLimit (29); the default
         // limit of 32767 is greedy.

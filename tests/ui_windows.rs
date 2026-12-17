@@ -21,8 +21,9 @@ use support::UiTestLock;
 use windows::Win32::UI::Controls::{PBM_GETPOS, TB_ENDTRACK, TBM_GETRANGEMAX};
 use windows::Win32::UI::WindowsAndMessaging::{BM_GETCHECK, WM_HSCROLL};
 use xui::{
-    Alignment2D, BoxLayout, CheckBox, Container, GroupBox, Label, LineEdit, MainWindow,
-    ProgressBar, PushButton, RadioButton, Slider, Size, Widget,
+    Alignment2D, BoxLayout, CheckBox, Color, Container, CustomWidget, GroupBox, Label,
+    LineEdit, MainWindow, PaintMode, ProgressBar, PushButton, RadioButton, Rectangle, Size,
+    Slider, Widget,
 };
 
 const TITLE: &str = "xui ui test";
@@ -42,7 +43,7 @@ fn control_events_work() {
     // `WM_GETTEXT`.
     let app = thread::spawn(|| {
         let mw = MainWindow::new().expect("MainWindow::new");
-        mw.set_size(Size::new(320, 560));
+        mw.set_size(Size::new(320, 640));
         mw.set_layout(BoxLayout::vertical());
         // A layout property change relayouts through the container's
         // layout (exercise the contract; the exact gap has no
@@ -145,6 +146,35 @@ fn control_events_work() {
         });
         scenario.nested_label.set_visible(false);
         scenario.button.set_enabled(false);
+
+        // The self-drawn widget: fills its bounds red and draws a
+        // caption; every frame appends to the paint log (the paint
+        // runs on this thread, like every handler). Buffered mode
+        // and invalidates-on-resize are set here so the test can
+        // observe both effects.
+        let paint_log = Label::new(&mw).expect("paint log");
+        paint_log.set_text("plog").expect("paint log text");
+        let custom = CustomWidget::new(&mw, {
+            let paint_log = paint_log.clone();
+            move |canvas, bounds| {
+                canvas.fill_rect(bounds, Color::RED);
+                canvas.draw_text(
+                    Rectangle::new(
+                        bounds.x + 4,
+                        bounds.y + 4,
+                        (bounds.width - 8).max(0),
+                        (bounds.height - 8).max(0),
+                    ),
+                    "drawn",
+                    Color::WHITE,
+                    Alignment2D::HCenterVCenter,
+                );
+                let _ = paint_log.set_text(&format!("{}paint;", paint_log.text()));
+            }
+        })
+        .expect("CustomWidget::new");
+        custom.set_paint_mode(PaintMode::Buffered);
+        custom.set_invalidates_on_resize(true);
 
         // The title is set last: when the test sees it, the whole
         // widget tree exists.
@@ -344,6 +374,44 @@ fn control_events_work() {
         "scenario events not recorded exactly once, in order"
     );
 
+    // The self-drawn widget: the paint callback ran (its log
+    // grew), and buffered mode still produced pixels — the widget
+    // filled its bounds red.
+    let drawn = window
+        .find_child("XUI_CustomWidget_Class")
+        .expect("no custom widget window");
+    let paint_log = window
+        .children()
+        .into_iter()
+        .find(|w| {
+            w.class_name().eq_ignore_ascii_case("STATIC") && w.text().starts_with("plog")
+        })
+        .expect("no paint log label");
+    assert!(
+        wait_until(|| paint_log.text().len() > "plog".len()),
+        "paint callback never ran: {:?}",
+        paint_log.text()
+    );
+
+    // Sample away from the centered caption: the fill is red
+    // (COLORREF 0x00BBGGRR). Pixel coordinates are window-relative,
+    // like the screenshots.
+    shot("03-custom.png");
+    let (wx, wy, ww, wh) = drawn.screen_bounds();
+    let (mx, my, _, _) = window.screen_bounds();
+    let color = window.pixel(wx - mx + ww / 4, wy - my + wh / 4);
+    assert_eq!(color, 0x0000_00FF, "custom widget did not fill red");
+
+    // invalidates_on_resize: growing the window repaints the
+    // widget, so the paint log grows (the repaint arrives with the
+    // message loop, hence the wait).
+    let before = paint_log.text().len();
+    window.resize(400, 700);
+    assert!(
+        wait_until(|| paint_log.text().len() > before),
+        "no repaint after resize: log stayed at {before} chars"
+    );
+
     // The push button click still works.
     button.click();
     assert_eq!(label.text(), "after");
@@ -355,6 +423,20 @@ fn control_events_work() {
     window.close();
     let exit = app.join().expect("application thread panicked");
     assert_eq!(exit, 0);
+}
+
+/// Polls `condition` until it holds or two seconds pass: paints
+/// arrive with the message loop, not synchronously with the call
+/// that requested them.
+fn wait_until(mut condition: impl FnMut() -> bool) -> bool {
+    let deadline = std::time::Instant::now() + Duration::from_secs(2);
+    while !condition() {
+        if std::time::Instant::now() >= deadline {
+            return false;
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+    true
 }
 
 /// Best-effort screenshot into `target/ui-test/`; a runner without

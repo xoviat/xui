@@ -9,10 +9,14 @@ use std::sync::OnceLock;
 
 use windows::Win32::Foundation::{COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM};
 use windows::Win32::Graphics::Gdi::{
-    CreateFontIndirectW, GetDC, GetStockObject, GetTextExtentPoint32W, GetTextMetricsW,
-    GetSysColor, ReleaseDC, SelectObject, SetBkMode, SetTextColor, COLOR_WINDOW,
-    COLOR_WINDOWTEXT, DEFAULT_GUI_FONT, HBRUSH, HDC, HFONT, HGDIOBJ, LOGFONTW, TEXTMETRICW,
-    TRANSPARENT,
+    BeginPaint, BitBlt, COLOR_WINDOW, COLOR_WINDOWTEXT, CreateCompatibleBitmap,
+    CreateCompatibleDC, CreateFontIndirectW, CreatePen, CreateSolidBrush, DEFAULT_GUI_FONT,
+    DeleteDC, DeleteObject, DrawTextW, DT_BOTTOM, DT_CENTER, DT_LEFT, DT_NOPREFIX, DT_RIGHT,
+    DT_SINGLELINE, DT_TOP, DT_VCENTER, EndPaint, FillRect, GetDC,
+    GetStockObject, GetTextExtentPoint32W, GetTextMetricsW, GetSysColor, HBRUSH, HDC, HFONT,
+    HGDIOBJ, InvalidateRect, LineTo, LOGFONTW, MoveToEx, PAINTSTRUCT, PS_SOLID,
+    ReleaseDC, SelectObject, SetBkMode, SetBrushOrgEx, SetTextColor, SetViewportOrgEx, SRCCOPY,
+    TEXTMETRICW, TRANSPARENT,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Controls::{
@@ -29,10 +33,15 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{BOOL, PCWSTR, w};
 
 use super::{Measure, lookup};
+use crate::canvas::{Canvas, PaintMode};
 use crate::core::{Core, Kind};
 use crate::error::{Error, Result};
-use crate::geometry::{Margins, Rectangle, Size, int_from_96dpi, size_from_96dpi};
+use crate::geometry::{
+    Alignment2D, HAlign, Margins, Point, Rectangle, Size, VAlign, int_from_96dpi,
+    size_from_96dpi,
+};
 use crate::layout::Orientation;
+use crate::Color;
 
 /// `TBM_GETPOS`, which windows-rs does not generate: track bar
 /// messages start at `WM_USER`.
@@ -40,6 +49,7 @@ const TBM_GETPOS: u32 = 1024;
 
 const MAIN_WINDOW_CLASS: PCWSTR = w!("XUI_MainWindow_Class");
 const COMPOSITE_CLASS: PCWSTR = w!("XUI_Composite_Class");
+const CUSTOM_WIDGET_CLASS: PCWSTR = w!("XUI_CustomWidget_Class");
 
 /// Default top-level window size, in 1/96 inch units.
 const DEFAULT_WINDOW_SIZE: Size = Size::new(800, 600);
@@ -111,6 +121,14 @@ fn ensure_window_classes() -> Result<()> {
             ..class
         };
         let _ = RegisterClassW(&composite);
+
+        // walk's customWidgetWindowClass, with the same wnd_proc:
+        // the paint messages are kind-specific in dispatch.
+        let custom_widget = WNDCLASSW {
+            lpszClassName: CUSTOM_WIDGET_CLASS,
+            ..class
+        };
+        let _ = RegisterClassW(&custom_widget);
     }
 
     let _ = REGISTERED.set(());
@@ -249,6 +267,39 @@ fn dispatch(core: &Rc<Core>, msg: u32, wp: usize, lp: isize) -> Option<isize> {
         // COLOR_WINDOW + 1: the system brush matching the class
         // background.
         return Some((COLOR_WINDOW.0 + 1) as isize);
+    }
+
+    if core.kind == Kind::CustomWidget {
+        // The self-drawn widget's messages (walk's CustomWidget
+        // WndProc).
+        match msg {
+            WM_PAINT => {
+                paint_custom_widget(core, wp);
+                return Some(0);
+            }
+            WM_ERASEBKGND => {
+                // walk: anything but PaintNormal skips the system's
+                // erase — the callback owns the background.
+                return if core.paint_mode.get() == PaintMode::Normal {
+                    None
+                } else {
+                    Some(1)
+                };
+            }
+            WM_PRINTCLIENT => {
+                // walk forwards to WM_PAINT with the caller's HDC.
+                paint_custom_widget(core, wp);
+                return Some(0);
+            }
+            WM_WINDOWPOSCHANGED => {
+                let pos = unsafe { &*(lp as *const WINDOWPOS) };
+                if core.invalidates_on_resize.get() && pos.flags.0 & SWP_NOSIZE.0 == 0 {
+                    invalidate(core.id);
+                }
+                return None;
+            }
+            _ => {}
+        }
     }
 
     if core.kind == Kind::MainWindow {
@@ -391,6 +442,13 @@ pub(crate) fn create_widget(
             Kind::RadioButton => (
                 w!("BUTTON"),
                 WINDOW_STYLE(WS_CHILD.0 | WS_VISIBLE.0 | BS_AUTORADIOBUTTON as u32),
+                Default::default(),
+            ),
+            // walk registers its own class for custom widgets; the
+            // paint mode decides how WM_ERASEBKGND behaves.
+            Kind::CustomWidget => (
+                CUSTOM_WIDGET_CLASS,
+                WINDOW_STYLE(WS_CHILD.0 | WS_VISIBLE.0),
                 Default::default(),
             ),
             // A group box is a container in our own class — so child
@@ -593,6 +651,191 @@ pub(crate) fn set_read_only(id: NativeId, read_only: bool) -> Result<()> {
 
 pub(crate) fn read_only(id: NativeId) -> bool {
     unsafe { GetWindowLongW(HWND(id as _), GWL_STYLE) as u32 & ES_READONLY as u32 != 0 }
+}
+
+/// The CustomWidget paint cycle (walk's WM_PAINT handler): begin
+/// paint, wrap the HDC in a canvas, run the callback — double
+/// buffered when the mode says so — and end paint.
+fn paint_custom_widget(core: &Rc<Core>, wp: usize) {
+    unsafe {
+        let hwnd = HWND(core.id as _);
+        let mut ps = PAINTSTRUCT::default();
+        let hdc = if wp != 0 {
+            // WM_PRINTCLIENT: the caller supplied the HDC. walk
+            // reads the (zeroed) PAINTSTRUCT's rect here, which
+            // paints nothing; use the client rect instead.
+            HDC(wp as *mut c_void)
+        } else {
+            BeginPaint(hwnd, &mut ps)
+        };
+        if hdc.0.is_null() {
+            return;
+        }
+
+        let bounds = if wp != 0 {
+            let mut rect = RECT::default();
+            let _ = GetClientRect(hwnd, &mut rect);
+            Rectangle::new(
+                rect.left,
+                rect.top,
+                rect.right - rect.left,
+                rect.bottom - rect.top,
+            )
+        } else {
+            Rectangle::new(
+                ps.rcPaint.left,
+                ps.rcPaint.top,
+                ps.rcPaint.right - ps.rcPaint.left,
+                ps.rcPaint.bottom - ps.rcPaint.top,
+            )
+        };
+
+        if core.paint_mode.get() == PaintMode::Buffered {
+            buffered_paint(core, hdc, bounds);
+        } else {
+            core.raise_paint(Canvas::from_context(hdc.0 as isize), bounds);
+        }
+
+        if wp == 0 {
+            let _ = EndPaint(hwnd, &ps);
+        }
+    }
+}
+
+/// Double-buffered paint (walk's bufferedPaint): draw into a
+/// compatible bitmap the size of the update region, then blit it
+/// back. The buffer's origin is shifted to the update position so
+/// the callback sees the same coordinates as a direct paint.
+fn buffered_paint(core: &Rc<Core>, hdc: HDC, bounds: Rectangle) {
+    unsafe {
+        let w = bounds.width.max(1);
+        let h = bounds.height.max(1);
+        let buffer = CreateCompatibleDC(Some(hdc));
+        let bitmap = CreateCompatibleBitmap(hdc, w, h);
+        if buffer.0.is_null() || bitmap.0.is_null() {
+            // walk gives up here; painting something beats painting
+            // nothing, so fall back to a direct paint.
+            core.raise_paint(Canvas::from_context(hdc.0 as isize), bounds);
+            return;
+        }
+        let previous = SelectObject(buffer, HGDIOBJ(bitmap.0));
+        let _ = SetViewportOrgEx(buffer, -bounds.x, -bounds.y, None);
+        let _ = SetBrushOrgEx(buffer, -bounds.x, -bounds.y, None);
+        core.raise_paint(Canvas::from_context(buffer.0 as isize), bounds);
+        let _ = BitBlt(
+            hdc,
+            bounds.x,
+            bounds.y,
+            w,
+            h,
+            Some(buffer),
+            bounds.x,
+            bounds.y,
+            SRCCOPY,
+        );
+        let _ = SelectObject(buffer, previous);
+        let _ = DeleteObject(HGDIOBJ(bitmap.0));
+        let _ = DeleteDC(buffer);
+    }
+}
+
+/// Walk's `Invalidate`: repaint on the next frame.
+pub(crate) fn invalidate(id: NativeId) {
+    unsafe {
+        let _ = InvalidateRect(Some(HWND(id as _)), None, true);
+    }
+}
+
+fn colorref(color: Color) -> COLORREF {
+    COLORREF(((color.b as u32) << 16) | ((color.g as u32) << 8) | color.r as u32)
+}
+
+unsafe fn gdi_line(hdc: HDC, from: Point, to: Point) {
+    unsafe {
+        let _ = MoveToEx(hdc, from.x, from.y, None);
+        let _ = LineTo(hdc, to.x, to.y);
+    }
+}
+
+pub(crate) fn canvas_fill_rect(canvas: NativeId, rect: Rectangle, color: Color) {
+    unsafe {
+        let hdc = HDC(canvas as *mut c_void);
+        let brush = CreateSolidBrush(colorref(color));
+        let update = RECT {
+            left: rect.x,
+            top: rect.y,
+            right: rect.x + rect.width,
+            bottom: rect.y + rect.height,
+        };
+        let _ = FillRect(hdc, &update, brush);
+        let _ = DeleteObject(HGDIOBJ(brush.0));
+    }
+}
+
+pub(crate) fn canvas_stroke_rect(canvas: NativeId, rect: Rectangle, color: Color) {
+    // Four explicit lines: GDI's Rectangle() overshoots the
+    // bottom/right edges (walk applies a sizeCorrection for it).
+    unsafe {
+        let hdc = HDC(canvas as *mut c_void);
+        let pen = CreatePen(PS_SOLID, 1, colorref(color));
+        let previous = SelectObject(hdc, HGDIOBJ(pen.0));
+        let (l, t) = (rect.x, rect.y);
+        let (r, b) = (rect.x + rect.width, rect.y + rect.height);
+        gdi_line(hdc, Point::new(l, t), Point::new(r, t));
+        gdi_line(hdc, Point::new(r, t), Point::new(r, b));
+        gdi_line(hdc, Point::new(r, b), Point::new(l, b));
+        gdi_line(hdc, Point::new(l, b), Point::new(l, t));
+        let _ = SelectObject(hdc, previous);
+        let _ = DeleteObject(HGDIOBJ(pen.0));
+    }
+}
+
+pub(crate) fn canvas_draw_line(canvas: NativeId, from: Point, to: Point, color: Color) {
+    unsafe {
+        let hdc = HDC(canvas as *mut c_void);
+        let pen = CreatePen(PS_SOLID, 1, colorref(color));
+        let previous = SelectObject(hdc, HGDIOBJ(pen.0));
+        gdi_line(hdc, from, to);
+        let _ = SelectObject(hdc, previous);
+        let _ = DeleteObject(HGDIOBJ(pen.0));
+    }
+}
+
+pub(crate) fn canvas_draw_text(
+    canvas: NativeId,
+    rect: Rectangle,
+    text: &str,
+    color: Color,
+    alignment: Alignment2D,
+) {
+    unsafe {
+        let hdc = HDC(canvas as *mut c_void);
+        SetTextColor(hdc, colorref(color));
+        SetBkMode(hdc, TRANSPARENT);
+        let previous = SelectObject(hdc, HGDIOBJ(default_font(GetDpiForSystem()).0));
+
+        let horizontal = match alignment.h() {
+            HAlign::Near => DT_LEFT,
+            HAlign::Center => DT_CENTER,
+            HAlign::Far => DT_RIGHT,
+        };
+        let vertical = match alignment.v() {
+            VAlign::Near => DT_TOP,
+            VAlign::Center => DT_VCENTER,
+            VAlign::Far => DT_BOTTOM,
+        };
+        let flags = DT_SINGLELINE | DT_NOPREFIX | horizontal | vertical;
+        let mut update = RECT {
+            left: rect.x,
+            top: rect.y,
+            right: rect.x + rect.width,
+            bottom: rect.y + rect.height,
+        };
+        let mut utf16: Vec<u16> = text.encode_utf16().collect();
+        let _ = DrawTextW(hdc, &mut utf16, &mut update, flags);
+
+        let _ = SelectObject(hdc, previous);
+    }
 }
 
 pub(crate) fn radio_group(id: NativeId, previous: Option<NativeId>) {
@@ -836,6 +1079,15 @@ pub(crate) fn measure(core: &Core) -> Measure {
         Kind::Slider => {
             let size = unsafe { dialog_base_units_to_pixels(core.id, Size::new(15, 15)) };
             Measure { min: size, ideal: size }
+        }
+        Kind::CustomWidget => {
+            // walk's greedyLayoutItem: min 50x50, ideal 100x100 in
+            // 1/96" units.
+            let dpi = dpi(core.id) as i32;
+            Measure {
+                min: Size::new(mul_div(50, dpi, 96), mul_div(50, dpi, 96)),
+                ideal: Size::new(mul_div(100, dpi, 96), mul_div(100, dpi, 96)),
+            }
         }
         _ => Measure::default(),
     }

@@ -57,6 +57,8 @@
 //! [walk]: https://github.com/lpintes/walk
 
 mod application;
+mod canvas;
+mod color;
 mod core;
 mod error;
 mod event;
@@ -66,6 +68,8 @@ mod sys;
 mod widgets;
 
 pub use application::Application;
+pub use canvas::{Canvas, PaintFunc, PaintMode};
+pub use color::Color;
 pub use core::{Container, RadioButtonGroup, Widget};
 pub use error::{Error, Result};
 pub use event::{Event, Subscription};
@@ -75,6 +79,6 @@ pub use geometry::{
 };
 pub use layout::{BoxLayout, LayoutFlags, Orientation};
 pub use widgets::{
-    CheckBox, Composite, GroupBox, Label, LineEdit, MainWindow, ProgressBar, PushButton,
-    RadioButton, Slider,
+    CheckBox, Composite, CustomWidget, GroupBox, Label, LineEdit, MainWindow, ProgressBar,
+    PushButton, RadioButton, Slider,
 };

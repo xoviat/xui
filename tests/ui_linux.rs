@@ -28,8 +28,9 @@ use std::time::Duration;
 
 use support::UiTestLock;
 use xui::{
-    Application, BoxLayout, CheckBox, Container, GroupBox, Label, LineEdit, MainWindow,
-    ProgressBar, PushButton, RadioButton, Slider, Size, Widget,
+    Alignment2D, Application, BoxLayout, CheckBox, Color, Container, CustomWidget, GroupBox,
+    Label, LineEdit, MainWindow, PaintMode, ProgressBar, PushButton, RadioButton, Rectangle,
+    Size, Slider, Widget,
 };
 
 /// Shared state of the in-loop check.
@@ -49,6 +50,9 @@ struct Check {
     /// The cross-backend nested scenario (support::scenario), the
     /// same tree the Windows UI test builds.
     scenario: support::scenario::NestedScenario,
+    /// The self-drawn widget and its frame counter.
+    custom: CustomWidget,
+    paints: Rc<Cell<u32>>,
     /// Events raised by the program's own changes, in order.
     log: Rc<RefCell<String>>,
     attempts: Cell<u32>,
@@ -95,6 +99,14 @@ fn step(state: &Rc<Check>) -> gtk4::glib::ControlFlow {
         && recursive_disabled
         && reenabled;
 
+    // The self-drawn widget painted at least once (GTK draws on
+    // map), and the setters the fixture ran read back. GTK has no
+    // pixel to sample portably, so the callback and the API are
+    // what this backend observes — Windows samples pixels.
+    let custom_ok = state.paints.get() > 0
+        && state.custom.paint_mode() == PaintMode::Buffered
+        && state.custom.invalidates_on_resize();
+
     let lb = state.label.bounds();
     let bb = state.button.bounds();
     let ok = state.label.text() == "before"
@@ -119,6 +131,7 @@ fn step(state: &Rc<Check>) -> gtk4::glib::ControlFlow {
                 support::scenario::EXPECTED_EVENTS
             )
         && scenario_ok
+        && custom_ok
         && lb.width > 0
         && lb.height > 0
         && bb.width > 0
@@ -140,7 +153,8 @@ fn step(state: &Rc<Check>) -> gtk4::glib::ControlFlow {
             "visible={} label={:?} edit={:?} checked={} progress={} slider={} ({},{}) \
              group={:?} inner={:?} (y={}) radios={}/{} log={:?} | \
              scenario vis={container_visibility}/{leaf_visibility} \
-             enable={button_disabled}/{recursive_disabled}/{reenabled} | \
+             enable={button_disabled}/{recursive_disabled}/{reenabled} \
+             paints={} | \
              bounds: label={lb:?} button={bb:?} | after forced layout: label={:?} button={:?}",
             state.mw.visible(),
             state.label.text(),
@@ -156,6 +170,7 @@ fn step(state: &Rc<Check>) -> gtk4::glib::ControlFlow {
             state.radio1.checked(),
             state.radio2.checked(),
             state.log.borrow(),
+            state.paints.get(),
             state.label.bounds(),
             state.button.bounds(),
         );
@@ -245,6 +260,32 @@ fn form_shows_and_lays_out() {
         scenario.edit.set_text("hello").expect("scenario edit");
         scenario.checkbox.set_checked(true);
 
+        // The self-drawn widget: fills red and counts frames; the
+        // setters run here so the step can read the getters back.
+        let paints = Rc::new(Cell::new(0u32));
+        let custom = CustomWidget::new(&mw, {
+            let paints = paints.clone();
+            move |canvas, bounds| {
+                canvas.fill_rect(bounds, Color::RED);
+                canvas.draw_text(
+                    Rectangle::new(
+                        bounds.x + 4,
+                        bounds.y + 4,
+                        (bounds.width - 8).max(0),
+                        (bounds.height - 8).max(0),
+                    ),
+                    "drawn",
+                    Color::WHITE,
+                    Alignment2D::HCenterVCenter,
+                );
+                paints.set(paints.get() + 1);
+            }
+        })
+        .expect("CustomWidget::new");
+        custom.set_paint_mode(PaintMode::Buffered);
+        custom.set_invalidates_on_resize(true);
+        custom.invalidate();
+
         schedule(Rc::new(Check {
             tx,
             mw: mw.clone(),
@@ -259,6 +300,8 @@ fn form_shows_and_lays_out() {
             radio1,
             radio2,
             scenario,
+            custom,
+            paints,
             log,
             attempts: Cell::new(0),
         }));

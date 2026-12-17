@@ -20,10 +20,12 @@ use gtk4::prelude::*;
 use gtk4::{Button, Fixed, Label, Window};
 
 use super::{Measure, NativeId, lookup};
+use crate::canvas::Canvas;
 use crate::core::{Core, Kind};
 use crate::error::{Error, Result};
-use crate::geometry::{Margins, Rectangle, Size};
+use crate::geometry::{Alignment2D, HAlign, Margins, Point, Rectangle, Size, VAlign};
 use crate::layout::Orientation;
+use crate::Color;
 
 thread_local! {
     /// Strong references: a native widget lives until `destroy`
@@ -214,6 +216,21 @@ pub(crate) fn create_widget(
                 }
             });
             (check.upcast(), Some(toggled), None)
+        }
+        Kind::CustomWidget => {
+            let area = gtk4::DrawingArea::new();
+            // The draw callback is the portable paint: GTK hands us
+            // the cairo context of this frame. PaintMode has no
+            // effect here (see canvas::PaintMode) — GTK composites
+            // the frame itself, so unpainted pixels show the theme
+            // background either way.
+            area.set_draw_func(move |_area, cr, width, height| {
+                if let Some(core) = lookup(id) {
+                    let canvas = Canvas::from_context(cr.to_raw_none() as isize);
+                    core.raise_paint(canvas, Rectangle::new(0, 0, width, height));
+                }
+            });
+            (area.upcast(), None, None)
         }
         Kind::GroupBox => (Fixed::new().upcast(), None, None),
     };
@@ -417,6 +434,127 @@ pub(crate) fn read_only(id: NativeId) -> bool {
         .ok()
         .and_then(|widget| widget.downcast::<gtk4::Entry>().ok())
         .is_some_and(|entry| !entry.is_editable())
+}
+
+pub(crate) fn invalidate(id: NativeId) {
+    if let Ok(widget) = widget(id) {
+        widget.queue_draw();
+    }
+}
+
+/// Runs `f` with the cairo context a draw callback handed us: the
+/// canvas id is the raw `cairo_t` pointer, borrowed from GTK — not
+/// owned, hence `ManuallyDrop`.
+fn with_cairo<R>(canvas: NativeId, f: impl FnOnce(&gtk4::cairo::Context) -> R) -> R {
+    let cr = std::mem::ManuallyDrop::new(unsafe {
+        gtk4::cairo::Context::from_raw_full(canvas as *mut gtk4::cairo::ffi::cairo_t)
+    });
+    f(&cr)
+}
+
+fn set_source(cr: &gtk4::cairo::Context, color: Color) {
+    cr.set_source_rgb(
+        f64::from(color.r) / 255.0,
+        f64::from(color.g) / 255.0,
+        f64::from(color.b) / 255.0,
+    );
+}
+
+pub(crate) fn canvas_fill_rect(canvas: NativeId, rect: Rectangle, color: Color) {
+    with_cairo(canvas, |cr| {
+        cr.rectangle(
+            f64::from(rect.x),
+            f64::from(rect.y),
+            f64::from(rect.width),
+            f64::from(rect.height),
+        );
+        set_source(cr, color);
+        let _ = cr.fill();
+    });
+}
+
+pub(crate) fn canvas_stroke_rect(canvas: NativeId, rect: Rectangle, color: Color) {
+    // Half-pixel inset: cairo strokes straddle the path, so an
+    // integer-aligned outline would be blurred across two pixels.
+    with_cairo(canvas, |cr| {
+        cr.rectangle(
+            f64::from(rect.x) + 0.5,
+            f64::from(rect.y) + 0.5,
+            f64::from((rect.width - 1).max(0)),
+            f64::from((rect.height - 1).max(0)),
+        );
+        set_source(cr, color);
+        cr.set_line_width(1.0);
+        let _ = cr.stroke();
+    });
+}
+
+pub(crate) fn canvas_draw_line(canvas: NativeId, from: Point, to: Point, color: Color) {
+    with_cairo(canvas, |cr| {
+        cr.move_to(f64::from(from.x), f64::from(from.y));
+        cr.line_to(f64::from(to.x), f64::from(to.y));
+        set_source(cr, color);
+        cr.set_line_width(1.0);
+        let _ = cr.stroke();
+    });
+}
+
+pub(crate) fn canvas_draw_text(
+    canvas: NativeId,
+    rect: Rectangle,
+    text: &str,
+    color: Color,
+    alignment: Alignment2D,
+) {
+    with_cairo(canvas, |cr| {
+        // Clip to the rect, as DrawText does on Windows.
+        let _ = cr.save();
+        cr.rectangle(
+            f64::from(rect.x),
+            f64::from(rect.y),
+            f64::from(rect.width),
+            f64::from(rect.height),
+        );
+        cr.clip();
+
+        // The platform's default face at a fixed size: walk passes a
+        // font, xui does not expose font selection yet.
+        cr.select_font_face(
+            "sans",
+            gtk4::cairo::FontSlant::Normal,
+            gtk4::cairo::FontWeight::Normal,
+        );
+        cr.set_font_size(13.0);
+        set_source(cr, color);
+
+        let extents = match cr.text_extents(text) {
+            Ok(extents) => extents,
+            Err(_) => {
+                let _ = cr.restore();
+                return;
+            }
+        };
+        let width = extents.width();
+        let height = extents.height();
+        let y_bearing = extents.y_bearing();
+
+        let x = match alignment.h() {
+            HAlign::Near => f64::from(rect.x),
+            HAlign::Center => f64::from(rect.x) + (f64::from(rect.width) - width) / 2.0,
+            HAlign::Far => f64::from(rect.x + rect.width) - width,
+        };
+        // cairo positions text by its baseline: y_bearing is the
+        // (negative) distance from the baseline to the ink top.
+        let top = match alignment.v() {
+            VAlign::Near => f64::from(rect.y),
+            VAlign::Center => f64::from(rect.y) + (f64::from(rect.height) - height) / 2.0,
+            VAlign::Far => f64::from(rect.y + rect.height) - height,
+        };
+
+        cr.move_to(x, top - y_bearing);
+        let _ = cr.show_text(text);
+        let _ = cr.restore();
+    });
 }
 
 pub(crate) fn radio_group(id: NativeId, previous: Option<NativeId>) {
@@ -710,6 +848,17 @@ pub(crate) fn outer_size_from_client(_id: NativeId, client: Size) -> Size {
 }
 
 pub(crate) fn measure(core: &Core) -> Measure {
+    // walk's greedyLayoutItem sizes: min 50x50, ideal 100x100 in
+    // 1/96" units (GTK reports DPI 96, so pixels equal units).
+    if core.kind == Kind::CustomWidget {
+        if let Ok(widget) = widget(core.id) {
+            widget.set_size_request(-1, -1);
+        }
+        return Measure {
+            min: Size::new(50, 50),
+            ideal: Size::new(100, 100),
+        };
+    }
     let Ok(widget) = widget(core.id) else {
         return Measure::default();
     };

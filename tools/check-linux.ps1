@@ -2,7 +2,7 @@
 # tests/ui_linux.rs) from a machine without GTK development
 # packages, so Linux-only compile errors surface before CI.
 #
-# `cargo check` never links, so the sys crates' pkg-config probes
+# `cargo clippy` never links, so the sys crates' pkg-config probes
 # only need plausible answers: tools/pkg-config.rs is a tiny shim
 # that satisfies them. The walk-free equivalent of CI's Linux build:
 #
@@ -24,7 +24,8 @@ rustc -O (Join-Path $PSScriptRoot "pkg-config.rs") -o (Join-Path $bin "pkg-confi
 $env:PKG_CONFIG = Join-Path $bin "pkg-config.exe"
 $env:PKG_CONFIG_ALLOW_CROSS = "1"
 
-# Match CI: deny warnings, including in the Linux-only test targets.
+# Match CI exactly: clippy over all targets with denied warnings,
+# including the Linux-only test targets.
 $env:RUSTFLAGS = "-D warnings"
 $env:RUSTDOCFLAGS = "-D warnings"
 
@@ -32,7 +33,7 @@ rustup target add x86_64-unknown-linux-gnu
 
 Push-Location $root
 try {
-    cargo check --target x86_64-unknown-linux-gnu --all-targets @args
+    cargo clippy --target x86_64-unknown-linux-gnu --all-targets -- -D warnings @args
 } finally {
     Pop-Location
 }

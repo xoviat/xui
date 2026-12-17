@@ -34,7 +34,8 @@ mod macos {
 
     use super::support::UiTestLock;
     use xui::{
-        Application, BoxLayout, Container, Label, MainWindow, PushButton, Size, Widget,
+        Application, BoxLayout, Container, CustomWidget, Label, MainWindow, PushButton, Size,
+        Widget,
     };
 
     const TITLE: &str = "xui ui test";
@@ -167,6 +168,13 @@ mod macos {
                 let _ = label.set_text("after");
             }
         });
+
+        // Stage gate: the self-drawn widget is not ported here yet
+        // (see the module docs and the README support matrix).
+        assert!(
+            CustomWidget::new(&mw, |_, _| {}).is_err(),
+            "CustomWidget must stay gated on macOS"
+        );
 
         // The title is set last: from here on the window is ready.
         mw.set_title(TITLE).expect("set_title");

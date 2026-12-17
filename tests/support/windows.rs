@@ -11,7 +11,8 @@ use windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled;
 use windows::Win32::UI::WindowsAndMessaging::{
     EnumChildWindows, EnumWindows, GetClassNameW, GetParent, GetWindowLongW,
     GetWindowTextLengthW, GetWindowTextW, GetWindowRect, IsWindowVisible, SendMessageW,
-    WM_CLOSE, WM_GETTEXT, WM_GETTEXTLENGTH, WM_SETTEXT, GWL_STYLE,
+    SetWindowPos, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER, WM_CLOSE, WM_GETTEXT,
+    WM_GETTEXTLENGTH, WM_SETTEXT, GWL_STYLE,
 };
 
 /// Press and release a button control as a mouse would.
@@ -223,6 +224,94 @@ impl Window {
     /// container without relying on creation order.
     pub fn parent(&self) -> Window {
         unsafe { Window(GetParent(self.0).expect("GetParent")) }
+    }
+
+    /// The color of a pixel of the window, captured with
+    /// `PrintWindow` like the screenshots (works while hidden).
+    /// Coordinates are window-relative — (0, 0) is the top-left of
+    /// the outer rectangle, matching `capture`'s output. Returns
+    /// the COLORREF-style value (0x00BBGGRR); 0 when the capture
+    /// or the coordinates fail.
+    pub fn pixel(&self, x: i32, y: i32) -> u32 {
+        use std::ffi::c_void;
+        use std::mem::size_of;
+
+        use windows::Win32::Graphics::Gdi::{
+            BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateCompatibleDC, CreateDIBSection,
+            DIB_RGB_COLORS, DeleteDC, DeleteObject, HGDIOBJ, SelectObject,
+        };
+        use windows::Win32::Storage::Xps::{PRINT_WINDOW_FLAGS, PrintWindow};
+        use windows::Win32::UI::WindowsAndMessaging::PW_RENDERFULLCONTENT;
+
+        unsafe {
+            let (width, height) = {
+                let (_, _, w, h) = self.screen_bounds();
+                (w.max(1), h.max(1))
+            };
+
+            // A top-down 32 bpp DIB section, as in `capture`:
+            // PrintWindow's output reaches the bits directly.
+            let header = BITMAPINFOHEADER {
+                biSize: size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: width,
+                biHeight: -height,
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB.0,
+                ..Default::default()
+            };
+            let info = BITMAPINFO {
+                bmiHeader: header,
+                ..Default::default()
+            };
+
+            let hdc = CreateCompatibleDC(None);
+            let mut bits: *mut c_void = std::ptr::null_mut();
+            let Ok(bitmap) = CreateDIBSection(Some(hdc), &info, DIB_RGB_COLORS, &mut bits, None, 0)
+            else {
+                let _ = DeleteDC(hdc);
+                return 0;
+            };
+            let previous = SelectObject(hdc, HGDIOBJ(bitmap.0));
+            let printed = PrintWindow(self.0, hdc, PRINT_WINDOW_FLAGS(PW_RENDERFULLCONTENT));
+
+            let mut color = 0;
+            if printed.as_bool()
+                && !bits.is_null()
+                && (0..width).contains(&x)
+                && (0..height).contains(&y)
+            {
+                let len = width as usize * height as usize * 4;
+                let pixel = std::slice::from_raw_parts(bits as *const u8, len);
+                let offset = (y as usize * width as usize + x as usize) * 4;
+                // DIB sections are BGRA; return COLORREF order.
+                let (b, g, r) = (pixel[offset], pixel[offset + 1], pixel[offset + 2]);
+                color = u32::from(r) | (u32::from(g) << 8) | (u32::from(b) << 16);
+            }
+
+            let _ = SelectObject(hdc, previous);
+            let _ = DeleteObject(HGDIOBJ(bitmap.0));
+            let _ = DeleteDC(hdc);
+            color
+        }
+    }
+
+    /// Resizes the window without moving it (`SetWindowPos` with
+    /// outer width/height). The message round-trip is synchronous,
+    /// so a repaint triggered by the resize has run when this
+    /// returns.
+    pub fn resize(&self, width: i32, height: i32) {
+        unsafe {
+            let _ = SetWindowPos(
+                self.0,
+                None,
+                0,
+                0,
+                width,
+                height,
+                SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE,
+            );
+        }
     }
 
     /// The window's rectangle in screen coordinates as

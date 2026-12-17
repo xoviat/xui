@@ -28,6 +28,7 @@ pub enum Kind {
     LineEdit,
     ProgressBar,
     Slider,
+    CustomWidget,
     GroupBox,
     Composite,
     MainWindow,
@@ -104,6 +105,15 @@ pub struct Core {
     /// `RadioButton.group`): consecutive radio buttons in the same
     /// parent form one group.
     pub(crate) radio_group: RefCell<Option<RadioButtonGroup>>,
+    /// The paint callback of a CustomWidget (walk's `PaintFunc`);
+    /// only `Kind::CustomWidget` carries one.
+    pub(crate) paint: RefCell<Option<crate::canvas::PaintFunc>>,
+    /// How the background is handled around the paint callback
+    /// (walk's `PaintMode`).
+    pub(crate) paint_mode: Cell<crate::canvas::PaintMode>,
+    /// Whether resizing triggers a repaint (walk's
+    /// `InvalidatesOnResize`).
+    pub(crate) invalidates_on_resize: Cell<bool>,
 }
 
 impl Core {
@@ -126,6 +136,9 @@ impl Core {
             checked_changed: Event::new(),
             value_changed: Event::new(),
             radio_group: RefCell::new(None),
+            paint: RefCell::new(None),
+            paint_mode: Cell::new(crate::canvas::PaintMode::Normal),
+            invalidates_on_resize: Cell::new(false),
         })
     }
 
@@ -152,6 +165,26 @@ impl Core {
         self.value_changed.publish();
     }
 
+    /// Runs a CustomWidget's paint callback with `canvas` over
+    /// `bounds`. A panic in the callback is contained at the native
+    /// callback boundary, like an event handler panic. Only the
+    /// backends with CustomWidget (Windows, Linux) call it; macOS
+    /// gates the widget.
+    #[allow(dead_code)]
+    pub(crate) fn raise_paint(&self, mut canvas: crate::canvas::Canvas, bounds: crate::geometry::Rectangle) {
+        let paint = self.paint.borrow();
+        let Some(paint) = paint.as_ref() else {
+            return;
+        };
+        if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            paint(&mut canvas, bounds);
+        }))
+        .is_err()
+        {
+            eprintln!("xui: a panic in a paint callback was contained");
+        }
+    }
+
     /// A detached core for layout algorithm tests; never registered.
     #[cfg(test)]
     pub(crate) fn fake() -> Core {
@@ -173,6 +206,9 @@ impl Core {
             checked_changed: Event::new(),
             value_changed: Event::new(),
             radio_group: RefCell::new(None),
+            paint: RefCell::new(None),
+            paint_mode: Cell::new(crate::canvas::PaintMode::Normal),
+            invalidates_on_resize: Cell::new(false),
         }
     }
 }

@@ -5,6 +5,7 @@
 mod button;
 mod checkbox;
 mod composite;
+mod customwidget;
 mod groupbox;
 mod label;
 mod lineedit;
@@ -16,6 +17,7 @@ mod slider;
 pub use button::PushButton;
 pub use checkbox::CheckBox;
 pub use composite::Composite;
+pub use customwidget::CustomWidget;
 pub use groupbox::GroupBox;
 pub use label::Label;
 pub use lineedit::LineEdit;
