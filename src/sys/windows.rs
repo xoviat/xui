@@ -16,7 +16,12 @@ use windows::Win32::Graphics::Gdi::{
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Controls::{
-    BCM_GETIDEALSIZE, BST_CHECKED, BST_UNCHECKED, EM_SETREADONLY,
+    BCM_GETIDEALSIZE, BST_CHECKED, BST_UNCHECKED, EM_SETREADONLY, ICC_BAR_CLASSES,
+    ICC_LINK_CLASS, ICC_LISTVIEW_CLASSES, ICC_PROGRESS_CLASS, ICC_TAB_CLASSES,
+    ICC_TREEVIEW_CLASSES, INITCOMMONCONTROLSEX, InitCommonControlsEx, PBM_GETPOS,
+    PBM_GETRANGE, PBM_SETPOS, PBM_SETRANGE32, TB_ENDTRACK, TB_THUMBPOSITION,
+    TBM_GETRANGEMAX, TBM_GETRANGEMIN, TBM_SETPOS, TBM_SETRANGEMAX, TBM_SETRANGEMIN,
+    TBS_TOOLTIPS, TBS_VERT,
 };
 use windows::Win32::UI::HiDpi::{AdjustWindowRectExForDpi, GetDpiForSystem, GetDpiForWindow};
 use windows::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, GetFocus, IsWindowEnabled, SetFocus};
@@ -27,6 +32,11 @@ use super::{Measure, lookup};
 use crate::core::{Core, Kind};
 use crate::error::{Error, Result};
 use crate::geometry::{Rectangle, Size, size_from_96dpi};
+use crate::layout::Orientation;
+
+/// `TBM_GETPOS`, which windows-rs does not generate: track bar
+/// messages start at `WM_USER`.
+const TBM_GETPOS: u32 = 1024;
 
 const MAIN_WINDOW_CLASS: PCWSTR = w!("XUI_MainWindow_Class");
 const COMPOSITE_CLASS: PCWSTR = w!("XUI_Composite_Class");
@@ -54,6 +64,19 @@ fn ensure_window_classes() -> Result<()> {
     }
 
     unsafe {
+        // As walk does in initWindowWithCfg: register the common
+        // control classes (progress bar, track bar, ...) once.
+        let init = INITCOMMONCONTROLSEX {
+            dwSize: size_of::<INITCOMMONCONTROLSEX>() as u32,
+            dwICC: ICC_LINK_CLASS
+                | ICC_LISTVIEW_CLASSES
+                | ICC_PROGRESS_CLASS
+                | ICC_TAB_CLASSES
+                | ICC_TREEVIEW_CLASSES
+                | ICC_BAR_CLASSES,
+        };
+        let _ = InitCommonControlsEx(&init);
+
         let hinstance = GetModuleHandleW(PCWSTR::null())
             .map_err(|e| Error::Platform(format!("GetModuleHandleW: {e}")))?;
 
@@ -150,6 +173,17 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
         return LRESULT(0);
     }
 
+    // Track bar scrolling goes to the parent with the source
+    // control in lParam; walk routes WM_HSCROLL/WM_VSCROLL to the
+    // control the same way in ContainerBase.WndProc.
+    if (msg == WM_HSCROLL || msg == WM_VSCROLL)
+        && lp.0 != 0
+        && let Some(core) = lookup(lp.0 as NativeId)
+    {
+        route_scroll(&core, (wp.0 & 0xffff) as u16); // LOWORD
+        return LRESULT(0);
+    }
+
     if let Some(core) = lookup(hwnd.0 as NativeId)
         && let Some(result) = dispatch(&core, msg, wp.0, lp.0)
     {
@@ -172,6 +206,18 @@ fn route_command(core: &Core, code: u16) {
         }
         Kind::LineEdit if code == EN_CHANGE as u16 => core.raise_text_changed(),
         _ => {}
+    }
+}
+
+/// Translates a track bar scroll code into a portable event.
+fn route_scroll(core: &Core, code: u16) {
+    // walk's Slider.WndProc publishes on TB_THUMBPOSITION and
+    // TB_ENDTRACK; TB_THUMBTRACK only while Tracking is set, which
+    // is not exposed yet.
+    if core.kind == Kind::Slider
+        && (code == TB_THUMBPOSITION as u16 || code == TB_ENDTRACK as u16)
+    {
+        core.raise_value_changed();
     }
 }
 
@@ -269,7 +315,12 @@ fn min_client_size(form: &Rc<Core>) -> Size {
     crate::layout::box_min_size_for_size(form, client, &mut ctx)
 }
 
-pub(crate) fn create_widget(kind: Kind, parent: Option<NativeId>, title: &str) -> Result<NativeId> {
+pub(crate) fn create_widget(
+    kind: Kind,
+    parent: Option<NativeId>,
+    title: &str,
+    orientation: Orientation,
+) -> Result<NativeId> {
     ensure_window_classes()?;
     let hinstance = unsafe { GetModuleHandleW(PCWSTR::null()) }
         .map_err(|e| Error::Platform(format!("GetModuleHandleW: {e}")))?;
@@ -301,6 +352,23 @@ pub(crate) fn create_widget(kind: Kind, parent: Option<NativeId>, title: &str) -
                     WS_CHILD.0 | WS_VISIBLE.0 | WS_TABSTOP.0 | ES_AUTOHSCROLL as u32,
                 ),
                 WS_EX_CLIENTEDGE,
+            ),
+            Kind::ProgressBar => (
+                w!("msctls_progress32"),
+                WS_CHILD | WS_VISIBLE,
+                Default::default(),
+            ),
+            Kind::Slider => (
+                w!("msctls_trackbar32"),
+                WINDOW_STYLE(
+                    WS_CHILD.0 | WS_VISIBLE.0 | WS_TABSTOP.0 | TBS_TOOLTIPS
+                        | if orientation == Orientation::Vertical {
+                            TBS_VERT
+                        } else {
+                            0
+                        },
+                ),
+                Default::default(),
             ),
         };
 
@@ -446,6 +514,64 @@ pub(crate) fn read_only(id: NativeId) -> bool {
     unsafe { GetWindowLongW(HWND(id as _), GWL_STYLE) as u32 & ES_READONLY as u32 != 0 }
 }
 
+fn send_msg(id: NativeId, msg: u32, wp: usize, lp: isize) -> isize {
+    unsafe { SendMessageW(HWND(id as _), msg, Some(WPARAM(wp)), Some(LPARAM(lp))).0 }
+}
+
+/// The kind of a range widget, from the registry.
+fn kind_of(id: NativeId) -> Option<Kind> {
+    lookup(id).map(|core| core.kind)
+}
+
+pub(crate) fn set_range(id: NativeId, min: i32, max: i32) {
+    match kind_of(id) {
+        Some(Kind::ProgressBar) => {
+            send_msg(id, PBM_SETRANGE32, min as usize, max as isize);
+        }
+        Some(Kind::Slider) => {
+            // As walk: no redraw for the minimum, redraw for the
+            // maximum.
+            send_msg(id, TBM_SETRANGEMIN, 0, min as isize);
+            send_msg(id, TBM_SETRANGEMAX, 1, max as isize);
+        }
+        _ => {}
+    }
+}
+
+pub(crate) fn range(id: NativeId) -> (i32, i32) {
+    match kind_of(id) {
+        Some(Kind::ProgressBar) => (
+            send_msg(id, PBM_GETRANGE, 1, 0) as i32,
+            send_msg(id, PBM_GETRANGE, 0, 0) as i32,
+        ),
+        Some(Kind::Slider) => (
+            send_msg(id, TBM_GETRANGEMIN, 0, 0) as i32,
+            send_msg(id, TBM_GETRANGEMAX, 0, 0) as i32,
+        ),
+        _ => (0, 0),
+    }
+}
+
+pub(crate) fn set_value(id: NativeId, value: i32) {
+    match kind_of(id) {
+        Some(Kind::ProgressBar) => {
+            send_msg(id, PBM_SETPOS, value as usize, 0);
+        }
+        Some(Kind::Slider) => {
+            send_msg(id, TBM_SETPOS, 1, value as isize);
+        }
+        _ => {}
+    }
+}
+
+pub(crate) fn value(id: NativeId) -> i32 {
+    match kind_of(id) {
+        Some(Kind::ProgressBar) => send_msg(id, PBM_GETPOS, 0, 0) as i32,
+        Some(Kind::Slider) => send_msg(id, TBM_GETPOS, 0, 0) as i32,
+        _ => 0,
+    }
+}
+
 pub(crate) fn set_text(id: NativeId, text: &str) -> Result<()> {
     set_window_text(id, text)
 }
@@ -557,6 +683,15 @@ pub(crate) fn measure(core: &Core) -> Measure {
         }
         Kind::PushButton | Kind::CheckBox => button_measure(core.id),
         Kind::LineEdit => line_edit_measure(core.id),
+        Kind::ProgressBar => {
+            let ideal = unsafe { dialog_base_units_to_pixels(core.id, Size::new(50, 14)) };
+            let min = unsafe { dialog_base_units_to_pixels(core.id, Size::new(10, 14)) };
+            Measure { min, ideal }
+        }
+        Kind::Slider => {
+            let size = unsafe { dialog_base_units_to_pixels(core.id, Size::new(15, 15)) };
+            Measure { min: size, ideal: size }
+        }
         _ => Measure::default(),
     }
 }

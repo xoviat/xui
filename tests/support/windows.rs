@@ -194,6 +194,12 @@ impl Window {
         )
     }
 
+    /// The raw window handle, for messages that reference another
+    /// window (such as `WM_HSCROLL`'s lParam).
+    pub fn handle(&self) -> isize {
+        self.0.0 as isize
+    }
+
     /// Sends a message and waits for the result. The application's
     /// thread handles it — which is what makes `click` synchronous.
     pub fn send(&self, msg: u32, wp: usize, lp: isize) -> isize {

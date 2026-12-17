@@ -4,6 +4,7 @@ use std::rc::Rc;
 
 use crate::core::{Container, Core, Kind, Widget};
 use crate::error::Result;
+use crate::layout::Orientation;
 use crate::event::Event;
 use crate::sys;
 use crate::widgets::create_child;
@@ -15,7 +16,7 @@ pub struct LineEdit(Rc<Core>);
 impl LineEdit {
     /// Creates a line edit as a child of `parent`.
     pub fn new(parent: &dyn Container) -> Result<LineEdit> {
-        let core = create_child(Kind::LineEdit, parent.core())?;
+        let core = create_child(Kind::LineEdit, parent.core(), Orientation::Horizontal)?;
         parent.add_child(&core)?;
         Ok(LineEdit(core))
     }

@@ -4,6 +4,7 @@ use std::rc::Rc;
 
 use crate::core::{Container, Core, Kind, Widget};
 use crate::error::Result;
+use crate::layout::Orientation;
 use crate::event::Event;
 use crate::sys;
 use crate::widgets::create_child;
@@ -15,7 +16,7 @@ pub struct CheckBox(Rc<Core>);
 impl CheckBox {
     /// Creates a check box as a child of `parent`.
     pub fn new(parent: &dyn Container) -> Result<CheckBox> {
-        let core = create_child(Kind::CheckBox, parent.core())?;
+        let core = create_child(Kind::CheckBox, parent.core(), Orientation::Horizontal)?;
         parent.add_child(&core)?;
         Ok(CheckBox(core))
     }

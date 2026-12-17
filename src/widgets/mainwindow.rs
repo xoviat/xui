@@ -5,6 +5,7 @@ use std::rc::Rc;
 use crate::core::{Container, Core, Kind, Widget};
 use crate::error::Result;
 use crate::geometry::{int_from_96dpi, Size};
+use crate::layout::Orientation;
 use crate::sys;
 
 /// The application's top-level window.
@@ -31,7 +32,7 @@ impl MainWindow {
     ///
     /// [`run`]: MainWindow::run
     pub fn new() -> Result<MainWindow> {
-        let id = sys::create_widget(Kind::MainWindow, None, "")?;
+        let id = sys::create_widget(Kind::MainWindow, None, "", Orientation::Horizontal)?;
         let core = Core::new(id, Kind::MainWindow, false);
         sys::register(id, &core);
         Ok(MainWindow(core))

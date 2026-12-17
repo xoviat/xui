@@ -28,8 +28,8 @@ use std::time::Duration;
 
 use support::UiTestLock;
 use xui::{
-    Application, BoxLayout, CheckBox, Container, Label, LineEdit, MainWindow, PushButton, Size,
-    Widget,
+    Application, BoxLayout, CheckBox, Container, Label, LineEdit, MainWindow, ProgressBar,
+    PushButton, Slider, Size, Widget,
 };
 
 /// Shared state of the in-loop check.
@@ -40,6 +40,8 @@ struct Check {
     button: PushButton,
     edit: LineEdit,
     checkbox: CheckBox,
+    progress: ProgressBar,
+    slider: Slider,
     /// Events raised by the program's own changes, in order.
     log: Rc<RefCell<String>>,
     attempts: Cell<u32>,
@@ -57,7 +59,11 @@ fn step(state: &Rc<Check>) -> gtk4::glib::ControlFlow {
     let ok = state.label.text() == "before"
         && state.edit.text() == "input"
         && state.checkbox.checked()
-        && state.log.borrow().as_str() == "text;check;"
+        && state.progress.value() == 40
+        && state.slider.value() == 30
+        && state.slider.min_value() == 0
+        && state.slider.max_value() == 50
+        && state.log.borrow().as_str() == "text;check;value;"
         && lb.width > 0
         && lb.height > 0
         && bb.width > 0
@@ -76,12 +82,16 @@ fn step(state: &Rc<Check>) -> gtk4::glib::ControlFlow {
         // that computes garbage either way.
         state.mw.set_layout(BoxLayout::vertical());
         let message = format!(
-            "visible={} label={:?} edit={:?} checked={} log={:?} | \
+            "visible={} label={:?} edit={:?} checked={} progress={} slider={} ({},{}) log={:?} | \
              bounds: label={lb:?} button={bb:?} | after forced layout: label={:?} button={:?}",
             state.mw.visible(),
             state.label.text(),
             state.edit.text(),
             state.checkbox.checked(),
+            state.progress.value(),
+            state.slider.value(),
+            state.slider.min_value(),
+            state.slider.max_value(),
             state.log.borrow(),
             state.label.bounds(),
             state.button.bounds(),
@@ -108,7 +118,7 @@ fn form_shows_and_lays_out() {
 
     let app = thread::spawn(move || {
         let mw = MainWindow::new().expect("MainWindow::new");
-        mw.set_size(Size::new(320, 260));
+        mw.set_size(Size::new(320, 340));
         mw.set_layout(BoxLayout::vertical());
 
         let label = Label::new(&mw).expect("Label::new");
@@ -132,6 +142,16 @@ fn form_shows_and_lays_out() {
         checkbox.on_checked_changed(move || log2.borrow_mut().push_str("check;"));
         checkbox.set_checked(true);
 
+        let progress = ProgressBar::new(&mw).expect("ProgressBar::new");
+        progress.set_range(0, 100);
+        progress.set_value(40);
+
+        let slider = Slider::new(&mw).expect("Slider::new");
+        slider.set_range(0, 50);
+        let log3 = log.clone();
+        slider.on_value_changed(move || log3.borrow_mut().push_str("value;"));
+        slider.set_value(30);
+
         schedule(Rc::new(Check {
             tx,
             mw: mw.clone(),
@@ -139,6 +159,8 @@ fn form_shows_and_lays_out() {
             button,
             edit,
             checkbox,
+            progress,
+            slider,
             log,
             attempts: Cell::new(0),
         }));

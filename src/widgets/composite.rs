@@ -4,6 +4,7 @@ use std::rc::Rc;
 
 use crate::core::{Container, Core, Kind, Widget};
 use crate::error::Result;
+use crate::layout::Orientation;
 use crate::widgets::create_child;
 
 /// A container for child widgets, laid out by the [`BoxLayout`] set
@@ -17,7 +18,7 @@ pub struct Composite(Rc<Core>);
 impl Composite {
     /// Creates a composite as a child of `parent`.
     pub fn new(parent: &dyn Container) -> Result<Composite> {
-        let core = create_child(Kind::Composite, parent.core())?;
+        let core = create_child(Kind::Composite, parent.core(), Orientation::Horizontal)?;
         parent.add_child(&core)?;
         Ok(Composite(core))
     }

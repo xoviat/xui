@@ -25,6 +25,8 @@ pub enum Kind {
     PushButton,
     CheckBox,
     LineEdit,
+    ProgressBar,
+    Slider,
     Composite,
     MainWindow,
 }
@@ -71,6 +73,9 @@ pub struct Core {
     pub(crate) visible: Cell<bool>,
     pub(crate) enabled: Cell<bool>,
     pub(crate) always_consume_space: Cell<bool>,
+    /// Orientation of orientation-sensitive widgets (the slider);
+    /// also decides their layout flags.
+    pub(crate) orientation: Cell<crate::layout::Orientation>,
     /// Re-entrancy guard for the form layout pass: growing the window
     /// from inside a layout pass sends a nested resize message, which
     /// must not start a second pass.
@@ -83,6 +88,9 @@ pub struct Core {
     /// Published when a check box's state changes — by the user or
     /// by `set_checked`.
     pub(crate) checked_changed: Event,
+    /// Published when a slider's value changes — by the user or by
+    /// `set_value`.
+    pub(crate) value_changed: Event,
 }
 
 impl Core {
@@ -97,10 +105,12 @@ impl Core {
             visible: Cell::new(visible),
             enabled: Cell::new(true),
             always_consume_space: Cell::new(false),
+            orientation: Cell::new(crate::layout::Orientation::Horizontal),
             in_layout: Cell::new(false),
             text_changed: Event::new(),
             clicked: Event::new(),
             checked_changed: Event::new(),
+            value_changed: Event::new(),
         })
     }
 
@@ -123,6 +133,10 @@ impl Core {
         self.checked_changed.publish();
     }
 
+    pub(crate) fn raise_value_changed(&self) {
+        self.value_changed.publish();
+    }
+
     /// A detached core for layout algorithm tests; never registered.
     #[cfg(test)]
     pub(crate) fn fake() -> Core {
@@ -136,10 +150,12 @@ impl Core {
             visible: Cell::new(true),
             enabled: Cell::new(true),
             always_consume_space: Cell::new(false),
+            orientation: Cell::new(crate::layout::Orientation::Horizontal),
             in_layout: Cell::new(false),
             text_changed: Event::new(),
             clicked: Event::new(),
             checked_changed: Event::new(),
+            value_changed: Event::new(),
         }
     }
 }

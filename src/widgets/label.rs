@@ -4,6 +4,7 @@ use std::rc::Rc;
 
 use crate::core::{Container, Core, Kind, Widget};
 use crate::error::Result;
+use crate::layout::Orientation;
 use crate::event::Event;
 use crate::sys;
 use crate::widgets::create_child;
@@ -15,7 +16,7 @@ pub struct Label(Rc<Core>);
 impl Label {
     /// Creates a label as a child of `parent`.
     pub fn new(parent: &dyn Container) -> Result<Label> {
-        let core = create_child(Kind::Label, parent.core())?;
+        let core = create_child(Kind::Label, parent.core(), Orientation::Horizontal)?;
         parent.add_child(&core)?;
         Ok(Label(core))
     }

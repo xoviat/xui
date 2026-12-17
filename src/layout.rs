@@ -549,6 +549,19 @@ fn leaf_layout_flags(core: &Core) -> LayoutFlags {
         Kind::LineEdit => {
             LayoutFlags::SHRINKABLE_HORZ | LayoutFlags::GROWABLE_HORZ | LayoutFlags::GREEDY_HORZ
         }
+        Kind::ProgressBar => {
+            LayoutFlags::SHRINKABLE_HORZ | LayoutFlags::GROWABLE_HORZ | LayoutFlags::GREEDY_HORZ
+        }
+        // walk gives the slider its orientation-dependent flags and
+        // no greedy share: it keeps its ideal size along the main
+        // axis.
+        Kind::Slider => {
+            if core.orientation.get() == Orientation::Vertical {
+                LayoutFlags::SHRINKABLE_VERT | LayoutFlags::GROWABLE_VERT
+            } else {
+                LayoutFlags::SHRINKABLE_HORZ | LayoutFlags::GROWABLE_HORZ
+            }
+        }
         Kind::Label | Kind::Composite | Kind::MainWindow => LayoutFlags::NONE,
     }
 }

@@ -5,6 +5,7 @@ use std::rc::Rc;
 
 use crate::core::{Container, Core, Kind, Widget};
 use crate::error::Result;
+use crate::layout::Orientation;
 use crate::event::Event;
 use crate::sys;
 use crate::widgets::create_child;
@@ -16,7 +17,7 @@ pub struct PushButton(Rc<Core>);
 impl PushButton {
     /// Creates a push button as a child of `parent`.
     pub fn new(parent: &dyn Container) -> Result<PushButton> {
-        let core = create_child(Kind::PushButton, parent.core())?;
+        let core = create_child(Kind::PushButton, parent.core(), Orientation::Horizontal)?;
         parent.add_child(&core)?;
         Ok(PushButton(core))
     }

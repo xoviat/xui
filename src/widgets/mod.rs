@@ -8,6 +8,8 @@ mod composite;
 mod label;
 mod lineedit;
 mod mainwindow;
+mod progressbar;
+mod slider;
 
 pub use button::PushButton;
 pub use checkbox::CheckBox;
@@ -15,20 +17,28 @@ pub use composite::Composite;
 pub use label::Label;
 pub use lineedit::LineEdit;
 pub use mainwindow::MainWindow;
+pub use progressbar::ProgressBar;
+pub use slider::Slider;
 
 use std::rc::Rc;
 
 use crate::core::{Core, Kind};
 use crate::error::Result;
+use crate::layout::Orientation;
 use crate::sys;
 
 /// Creates a native child widget and wraps it in a [`Core`], the first
 /// half of every widget constructor: `create -> Core::new -> register`
 /// is done here, `Container::add_child` (which links it into the tree
 /// and requests layout) by the constructor.
-pub(crate) fn create_child(kind: Kind, parent: &Rc<Core>) -> Result<Rc<Core>> {
-    let id = sys::create_widget(kind, Some(parent.id), "")?;
+pub(crate) fn create_child(
+    kind: Kind,
+    parent: &Rc<Core>,
+    orientation: Orientation,
+) -> Result<Rc<Core>> {
+    let id = sys::create_widget(kind, Some(parent.id), "", orientation)?;
     let core = Core::new(id, kind, true);
+    core.orientation.set(orientation);
     sys::register(id, &core);
     Ok(core)
 }

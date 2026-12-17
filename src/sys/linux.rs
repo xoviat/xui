@@ -23,6 +23,7 @@ use super::{Measure, NativeId, lookup};
 use crate::core::{Core, Kind};
 use crate::error::{Error, Result};
 use crate::geometry::{Rectangle, Size};
+use crate::layout::Orientation;
 
 thread_local! {
     /// Strong references: a native widget lives until `destroy`
@@ -42,6 +43,11 @@ thread_local! {
     /// requested — also before the loop started, like a queued
     /// `WM_QUIT` on Windows.
     static EXIT_REQUESTED: Cell<Option<i32>> = const { Cell::new(None) };
+
+    /// Ranges of progress bars: GTK progress bars only know a
+    /// fraction, so walk's min/max live here.
+    static PROGRESS_RANGE: RefCell<HashMap<NativeId, (i32, i32)>> =
+        RefCell::new(HashMap::new());
 }
 
 fn init() -> Result<()> {
@@ -59,6 +65,10 @@ struct Native {
     /// Windows — so it is blocked while the program changes the
     /// state through `set_checked`.
     toggled: Option<glib::SignalHandlerId>,
+    /// The `value-changed` handler of a slider: user drags raise
+    /// `value_changed`, programmatic `set_value` are suppressed and
+    /// announced by the portable side instead.
+    value_changed: Option<glib::SignalHandlerId>,
 }
 
 fn widget(id: NativeId) -> Result<gtk4::Widget> {
@@ -79,11 +89,20 @@ fn next_id() -> NativeId {
     })
 }
 
-pub(crate) fn create_widget(kind: Kind, parent: Option<NativeId>, title: &str) -> Result<NativeId> {
+pub(crate) fn create_widget(
+    kind: Kind,
+    parent: Option<NativeId>,
+    title: &str,
+    orientation: Orientation,
+) -> Result<NativeId> {
     init()?;
     let id = next_id();
 
-    let (created, toggled): (gtk4::Widget, Option<glib::SignalHandlerId>) = match kind {
+    let (created, toggled, value_changed): (
+        gtk4::Widget,
+        Option<glib::SignalHandlerId>,
+        Option<glib::SignalHandlerId>,
+    ) = match kind {
         Kind::MainWindow => {
             let window = Window::new();
             window.set_title(Some(title));
@@ -105,10 +124,10 @@ pub(crate) fn create_widget(kind: Kind, parent: Option<NativeId>, title: &str) -
                 }
                 glib::Propagation::Proceed
             });
-            (window.upcast(), None)
+            (window.upcast(), None, None)
         }
-        Kind::Composite => (Fixed::new().upcast(), None),
-        Kind::Label => (Label::new(Some(title)).upcast(), None),
+        Kind::Composite => (Fixed::new().upcast(), None, None),
+        Kind::Label => (Label::new(Some(title)).upcast(), None, None),
         Kind::LineEdit => {
             let entry = gtk4::Entry::new();
             // The `changed` signal fires for user edits and for
@@ -118,7 +137,23 @@ pub(crate) fn create_widget(kind: Kind, parent: Option<NativeId>, title: &str) -
                     core.raise_text_changed();
                 }
             });
-            (entry.upcast(), None)
+            (entry.upcast(), None, None)
+        }
+        Kind::ProgressBar => (gtk4::ProgressBar::new().upcast(), None, None),
+        Kind::Slider => {
+            let gtk_orientation = match orientation {
+                Orientation::Horizontal => gtk4::Orientation::Horizontal,
+                Orientation::Vertical => gtk4::Orientation::Vertical,
+            };
+            let scale = gtk4::Scale::with_range(gtk_orientation, 0.0, 100.0, 1.0);
+            // User drags raise the portable event; set_value blocks
+            // this handler and publishes itself, like walk.
+            let value_changed = scale.connect_value_changed(move |_| {
+                if let Some(core) = lookup(id) {
+                    core.raise_value_changed();
+                }
+            });
+            (scale.upcast(), None, Some(value_changed))
         }
         Kind::PushButton => {
             let button = Button::with_label(title);
@@ -129,7 +164,7 @@ pub(crate) fn create_widget(kind: Kind, parent: Option<NativeId>, title: &str) -
                     core.raise_clicked();
                 }
             });
-            (button.upcast(), None)
+            (button.upcast(), None, None)
         }
         Kind::CheckBox => {
             let check = gtk4::CheckButton::new();
@@ -143,7 +178,7 @@ pub(crate) fn create_widget(kind: Kind, parent: Option<NativeId>, title: &str) -
                     core.raise_clicked();
                 }
             });
-            (check.upcast(), Some(toggled))
+            (check.upcast(), Some(toggled), None)
         }
     };
 
@@ -163,12 +198,11 @@ pub(crate) fn create_widget(kind: Kind, parent: Option<NativeId>, title: &str) -
     }
 
     WIDGETS.with(|widgets| {
-        widgets
-            .borrow_mut()
-            .insert(id, Native {
-                widget: created,
-                toggled,
-            });
+        widgets.borrow_mut().insert(id, Native {
+            widget: created,
+            toggled,
+            value_changed,
+        });
     });
     Ok(id)
 }
@@ -297,6 +331,112 @@ pub(crate) fn read_only(id: NativeId) -> bool {
         .ok()
         .and_then(|widget| widget.downcast::<gtk4::Entry>().ok())
         .is_some_and(|entry| !entry.is_editable())
+}
+
+/// The kind of a range widget, from the registry.
+fn kind_of(id: NativeId) -> Option<Kind> {
+    lookup(id).map(|core| core.kind)
+}
+
+/// Runs `f` with the slider of `id`, blocking its value-changed
+/// handler around the call: programmatic changes are announced by
+/// the portable side, not by GTK, exactly once.
+fn with_value_changed_blocked(id: NativeId, f: impl FnOnce(&gtk4::Scale)) {
+    WIDGETS.with(|widgets| {
+        let map = widgets.borrow();
+        let Some(native) = map.get(&id) else {
+            return;
+        };
+        let Ok(scale) = native.widget.clone().downcast::<gtk4::Scale>() else {
+            return;
+        };
+        if let Some(handler) = &native.value_changed {
+            scale.block_signal(handler);
+        }
+        f(&scale);
+        if let Some(handler) = &native.value_changed {
+            scale.unblock_signal(handler);
+        }
+    });
+}
+
+pub(crate) fn set_range(id: NativeId, min: i32, max: i32) {
+    match kind_of(id) {
+        Some(Kind::Slider) => with_value_changed_blocked(id, |scale| {
+            scale.set_range(min as f64, max as f64);
+        }),
+        Some(Kind::ProgressBar) => {
+            PROGRESS_RANGE.with(|ranges| ranges.borrow_mut().insert(id, (min, max)));
+        }
+        None | Some(_) => {}
+    }
+}
+
+pub(crate) fn range(id: NativeId) -> (i32, i32) {
+    match kind_of(id) {
+        Some(Kind::Slider) => widget(id)
+            .ok()
+            .and_then(|widget| widget.downcast::<gtk4::Scale>().ok())
+            .map(|scale| {
+                let adjustment = scale.adjustment();
+                (
+                    adjustment.lower().round() as i32,
+                    adjustment.upper().round() as i32,
+                )
+            })
+            .unwrap_or((0, 100)),
+        Some(Kind::ProgressBar) => PROGRESS_RANGE
+            .with(|ranges| ranges.borrow().get(&id).copied())
+            .unwrap_or((0, 100)),
+        None | Some(_) => (0, 0),
+    }
+}
+
+pub(crate) fn set_value(id: NativeId, value: i32) {
+    match kind_of(id) {
+        Some(Kind::Slider) => with_value_changed_blocked(id, |scale| {
+            scale.set_value(value as f64);
+        }),
+        Some(Kind::ProgressBar) => {
+            let (min, max) = range(id);
+            let span = max - min;
+            let fraction = if span <= 0 {
+                0.0
+            } else {
+                ((value - min) as f64 / f64::from(span)).clamp(0.0, 1.0)
+            };
+            if let Ok(widget) = widget(id)
+                && let Ok(bar) = widget.downcast::<gtk4::ProgressBar>()
+            {
+                bar.set_fraction(fraction);
+            }
+        }
+        None | Some(_) => {}
+    }
+}
+
+pub(crate) fn value(id: NativeId) -> i32 {
+    match kind_of(id) {
+        Some(Kind::Slider) => widget(id)
+            .ok()
+            .and_then(|widget| widget.downcast::<gtk4::Scale>().ok())
+            .map(|scale| scale.value().round() as i32)
+            .unwrap_or(0),
+        Some(Kind::ProgressBar) => {
+            let (min, max) = range(id);
+            let span = max - min;
+            if span <= 0 {
+                return min;
+            }
+            let fraction = widget(id)
+                .ok()
+                .and_then(|widget| widget.downcast::<gtk4::ProgressBar>().ok())
+                .map(|bar| bar.fraction())
+                .unwrap_or(0.0);
+            min + (fraction * f64::from(span)).round() as i32
+        }
+        None | Some(_) => 0,
+    }
 }
 
 pub(crate) fn set_text(id: NativeId, text: &str) -> Result<()> {

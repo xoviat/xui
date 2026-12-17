@@ -16,14 +16,18 @@ use std::thread;
 use std::time::Duration;
 
 use support::UiTestLock;
+use windows::Win32::UI::Controls::{PBM_GETPOS, TB_ENDTRACK, TBM_GETRANGEMAX};
+use windows::Win32::UI::WindowsAndMessaging::{BM_GETCHECK, WM_HSCROLL};
 use xui::{
-    BoxLayout, CheckBox, Container, Label, LineEdit, MainWindow, PushButton, Size,
+    BoxLayout, CheckBox, Container, Label, LineEdit, MainWindow, ProgressBar, PushButton,
+    Slider, Size,
 };
 
 const TITLE: &str = "xui ui test";
 
-/// `BM_GETCHECK`, to read a check box's state from outside.
-const BM_GETCHECK: u32 = 0x00F0;
+/// `TBM_GETPOS`, which windows-rs does not generate (track bar
+/// messages start at `WM_USER`).
+const TBM_GETPOS: u32 = 1024;
 
 #[test]
 fn control_events_work() {
@@ -36,7 +40,7 @@ fn control_events_work() {
     // `WM_GETTEXT`.
     let app = thread::spawn(|| {
         let mw = MainWindow::new().expect("MainWindow::new");
-        mw.set_size(Size::new(320, 260));
+        mw.set_size(Size::new(320, 340));
         mw.set_layout(BoxLayout::vertical());
 
         let label = Label::new(&mw).expect("Label::new");
@@ -69,6 +73,20 @@ fn control_events_work() {
             let label = label.clone();
             move || {
                 let _ = label.set_text("checked");
+            }
+        });
+
+        let progress = ProgressBar::new(&mw).expect("ProgressBar::new");
+        progress.set_range(0, 100);
+        progress.set_value(40);
+
+        let slider = Slider::new(&mw).expect("Slider::new");
+        slider.set_range(0, 50);
+        slider.set_value(30);
+        slider.on_value_changed({
+            let label = label.clone();
+            move || {
+                let _ = label.set_text("slid");
             }
         });
 
@@ -111,6 +129,22 @@ fn control_events_work() {
     check.click();
     assert_eq!(label.text(), "checked");
     assert_eq!(check.send(BM_GETCHECK, 0, 0), 0, "not toggled");
+
+    // The range widgets carry their values and ranges.
+    let progress = window
+        .find_child("msctls_progress32")
+        .expect("no progress bar window");
+    assert_eq!(progress.send(PBM_GETPOS, 0, 0), 40, "progress value");
+    let slider = window
+        .find_child("msctls_trackbar32")
+        .expect("no slider window");
+    assert_eq!(slider.send(TBM_GETPOS, 0, 0), 30, "slider value");
+    assert_eq!(slider.send(TBM_GETRANGEMAX, 0, 0), 50, "slider range");
+
+    // The slider's scroll notification (TB_ENDTRACK, sent to the
+    // parent like a user drag's) reaches value_changed.
+    window.send(WM_HSCROLL, TB_ENDTRACK as usize, slider.handle());
+    assert_eq!(label.text(), "slid");
 
     // The push button click still works.
     button.click();
