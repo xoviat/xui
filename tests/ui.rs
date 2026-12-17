@@ -20,7 +20,7 @@ use windows::Win32::UI::Controls::{PBM_GETPOS, TB_ENDTRACK, TBM_GETRANGEMAX};
 use windows::Win32::UI::WindowsAndMessaging::{BM_GETCHECK, WM_HSCROLL};
 use xui::{
     Alignment2D, BoxLayout, CheckBox, Container, GroupBox, Label, LineEdit, MainWindow,
-    ProgressBar, PushButton, Slider, Size, Widget,
+    ProgressBar, PushButton, RadioButton, Slider, Size, Widget,
 };
 
 const TITLE: &str = "xui ui test";
@@ -40,7 +40,7 @@ fn control_events_work() {
     // `WM_GETTEXT`.
     let app = thread::spawn(|| {
         let mw = MainWindow::new().expect("MainWindow::new");
-        mw.set_size(Size::new(320, 420));
+        mw.set_size(Size::new(320, 480));
         mw.set_layout(BoxLayout::vertical());
         // A layout property change relayouts through the container's
         // layout (exercise the contract; the exact gap has no
@@ -107,6 +107,21 @@ fn control_events_work() {
         group.set_title("group").expect("group.set_title");
         let inner = Label::new(&group).expect("inner label");
         inner.set_text("inner").expect("inner.set_text");
+
+        // Consecutive radio buttons form one group: the first
+        // starts it (and is checked), the second joins.
+        let radio1 = RadioButton::new(&mw).expect("RadioButton::new");
+        radio1.set_text("one").expect("radio1.set_text");
+        radio1.set_checked(true);
+
+        let radio2 = RadioButton::new(&mw).expect("RadioButton::new");
+        radio2.set_text("two").expect("radio2.set_text");
+        radio2.on_checked_changed({
+            let label = label.clone();
+            move || {
+                let _ = label.set_text("radio");
+            }
+        });
 
         // The title is set last: when the test sees it, the whole
         // widget tree exists.
@@ -201,6 +216,52 @@ fn control_events_work() {
     assert!(
         inner_top > frame_top,
         "inner label not below the group box title: frame {frame_top}, inner {inner_top}"
+    );
+
+    // Radio buttons: consecutive siblings form one group — the
+    // first starts it, the second joins; checking one unchecks the
+    // other and the group keeps a single tab stop.
+    let radio1 = window
+        .find_child_with_text("BUTTON", "one")
+        .expect("no first radio button");
+    let radio2 = window
+        .find_child_with_text("BUTTON", "two")
+        .expect("no second radio button");
+    assert_eq!(
+        radio1.send(BM_GETCHECK, 0, 0),
+        1,
+        "first radio not checked"
+    );
+    assert_eq!(radio2.send(BM_GETCHECK, 0, 0), 0, "second radio checked");
+
+    // The click runs the group dance (walk's RadioButton.WndProc):
+    // the other button unchecks, its event publishes, the tab stop
+    // moves, and the click is raised.
+    radio2.click();
+    assert_eq!(
+        radio2.send(BM_GETCHECK, 0, 0),
+        1,
+        "second radio not checked"
+    );
+    assert_eq!(
+        radio1.send(BM_GETCHECK, 0, 0),
+        0,
+        "first radio still checked"
+    );
+    assert_eq!(label.text(), "radio");
+
+    // One tab stop per group, on the checked button (walk's
+    // updateTabStops).
+    const WS_TABSTOP: u32 = 0x0001_0000;
+    assert_eq!(
+        radio1.style() & WS_TABSTOP,
+        0,
+        "unchecked radio has a tab stop"
+    );
+    assert_eq!(
+        radio2.style() & WS_TABSTOP,
+        WS_TABSTOP,
+        "checked radio lacks a tab stop"
     );
 
     // The push button click still works.

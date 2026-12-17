@@ -24,6 +24,7 @@ pub enum Kind {
     Label,
     PushButton,
     CheckBox,
+    RadioButton,
     LineEdit,
     ProgressBar,
     Slider,
@@ -99,6 +100,10 @@ pub struct Core {
     /// Published when a slider's value changes — by the user or by
     /// `set_value`.
     pub(crate) value_changed: Event,
+    /// The radio group this button belongs to, if any (walk's
+    /// `RadioButton.group`): consecutive radio buttons in the same
+    /// parent form one group.
+    pub(crate) radio_group: RefCell<Option<RadioButtonGroup>>,
 }
 
 impl Core {
@@ -120,6 +125,7 @@ impl Core {
             clicked: Event::new(),
             checked_changed: Event::new(),
             value_changed: Event::new(),
+            radio_group: RefCell::new(None),
         })
     }
 
@@ -166,6 +172,7 @@ impl Core {
             clicked: Event::new(),
             checked_changed: Event::new(),
             value_changed: Event::new(),
+            radio_group: RefCell::new(None),
         }
     }
 }
@@ -198,6 +205,106 @@ pub(crate) fn apply_bounds(core: &Rc<Core>, bounds: Rectangle) {
     }
     sys::set_bounds(core.id, bounds);
     core.geometry.borrow_mut().bounds = bounds;
+}
+
+/// A group of radio buttons that behave as one choice, port of
+/// walk's `RadioButtonGroup`: checking one unchecks the others, and
+/// the group carries a single tab stop (walk's `updateTabStops`).
+/// Cloning shares the group, like walk's pointer semantics.
+#[derive(Clone, Default)]
+pub struct RadioButtonGroup(Rc<GroupInner>);
+
+#[derive(Default)]
+struct GroupInner {
+    buttons: RefCell<Vec<Weak<Core>>>,
+    checked: RefCell<Option<Weak<Core>>>,
+}
+
+impl RadioButtonGroup {
+    /// The buttons of the group, in creation order.
+    pub fn buttons(&self) -> Vec<crate::widgets::RadioButton> {
+        self.0
+            .buttons
+            .borrow()
+            .iter()
+            .filter_map(Weak::upgrade)
+            .map(crate::widgets::RadioButton::from_core)
+            .collect()
+    }
+
+    /// The checked button of the group, if any.
+    pub fn checked_button(&self) -> Option<crate::widgets::RadioButton> {
+        let core = self.checked_core()?;
+        Some(crate::widgets::RadioButton::from_core(core))
+    }
+
+    fn checked_core(&self) -> Option<Rc<Core>> {
+        self.0.checked.borrow().as_ref()?.upgrade()
+    }
+
+    /// Whether the given core is the group's checked button (walk's
+    /// `group.checkedButton == rb`). Only the backends with radio
+    /// buttons (Windows, Linux) call it.
+    #[cfg(any(target_os = "windows", target_os = "linux"))]
+    pub(crate) fn is_checked_button(&self, core: &Rc<Core>) -> bool {
+        self.checked_core()
+            .as_ref()
+            .is_some_and(|checked| Rc::ptr_eq(checked, core))
+    }
+
+    /// Adds a button; called by `RadioButton::new`.
+    pub(crate) fn add(&self, core: &Rc<Core>) {
+        self.0.buttons.borrow_mut().push(Rc::downgrade(core));
+    }
+
+    /// The group dance from walk's `RadioButton.setChecked`:
+    /// checking one button unchecks the previous and any other
+    /// checked button (each of those publishes its own
+    /// `checked_changed`), unchecking clears the group state; then
+    /// the tab stops are refreshed.
+    pub(crate) fn set_checked(&self, core: &Rc<Core>, checked: bool) {
+        if checked {
+            let previous = self.checked_core();
+            self.0.checked.replace(Some(Rc::downgrade(core)));
+            for button in self.0.buttons.borrow().iter().filter_map(Weak::upgrade) {
+                if !Rc::ptr_eq(&button, core)
+                    && (previous
+                        .as_ref()
+                        .is_some_and(|previous| Rc::ptr_eq(previous, &button))
+                        || sys::checked(button.id))
+                {
+                    sys::set_checked(button.id, false);
+                }
+            }
+        } else if self
+            .checked_core()
+            .as_ref()
+            .is_some_and(|checked| Rc::ptr_eq(checked, core))
+        {
+            *self.0.checked.borrow_mut() = None;
+        }
+        sys::set_checked(core.id, checked);
+        self.update_tab_stops();
+    }
+
+    /// walk's `updateTabStops`: the checked button gets the group's
+    /// single tab stop, or the first button when none is checked.
+    pub(crate) fn update_tab_stops(&self) {
+        let buttons: Vec<Rc<Core>> = self
+            .0
+            .buttons
+            .borrow()
+            .iter()
+            .filter_map(Weak::upgrade)
+            .collect();
+        let stop = buttons
+            .iter()
+            .find(|button| sys::checked(button.id))
+            .or(buttons.first());
+        for button in &buttons {
+            sys::set_tab_stop(button.id, stop.is_some_and(|stop| Rc::ptr_eq(stop, button)));
+        }
+    }
 }
 
 /// Common behavior of all widgets, port of walk's `Widget` interface.

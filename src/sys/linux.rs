@@ -191,6 +191,17 @@ pub(crate) fn create_widget(
             });
             (check.upcast(), Some(toggled), None)
         }
+        Kind::RadioButton => {
+            let check = gtk4::CheckButton::new();
+            // The toggled handler plays the part of BN_CLICKED: the
+            // portable group dance runs from radio_button_clicked.
+            let toggled = check.connect_toggled(move |_| {
+                if let Some(core) = lookup(id) {
+                    crate::widgets::radio_button_clicked(&core);
+                }
+            });
+            (check.upcast(), Some(toggled), None)
+        }
         Kind::GroupBox => (Fixed::new().upcast(), None, None),
     };
 
@@ -393,6 +404,32 @@ pub(crate) fn read_only(id: NativeId) -> bool {
         .ok()
         .and_then(|widget| widget.downcast::<gtk4::Entry>().ok())
         .is_some_and(|entry| !entry.is_editable())
+}
+
+pub(crate) fn radio_group(id: NativeId, previous: Option<NativeId>) {
+    // GTK radio groups are native: link this button to the previous
+    // one; an unlinked button starts its own group.
+    if let Some(previous_id) = previous
+        && let Ok(this) = widget(id).and_then(|widget| {
+            widget
+                .downcast::<gtk4::CheckButton>()
+                .map_err(|_| Error::Invalid("not a check button".into()))
+        })
+        && let Ok(previous) = widget(previous_id).and_then(|widget| {
+            widget
+                .downcast::<gtk4::CheckButton>()
+                .map_err(|_| Error::Invalid("not a check button".into()))
+        })
+    {
+        this.set_group(Some(&previous));
+    }
+}
+
+pub(crate) fn set_tab_stop(_id: NativeId, _enabled: bool) {
+    // A GTK radio group already behaves as one focus stop with
+    // arrow-key navigation inside it; there is no per-button tab
+    // stop to manage (walk's updateTabStops is Win32 style
+    // bookkeeping).
 }
 
 /// The kind of a range widget, from the registry.

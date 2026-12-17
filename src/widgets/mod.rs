@@ -10,6 +10,7 @@ mod label;
 mod lineedit;
 mod mainwindow;
 mod progressbar;
+mod radiobutton;
 mod slider;
 
 pub use button::PushButton;
@@ -20,7 +21,14 @@ pub use label::Label;
 pub use lineedit::LineEdit;
 pub use mainwindow::MainWindow;
 pub use progressbar::ProgressBar;
+pub use radiobutton::RadioButton;
 pub use slider::Slider;
+
+// Called by the backends when a radio button is clicked. Only the
+// backends that can have radio buttons need it; they are gated on
+// macOS.
+#[cfg(any(target_os = "windows", target_os = "linux"))]
+pub(crate) use radiobutton::radio_button_clicked;
 
 use std::rc::Rc;
 

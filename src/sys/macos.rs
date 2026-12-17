@@ -577,6 +577,15 @@ pub(crate) fn read_only(_id: NativeId) -> bool {
     false
 }
 
+pub(crate) fn radio_group(_id: NativeId, _previous: Option<NativeId>) {
+    // Radio buttons are gated on macOS; this runs only for widgets
+    // that exist there.
+}
+
+pub(crate) fn set_tab_stop(_id: NativeId, _enabled: bool) {
+    // See radio_group: no radio buttons on macOS yet.
+}
+
 pub(crate) fn set_range(_id: NativeId, _min: i32, _max: i32) {}
 
 pub(crate) fn range(_id: NativeId) -> (i32, i32) {

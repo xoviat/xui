@@ -66,7 +66,7 @@ mod sys;
 mod widgets;
 
 pub use application::Application;
-pub use core::{Container, Widget};
+pub use core::{Container, RadioButtonGroup, Widget};
 pub use error::{Error, Result};
 pub use event::{Event, Subscription};
 pub use geometry::{
@@ -76,5 +76,5 @@ pub use geometry::{
 pub use layout::{BoxLayout, LayoutFlags, Orientation};
 pub use widgets::{
     CheckBox, Composite, GroupBox, Label, LineEdit, MainWindow, ProgressBar, PushButton,
-    Slider,
+    RadioButton, Slider,
 };

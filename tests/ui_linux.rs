@@ -29,7 +29,7 @@ use std::time::Duration;
 use support::UiTestLock;
 use xui::{
     Application, BoxLayout, CheckBox, Container, GroupBox, Label, LineEdit, MainWindow,
-    ProgressBar, PushButton, Slider, Size, Widget,
+    ProgressBar, PushButton, RadioButton, Slider, Size, Widget,
 };
 
 /// Shared state of the in-loop check.
@@ -44,6 +44,8 @@ struct Check {
     slider: Slider,
     group: GroupBox,
     inner: Label,
+    radio1: RadioButton,
+    radio2: RadioButton,
     /// Events raised by the program's own changes, in order.
     log: Rc<RefCell<String>>,
     attempts: Cell<u32>,
@@ -70,7 +72,11 @@ fn step(state: &Rc<Check>) -> gtk4::glib::ControlFlow {
         && state.group.title() == "group"
         && state.inner.text() == "inner"
         && state.inner.bounds().y >= 8
-        && state.log.borrow().as_str() == "text;check;value;"
+        // The group dance: checking the second radio unchecked the
+        // first and published exactly one event for it.
+        && !state.radio1.checked()
+        && state.radio2.checked()
+        && state.log.borrow().as_str() == "text;check;value;uncheck;"
         && lb.width > 0
         && lb.height > 0
         && bb.width > 0
@@ -90,7 +96,7 @@ fn step(state: &Rc<Check>) -> gtk4::glib::ControlFlow {
         state.mw.set_layout(BoxLayout::vertical());
         let message = format!(
             "visible={} label={:?} edit={:?} checked={} progress={} slider={} ({},{}) \
-             group={:?} inner={:?} (y={}) log={:?} | \
+             group={:?} inner={:?} (y={}) radios={}/{} log={:?} | \
              bounds: label={lb:?} button={bb:?} | after forced layout: label={:?} button={:?}",
             state.mw.visible(),
             state.label.text(),
@@ -103,6 +109,8 @@ fn step(state: &Rc<Check>) -> gtk4::glib::ControlFlow {
             state.group.title(),
             state.inner.text(),
             state.inner.bounds().y,
+            state.radio1.checked(),
+            state.radio2.checked(),
             state.log.borrow(),
             state.label.bounds(),
             state.button.bounds(),
@@ -129,7 +137,7 @@ fn form_shows_and_lays_out() {
 
     let app = thread::spawn(move || {
         let mw = MainWindow::new().expect("MainWindow::new");
-        mw.set_size(Size::new(320, 420));
+        mw.set_size(Size::new(320, 480));
         mw.set_layout(BoxLayout::vertical());
 
         let label = Label::new(&mw).expect("Label::new");
@@ -168,6 +176,19 @@ fn form_shows_and_lays_out() {
         let inner = Label::new(&group).expect("inner label");
         inner.set_text("inner").expect("inner.set_text");
 
+        // Consecutive radio buttons form one group. Checking the
+        // second unchecks the first, which publishes its own
+        // exactly-once event into the log.
+        let radio1 = RadioButton::new(&mw).expect("RadioButton::new");
+        radio1.set_text("one").expect("radio1.set_text");
+        radio1.set_checked(true);
+        let log4 = log.clone();
+        radio1.on_checked_changed(move || log4.borrow_mut().push_str("uncheck;"));
+
+        let radio2 = RadioButton::new(&mw).expect("RadioButton::new");
+        radio2.set_text("two").expect("radio2.set_text");
+        radio2.set_checked(true);
+
         schedule(Rc::new(Check {
             tx,
             mw: mw.clone(),
@@ -179,6 +200,8 @@ fn form_shows_and_lays_out() {
             slider,
             group,
             inner,
+            radio1,
+            radio2,
             log,
             attempts: Cell::new(0),
         }));

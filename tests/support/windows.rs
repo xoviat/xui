@@ -8,9 +8,9 @@ use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::core::BOOL;
 use windows::Win32::Foundation::RECT;
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumChildWindows, EnumWindows, GetClassNameW, GetWindowTextLengthW, GetWindowTextW,
-    GetWindowRect, IsWindowVisible, SendMessageW, WM_CLOSE, WM_GETTEXT, WM_GETTEXTLENGTH,
-    WM_SETTEXT,
+    EnumChildWindows, EnumWindows, GetClassNameW, GetWindowLongW, GetWindowTextLengthW,
+    GetWindowTextW, GetWindowRect, IsWindowVisible, SendMessageW, WM_CLOSE, WM_GETTEXT,
+    WM_GETTEXTLENGTH, WM_SETTEXT, GWL_STYLE,
 };
 
 /// Press and release a button control as a mouse would.
@@ -200,6 +200,12 @@ impl Window {
     /// window (such as `WM_HSCROLL`'s lParam).
     pub fn handle(&self) -> isize {
         self.0.0 as isize
+    }
+
+    /// The window's style bits (`GWL_STYLE`), for asserting style
+    /// bookkeeping such as tab stops.
+    pub fn style(&self) -> u32 {
+        unsafe { GetWindowLongW(self.0, GWL_STYLE) as u32 }
     }
 
     /// The window's rectangle in screen coordinates as

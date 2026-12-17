@@ -205,7 +205,7 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
 }
 
 /// Translates a control notification code into a portable event.
-fn route_command(core: &Core, code: u16) {
+fn route_command(core: &Rc<Core>, code: u16) {
     // Win32 notification codes: BN_CLICKED is 0, EN_CHANGE is 768.
     match core.kind {
         Kind::PushButton if code == BN_CLICKED as u16 => core.raise_clicked(),
@@ -216,6 +216,11 @@ fn route_command(core: &Core, code: u16) {
             core.raise_clicked();
         }
         Kind::LineEdit if code == EN_CHANGE as u16 => core.raise_text_changed(),
+        Kind::RadioButton if code == BN_CLICKED as u16 => {
+            // The group dance and the click, as walk's
+            // RadioButton.WndProc + Button.WndProc do.
+            crate::widgets::radio_button_clicked(core);
+        }
         _ => {}
     }
 }
@@ -379,6 +384,13 @@ pub(crate) fn create_widget(
                             0
                         },
                 ),
+                Default::default(),
+            ),
+            // walk: no WS_TABSTOP at creation — the group's
+            // updateTabStops manages the group's single tab stop.
+            Kind::RadioButton => (
+                w!("BUTTON"),
+                WINDOW_STYLE(WS_CHILD.0 | WS_VISIBLE.0 | BS_AUTORADIOBUTTON as u32),
                 Default::default(),
             ),
             // A group box is a container in our own class — so child
@@ -583,6 +595,36 @@ pub(crate) fn read_only(id: NativeId) -> bool {
     unsafe { GetWindowLongW(HWND(id as _), GWL_STYLE) as u32 & ES_READONLY as u32 != 0 }
 }
 
+pub(crate) fn radio_group(id: NativeId, previous: Option<NativeId>) {
+    // The first button of a group carries WS_GROUP, which delimits
+    // the group range for the BUTTON control (walk's
+    // NewRadioButton).
+    if previous.is_none() {
+        unsafe {
+            let hwnd = HWND(id as _);
+            let style = GetWindowLongW(hwnd, GWL_STYLE);
+            let _ = SetWindowLongW(hwnd, GWL_STYLE, style | WS_GROUP.0 as i32);
+        }
+    }
+}
+
+pub(crate) fn set_tab_stop(id: NativeId, enabled: bool) {
+    // walk's RadioButtonGroup.updateTabStops: one tab stop per
+    // group, on the checked button (or the first one).
+    unsafe {
+        let hwnd = HWND(id as _);
+        let style = GetWindowLongW(hwnd, GWL_STYLE);
+        let new_style = if enabled {
+            style | WS_TABSTOP.0 as i32
+        } else {
+            style & !WS_TABSTOP.0 as i32
+        };
+        if new_style != style {
+            let _ = SetWindowLongW(hwnd, GWL_STYLE, new_style);
+        }
+    }
+}
+
 fn send_msg(id: NativeId, msg: u32, wp: usize, lp: isize) -> isize {
     unsafe { SendMessageW(HWND(id as _), msg, Some(WPARAM(wp)), Some(LPARAM(lp))).0 }
 }
@@ -784,7 +826,7 @@ pub(crate) fn measure(core: &Core) -> Measure {
             let ideal = unsafe { text_size(core.id, &text) };
             Measure { min: ideal, ideal }
         }
-        Kind::PushButton | Kind::CheckBox => button_measure(core.id),
+        Kind::PushButton | Kind::CheckBox | Kind::RadioButton => button_measure(core.id),
         Kind::LineEdit => line_edit_measure(core.id),
         Kind::ProgressBar => {
             let ideal = unsafe { dialog_base_units_to_pixels(core.id, Size::new(50, 14)) };
