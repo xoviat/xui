@@ -1,0 +1,566 @@
+//! macOS implementation of the platform layer: AppKit through the
+//! `objc2` crates.
+//!
+//! Following walk's `multiplatform.md`: walk's own layout engine
+//! places children by setting AppKit frames (with AppKit's
+//! bottom-left origin flipped back to walk's top-left), measurement
+//! comes from the controls themselves, and [`dpi`] is 96, so native
+//! pixels equal 1/96 inch units — Retina scaling is the system's
+//! business.
+//!
+//! Only the basic widgets exist here for now — `MainWindow`,
+//! `Composite`, `Label` and `PushButton`; the rest return
+//! [`Error::Unsupported`] from [`create_widget`] until the Windows
+//! and Linux sides are complete.
+
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+use std::rc::Rc;
+
+use objc2::MainThreadMarker;
+use objc2::rc::Retained;
+use objc2::runtime::{AnyObject, NSObject, NSObjectProtocol, ProtocolObject};
+use objc2::{DefinedClass, MainThreadOnly, Message, define_class, msg_send};
+use objc2_app_kit::{
+    NSApplication, NSApplicationActivationPolicy, NSBackingStoreType, NSButton, NSTextField,
+    NSView, NSWindow, NSWindowDelegate, NSWindowStyleMask,
+};
+use objc2_core_foundation::CFRunLoop;
+use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
+
+use super::{Measure, NativeId, lookup};
+use crate::core::{Core, Kind};
+use crate::error::{Error, Result};
+use crate::geometry::{Rectangle, Size};
+use crate::layout::Orientation;
+
+thread_local! {
+    /// Strong references: an AppKit object lives until `destroy`
+    /// removes it, mirroring the native-window lifetimes of the other
+    /// backends, together with the backend-side state each widget
+    /// needs.
+    static WIDGETS: RefCell<HashMap<NativeId, Rc<Native>>> = RefCell::new(HashMap::new());
+
+    /// The next widget id. Backends choose their own id scheme.
+    static NEXT_ID: Cell<NativeId> = const { Cell::new(1) };
+
+    /// The exit code for the message loop, plus whether an exit was
+    /// requested — also before the loop started, like a queued
+    /// `WM_QUIT` on Windows.
+    static EXIT_REQUESTED: Cell<Option<i32>> = const { Cell::new(None) };
+}
+
+/// A native widget and its backend-side state.
+enum Native {
+    Window {
+        window: Retained<NSWindow>,
+        /// Keeps the delegate alive: `NSWindow.delegate` is weak.
+        /// Never read — dropped when the widget is destroyed.
+        #[allow(dead_code)]
+        delegate: Retained<ResizeDelegate>,
+    },
+    View(Retained<NSView>),
+    Label(Retained<NSTextField>),
+    Button {
+        button: Retained<NSButton>,
+        /// Keeps the action target alive: controls do not retain
+        /// their target. Never read — dropped when the widget is
+        /// destroyed.
+        #[allow(dead_code)]
+        target: Retained<ClickTarget>,
+    },
+}
+
+impl Native {
+    /// The widget as a view. Windows have no view of their own;
+    /// their children live in the content view, see
+    /// [`container_view`].
+    fn view(&self) -> Option<&NSView> {
+        match self {
+            Native::Window { .. } => None,
+            Native::View(view) => Some(view),
+            Native::Label(label) => Some(label),
+            Native::Button { button, .. } => Some(button),
+        }
+    }
+}
+
+fn widget(id: NativeId) -> Result<Rc<Native>> {
+    WIDGETS.with(|widgets| widgets.borrow().get(&id).cloned())
+        .ok_or_else(|| Error::Invalid(format!("unknown native widget {id}")))
+}
+
+/// The view that holds this widget's children: the window's content
+/// view, or the widget itself when it is a view.
+fn container_view(native: &Native) -> Result<Retained<NSView>> {
+    match native {
+        Native::Window { window, .. } => window
+            .contentView()
+            .ok_or_else(|| Error::Platform("window without content view".into())),
+        other => other
+            .view()
+            .map(|view| view.retain())
+            .ok_or_else(|| Error::Invalid("not a container".into())),
+    }
+}
+
+fn next_id() -> NativeId {
+    NEXT_ID.with(|next| {
+        let id = next.get();
+        next.set(id + 1);
+        id
+    })
+}
+
+fn application() -> Result<Retained<NSApplication>> {
+    let mtm = MainThreadMarker::new().ok_or_else(|| {
+        Error::Platform("macOS requires the application on the main thread".into())
+    })?;
+    let app = NSApplication::sharedApplication(mtm);
+    // A regular application, as every walk program is: it appears
+    // in the Dock and can come to the foreground.
+    let _ = app.setActivationPolicy(NSApplicationActivationPolicy::Regular);
+    Ok(app)
+}
+
+fn nsstring(text: &str) -> Retained<NSString> {
+    NSString::from_str(text)
+}
+
+// ---------------------------------------------------------------------------
+// Target and delegate objects. AppKit reaches these through the
+// Objective-C runtime; walk gets the same notifications from window
+// messages.
+// ---------------------------------------------------------------------------
+
+#[derive(Default)]
+struct ClickIvars {
+    id: Cell<NativeId>,
+}
+
+define_class!(
+    #[unsafe(super(NSObject))]
+    #[thread_kind = MainThreadOnly]
+    #[ivars = ClickIvars]
+    struct ClickTarget;
+
+    impl ClickTarget {
+        /// The action of a push button — walk's `BN_CLICKED`.
+        #[unsafe(method(xuiClicked:))]
+        fn xui_clicked(&self, _sender: Option<&AnyObject>) {
+            let id = self.ivars().id.get();
+            if let Some(core) = lookup(id) {
+                core.raise_clicked();
+            }
+        }
+    }
+
+    unsafe impl NSObjectProtocol for ClickTarget {}
+);
+
+impl ClickTarget {
+    fn new(id: NativeId, mtm: MainThreadMarker) -> Retained<Self> {
+        let this = Self::alloc(mtm).set_ivars(ClickIvars {
+            id: Cell::new(id),
+        });
+        unsafe { msg_send![super(this), init] }
+    }
+}
+
+#[derive(Default)]
+struct ResizeIvars {
+    id: Cell<NativeId>,
+}
+
+define_class!(
+    #[unsafe(super(NSObject))]
+    #[thread_kind = MainThreadOnly]
+    #[ivars = ResizeIvars]
+    struct ResizeDelegate;
+
+    impl ResizeDelegate {
+        /// The counterpart of walk's `WM_WINDOWPOSCHANGED`: relayout
+        /// when the window is resized.
+        #[unsafe(method(windowDidResize:))]
+        fn window_did_resize(&self, _notification: &AnyObject) {
+            let id = self.ivars().id.get();
+            if let Some(core) = lookup(id) {
+                crate::layout::start_layout(&core);
+            }
+        }
+
+        /// Closing the main window ends the message loop, as
+        /// `WM_DESTROY -> PostQuitMessage` does on Windows.
+        #[unsafe(method(windowShouldClose:))]
+        fn window_should_close(&self, _sender: &NSWindow) -> bool {
+            let id = self.ivars().id.get();
+            if lookup(id).is_some() {
+                post_quit(0);
+            }
+            true
+        }
+    }
+
+    unsafe impl NSObjectProtocol for ResizeDelegate {}
+);
+
+unsafe impl NSWindowDelegate for ResizeDelegate {}
+
+impl ResizeDelegate {
+    fn new(id: NativeId, mtm: MainThreadMarker) -> Retained<Self> {
+        let this = Self::alloc(mtm).set_ivars(ResizeIvars {
+            id: Cell::new(id),
+        });
+        unsafe { msg_send![super(this), init] }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The interface used by the portable layer
+// ---------------------------------------------------------------------------
+
+pub(crate) fn create_widget(
+    kind: Kind,
+    parent: Option<NativeId>,
+    title: &str,
+    _orientation: Orientation,
+) -> Result<NativeId> {
+    let mtm = MainThreadMarker::new().ok_or_else(|| {
+        Error::Platform("macOS requires widgets on the main thread".into())
+    })?;
+    let id = next_id();
+
+    let native = match kind {
+        Kind::MainWindow => {
+            let content_rect = NSRect {
+                origin: NSPoint { x: 0.0, y: 0.0 },
+                size: NSSize {
+                    width: 800.0,
+                    height: 600.0,
+                },
+            };
+            // TODO: a sensible initial position (AppKit cascades
+            // windows when asked).
+            let window = unsafe {
+                NSWindow::initWithContentRect_styleMask_backing_defer(
+                    NSWindow::alloc(mtm),
+                    content_rect,
+                    NSWindowStyleMask::Titled
+                        | NSWindowStyleMask::Closable
+                        | NSWindowStyleMask::Miniaturizable
+                        | NSWindowStyleMask::Resizable,
+                    NSBackingStoreType::Buffered,
+                    false,
+                )
+            };
+            unsafe { window.setReleasedWhenClosed(false) };
+            window.setTitle(&nsstring(title));
+
+            // The delegate drives resize relayout and closing; the
+            // window's weak delegate reference is backed by ours.
+            let delegate = ResizeDelegate::new(id, mtm);
+            window.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
+
+            Native::Window { window, delegate }
+        }
+        Kind::Composite => {
+            let view = NSView::initWithFrame(
+                NSView::alloc(mtm),
+                NSRect {
+                    origin: NSPoint { x: 0.0, y: 0.0 },
+                    size: NSSize {
+                        width: 0.0,
+                        height: 0.0,
+                    },
+                },
+            );
+            Native::View(view)
+        }
+        Kind::Label => Native::Label(NSTextField::labelWithString(&nsstring(""), mtm)),
+        Kind::PushButton => {
+            let target = ClickTarget::new(id, mtm);
+            let button = unsafe {
+                NSButton::buttonWithTitle_target_action(
+                    &nsstring(""),
+                    Some(&target),
+                    Some(objc2::sel!(xuiClicked:)),
+                    mtm,
+                )
+            };
+            Native::Button { button, target }
+        }
+        _ => {
+            return Err(Error::Unsupported(
+                "this widget is not implemented on macOS yet",
+            ))
+        }
+    };
+
+    if let Some(parent_id) = parent {
+        let parent_native = widget(parent_id)?;
+        let container = container_view(&parent_native)?;
+        let view = native
+            .view()
+            .ok_or_else(|| Error::Invalid("child without a view".into()))?;
+        container.addSubview(view);
+    }
+
+    WIDGETS.with(|widgets| {
+        widgets.borrow_mut().insert(id, Rc::new(native));
+    });
+    Ok(id)
+}
+
+pub(crate) fn destroy(id: NativeId) {
+    let Some(native) = WIDGETS.with(|widgets| widgets.borrow_mut().remove(&id)) else {
+        return;
+    };
+    match &*native {
+        Native::Window { window, .. } => window.close(),
+        other => {
+            if let Some(view) = other.view() {
+                view.removeFromSuperview();
+            }
+        }
+    }
+}
+
+pub(crate) fn show(id: NativeId, visible: bool) {
+    let Ok(native) = widget(id) else {
+        return;
+    };
+    match &*native {
+        Native::Window { window, .. } => {
+            if visible {
+                window.makeKeyAndOrderFront(None);
+            } else {
+                window.orderOut(None);
+            }
+        }
+        other => {
+            if let Some(view) = other.view() {
+                view.setHidden(!visible);
+            }
+        }
+    }
+}
+
+pub(crate) fn set_enabled(id: NativeId, enabled: bool) {
+    let Ok(native) = widget(id) else {
+        return;
+    };
+    // Containers have no enabled state of their own; the portable
+    // layer recurses over the children, as on Windows.
+    match &*native {
+        Native::Label(label) => label.setEnabled(enabled),
+        Native::Button { button, .. } => button.setEnabled(enabled),
+        _ => {}
+    }
+}
+
+pub(crate) fn set_text(id: NativeId, text: &str) -> Result<()> {
+    let native = widget(id)?;
+    match &*native {
+        Native::Label(label) => label.setStringValue(&nsstring(text)),
+        Native::Button { button, .. } => button.setTitle(&nsstring(text)),
+        Native::Window { window, .. } => window.setTitle(&nsstring(text)),
+        Native::View(_) => return Err(Error::Unsupported("set_text on a view")),
+    }
+    Ok(())
+}
+
+pub(crate) fn set_title(id: NativeId, title: &str) -> Result<()> {
+    let native = widget(id)?;
+    match &*native {
+        Native::Window { window, .. } => window.setTitle(&nsstring(title)),
+        _ => return Err(Error::Unsupported("set_title on a non-window")),
+    }
+    Ok(())
+}
+
+pub(crate) fn get_text(id: NativeId) -> String {
+    let Ok(native) = widget(id) else {
+        return String::new();
+    };
+    match &*native {
+        Native::Label(label) => label.stringValue().to_string(),
+        Native::Button { button, .. } => button.title().to_string(),
+        Native::Window { window, .. } => window.title().to_string(),
+        Native::View(_) => String::new(),
+    }
+}
+
+pub(crate) fn set_bounds(id: NativeId, bounds: Rectangle) {
+    let Ok(native) = widget(id) else {
+        return;
+    };
+    let Some(view) = native.view() else {
+        return;
+    };
+    // AppKit's origin is bottom-left; walk's (and our bounds) are
+    // top-left relative to the parent.
+    let parent_height = unsafe { view.superview() }
+        .map(|parent| parent.frame().size.height)
+        .unwrap_or(0.0);
+    let frame = NSRect {
+        origin: NSPoint {
+            x: bounds.x as f64,
+            y: parent_height - f64::from(bounds.y) - f64::from(bounds.height),
+        },
+        size: NSSize {
+            width: bounds.width as f64,
+            height: bounds.height as f64,
+        },
+    };
+    view.setFrame(frame);
+}
+
+pub(crate) fn set_size_pixels(id: NativeId, size: Size) {
+    let Ok(native) = widget(id) else {
+        return;
+    };
+    match &*native {
+        Native::Window { window, .. } => window.setContentSize(NSSize {
+            width: size.width as f64,
+            height: size.height as f64,
+        }),
+        other => {
+            if let Some(view) = other.view() {
+                let mut frame = view.frame();
+                frame.size.width = size.width as f64;
+                frame.size.height = size.height as f64;
+                view.setFrame(frame);
+            }
+        }
+    }
+}
+
+pub(crate) fn client_size(id: NativeId) -> Size {
+    let Ok(native) = widget(id) else {
+        return Size::default();
+    };
+    let size = match &*native {
+        Native::Window { window, .. } => window
+            .contentView()
+            .map(|view| view.frame().size)
+            .unwrap_or(NSSize {
+                width: 0.0,
+                height: 0.0,
+            }),
+        other => other
+            .view()
+            .map(|view| view.frame().size)
+            .unwrap_or(NSSize {
+                width: 0.0,
+                height: 0.0,
+            }),
+    };
+    Size::new(size.width as i32, size.height as i32)
+}
+
+pub(crate) fn dpi(_id: NativeId) -> u32 {
+    // Logical points; the system handles Retina scaling, so pixels
+    // are 1/96 inch units here, as on Linux.
+    96
+}
+
+/// AppKit decides the window frame itself, so the content size is
+/// the best a window can ask for (see `set_size_pixels`).
+pub(crate) fn outer_size_from_client(_id: NativeId, client: Size) -> Size {
+    client
+}
+
+pub(crate) fn measure(core: &Core) -> Measure {
+    let Ok(native) = widget(core.id) else {
+        return Measure::default();
+    };
+    let fitting = match &*native {
+        Native::Label(label) => label.sizeThatFits(NSSize {
+            width: 10000.0,
+            height: 10000.0,
+        }),
+        Native::Button { button, .. } => button.sizeThatFits(NSSize {
+            width: 10000.0,
+            height: 10000.0,
+        }),
+        _ => return Measure::default(),
+    };
+    let ideal = Size::new(fitting.width as i32, fitting.height as i32);
+    Measure { min: ideal, ideal }
+}
+
+pub(crate) fn run_message_loop() -> Result<i32> {
+    if let Some(code) = EXIT_REQUESTED.with(|exit| exit.take()) {
+        // An exit was requested before the loop started.
+        return Ok(code);
+    }
+
+    let app = application()?;
+    app.run();
+    Ok(EXIT_REQUESTED.with(|exit| exit.take()).unwrap_or(0))
+}
+
+pub(crate) fn post_quit(exit_code: i32) {
+    EXIT_REQUESTED.with(|exit| exit.set(Some(exit_code)));
+    if let Ok(app) = application() {
+        app.stop(None);
+        // `stop` alone leaves the loop blocked in nextEvent; wake it.
+        if let Some(run_loop) = CFRunLoop::main() {
+            run_loop.wake_up();
+        }
+    }
+}
+
+pub(crate) fn set_active_form(_id: NativeId) {
+    // Focus handling is AppKit's; there is no IsDialogMessage
+    // equivalent to track the active form for.
+}
+
+pub(crate) fn focus_first_tabstop(id: NativeId) {
+    let Ok(native) = widget(id) else {
+        return;
+    };
+    if let Native::Window { window, .. } = &*native
+        && let Some(content) = window.contentView()
+    {
+        let _ = window.makeFirstResponder(Some(&content));
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The widgets that use these are gated out on macOS for now (see the
+// module docs), so these are stubs that keep the interface complete.
+// ---------------------------------------------------------------------------
+
+pub(crate) fn checked(_id: NativeId) -> bool {
+    false
+}
+
+pub(crate) fn set_checked(id: NativeId, _value: bool) {
+    // Check boxes are gated on macOS for now, so this only exists
+    // to keep the interface's "publishes exactly once" contract
+    // visible; no native state is involved.
+    if let Some(core) = lookup(id) {
+        core.raise_checked_changed();
+    }
+}
+
+pub(crate) fn set_read_only(_id: NativeId, _read_only: bool) -> Result<()> {
+    Err(Error::Unsupported("not implemented on macOS yet"))
+}
+
+pub(crate) fn read_only(_id: NativeId) -> bool {
+    false
+}
+
+pub(crate) fn set_range(_id: NativeId, _min: i32, _max: i32) {}
+
+pub(crate) fn range(_id: NativeId) -> (i32, i32) {
+    (0, 0)
+}
+
+pub(crate) fn set_value(_id: NativeId, _value: i32) {}
+
+pub(crate) fn value(_id: NativeId) -> i32 {
+    0
+}

@@ -32,8 +32,20 @@ png = "0.18"
 [target.'cfg(target_os = "linux")'.dependencies]
 gtk4 = { version = "0.11", features = ["v4_10"] }
 
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6.5"
+objc2-app-kit = "0.3"
+objc2-core-foundation = "0.3"
+objc2-foundation = "0.3"
+
 [lib]
 name = "xui"
 
 [[example]]
 name = "hello"
+
+# The macOS UI test is a custom harness: AppKit requires the main
+# thread, which libtest's worker threads cannot provide.
+[[test]]
+name = "ui_macos"
+harness = false

@@ -34,8 +34,13 @@ mod linux;
 #[cfg(target_os = "linux")]
 pub(crate) use linux::*;
 
-#[cfg(not(any(target_os = "windows", target_os = "linux")))]
-compile_error!("xui supports only Windows and Linux");
+#[cfg(target_os = "macos")]
+mod macos;
+#[cfg(target_os = "macos")]
+pub(crate) use macos::*;
+
+#[cfg(not(any(target_os = "windows", target_os = "linux", target_os = "macos")))]
+compile_error!("xui supports only Windows, Linux and macOS");
 
 // ---------------------------------------------------------------------------
 // Registry: native id -> widget core. Shared by all backends so that
