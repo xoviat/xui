@@ -1,48 +1,276 @@
-//! Linux implementation of the platform layer.
+//! Linux implementation of the platform layer: GTK 4.
 //!
-//! Stage 1: a stub with the full interface, so that the portable code
-//! builds and the layout tests run on Linux from the start. The real
-//! GTK 4 backend follows, following walk's `multiplatform.md`: same
-//! public API, own layout engine, GTK only for measure/place/scale
-//! and the event loop.
+//! Following walk's `multiplatform.md`: walk's own layout engine
+//! places children into a `GtkFixed` container (positions and sizes
+//! are ours, so forms behave exactly as on Windows), measurement
+//! comes from GTK itself (so text uses the platform font), and
+//! [`dpi`] is 96, which makes native pixels equal 1/96 inch units.
+//!
+//! GTK has no resize message, so a tick callback watches the form's
+//! fixed container and schedules a layout pass when its allocation
+//! changes — the counterpart of `WM_WINDOWPOSCHANGED`.
 
-use super::{Measure, NativeId};
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+use std::rc::Rc;
+use std::sync::OnceLock;
+
+use gtk4::glib;
+use gtk4::prelude::*;
+use gtk4::{Button, Fixed, Label, Window};
+
+use super::{Measure, NativeId, lookup};
 use crate::core::{Core, Kind};
 use crate::error::{Error, Result};
 use crate::geometry::{Rectangle, Size};
 
-fn unsupported<T>() -> Result<T> {
-    Err(Error::Unsupported("the GTK 4 backend is not implemented yet"))
+thread_local! {
+    /// Strong references: a native widget lives until `destroy`
+    /// removes it, mirroring the lifetime of native windows on
+    /// Windows.
+    static WIDGETS: RefCell<HashMap<NativeId, gtk4::Widget>> = RefCell::new(HashMap::new());
+
+    /// The next widget id. Backends choose their own id scheme;
+    /// Windows uses the HWND itself.
+    static NEXT_ID: Cell<NativeId> = const { Cell::new(1) };
+
+    /// The message loop, while `run_message_loop` is active.
+    static MAIN_LOOP: RefCell<Option<glib::MainLoop>> = const { RefCell::new(None) };
+
+    /// The exit code for the message loop, plus whether an exit was
+    /// requested — also before the loop started, like a queued
+    /// `WM_QUIT` on Windows.
+    static EXIT_REQUESTED: Cell<Option<i32>> = const { Cell::new(None) };
 }
 
-pub(crate) fn create_widget(_kind: Kind, _parent: Option<NativeId>, _title: &str) -> Result<NativeId> {
-    unsupported()
+fn init() -> Result<()> {
+    static DONE: OnceLock<std::result::Result<(), String>> = OnceLock::new();
+    DONE.get_or_init(|| gtk4::init().map_err(|e| e.to_string()))
+        .clone()
+        .map_err(|e| Error::Platform(format!("gtk4::init: {e}")))
 }
 
-pub(crate) fn destroy(_id: NativeId) {}
-
-pub(crate) fn show(_id: NativeId, _visible: bool) {}
-
-pub(crate) fn set_enabled(_id: NativeId, _enabled: bool) {}
-
-pub(crate) fn set_text(_id: NativeId, _text: &str) -> Result<()> {
-    unsupported()
+fn widget(id: NativeId) -> Result<gtk4::Widget> {
+    WIDGETS.with(|widgets| widgets.borrow().get(&id).cloned())
+        .ok_or_else(|| Error::Invalid(format!("unknown native widget {id}")))
 }
 
-pub(crate) fn set_title(_id: NativeId, _title: &str) -> Result<()> {
-    unsupported()
+fn next_id() -> NativeId {
+    NEXT_ID.with(|next| {
+        let id = next.get();
+        next.set(id + 1);
+        id
+    })
 }
 
-pub(crate) fn get_text(_id: NativeId) -> String {
-    String::new()
+pub(crate) fn create_widget(kind: Kind, parent: Option<NativeId>, title: &str) -> Result<NativeId> {
+    init()?;
+    let id = next_id();
+
+    let created: gtk4::Widget = match kind {
+        Kind::MainWindow => {
+            let window = Window::new();
+            window.set_title(Some(title));
+
+            // A GTK window has a single child; walk's layout engine
+            // places the form's children in this fixed container.
+            let fixed = Fixed::new();
+            window.set_child(Some(&fixed));
+            relayout_on_resize(&fixed, id);
+
+            // Closing the window ends the message loop, as
+            // `WM_DESTROY -> PostQuitMessage` does on Windows. The
+            // widget reference is dropped here so that the later
+            // `destroy` from `Core::drop` is a no-op.
+            let _ = window.connect_close_request(move |_| {
+                WIDGETS.with(|widgets| widgets.borrow_mut().remove(&id));
+                if let Some(main_loop) = MAIN_LOOP.with(|main| main.borrow().clone()) {
+                    main_loop.quit();
+                }
+                glib::Propagation::Proceed
+            });
+            window.upcast()
+        }
+        Kind::Composite => Fixed::new().upcast(),
+        Kind::Label => Label::new(Some(title)).upcast(),
+        Kind::PushButton => {
+            let button = Button::with_label(title);
+            // The handler resolves the widget's core through the
+            // registry when it fires; the core exists by then.
+            let _ = button.connect_clicked(move |_| {
+                if let Some(core) = lookup(id) {
+                    core.raise_clicked();
+                }
+            });
+            button.upcast()
+        }
+    };
+
+    if let Some(parent_id) = parent {
+        let parent_widget = widget(parent_id)?;
+        // A form's children live in the form's fixed container.
+        let container: gtk4::Widget = match parent_widget.clone().downcast::<Window>() {
+            Ok(window) => window
+                .child()
+                .ok_or_else(|| Error::Invalid("window without child".into()))?,
+            Err(other) => other,
+        };
+        let fixed = container
+            .downcast::<Fixed>()
+            .map_err(|_| Error::Invalid("parent is not a fixed container".into()))?;
+        fixed.put(&created, 0.0, 0.0);
+    }
+
+    WIDGETS.with(|widgets| widgets.borrow_mut().insert(id, created));
+    Ok(id)
 }
 
-pub(crate) fn set_bounds(_id: NativeId, _bounds: Rectangle) {}
+/// Schedules a layout pass for the form: deferred on the main loop,
+/// so nothing is laid out from inside GTK's own frame clock.
+fn schedule_layout(id: NativeId) {
+    glib::idle_add_local(move || {
+        if let Some(core) = lookup(id) {
+            crate::layout::start_layout(&core);
+        }
+        glib::ControlFlow::Break
+    });
+}
 
-pub(crate) fn set_size_pixels(_id: NativeId, _size: Size) {}
+/// Lays the form out when it appears and whenever it is resized.
+///
+/// The map counterpart is walk's `WM_WINDOWPOSCHANGED` handling of
+/// `SWP_SHOWWINDOW`; GTK has no resize message, so a tick callback
+/// watches the fixed container's allocation.
+fn relayout_on_resize(fixed: &Fixed, id: NativeId) {
+    let _ = fixed.connect_map(move |_| schedule_layout(id));
 
-pub(crate) fn client_size(_id: NativeId) -> Size {
-    Size::default()
+    let last = Rc::new(Cell::new((0, 0)));
+    let pending = Rc::new(Cell::new(false));
+
+    let last_tick = last.clone();
+    let pending_tick = pending.clone();
+    let tick_id = fixed.add_tick_callback(move |fixed: &Fixed, _| {
+        let size = (fixed.width(), fixed.height());
+        if size != last_tick.get() {
+            last_tick.set(size);
+            if !pending_tick.replace(true) {
+                let pending_idle = pending_tick.clone();
+                glib::idle_add_local(move || {
+                    pending_idle.set(false);
+                    if let Some(core) = lookup(id) {
+                        crate::layout::start_layout(&core);
+                    }
+                    glib::ControlFlow::Break
+                });
+            }
+        }
+        glib::ControlFlow::Continue
+    });
+    // Keep the callback registered for the lifetime of the widget;
+    // dropping the id would remove it.
+    std::mem::forget(tick_id);
+}
+
+pub(crate) fn destroy(id: NativeId) {
+    let Some(widget) = WIDGETS.with(|widgets| widgets.borrow_mut().remove(&id)) else {
+        return;
+    };
+    if let Ok(window) = widget.clone().downcast::<Window>() {
+        window.destroy();
+    } else if widget.parent().is_some() {
+        // Children are unparented with their container; only do it
+        // when still attached.
+        widget.unparent();
+    }
+}
+
+pub(crate) fn show(id: NativeId, visible: bool) {
+    if let Ok(widget) = widget(id) {
+        widget.set_visible(visible);
+    }
+}
+
+pub(crate) fn set_enabled(id: NativeId, enabled: bool) {
+    if let Ok(widget) = widget(id) {
+        widget.set_sensitive(enabled);
+    }
+}
+
+pub(crate) fn set_text(id: NativeId, text: &str) -> Result<()> {
+    let widget = widget(id)?;
+    if let Ok(label) = widget.clone().downcast::<Label>() {
+        label.set_text(text);
+        Ok(())
+    } else if let Ok(button) = widget.downcast::<Button>() {
+        button.set_label(text);
+        Ok(())
+    } else {
+        Err(Error::Unsupported("set_text on this widget"))
+    }
+}
+
+pub(crate) fn set_title(id: NativeId, title: &str) -> Result<()> {
+    let widget = widget(id)?;
+    let window = widget
+        .downcast::<Window>()
+        .map_err(|_| Error::Unsupported("set_title on a non-window"))?;
+    window.set_title(Some(title));
+    Ok(())
+}
+
+pub(crate) fn get_text(id: NativeId) -> String {
+    let Ok(widget) = widget(id) else {
+        return String::new();
+    };
+    if let Ok(label) = widget.clone().downcast::<Label>() {
+        label.text().to_string()
+    } else if let Ok(button) = widget.clone().downcast::<Button>() {
+        button.label().map(|label| label.to_string()).unwrap_or_default()
+    } else if let Ok(window) = widget.downcast::<Window>() {
+        window.title().map(|title| title.to_string()).unwrap_or_default()
+    } else {
+        String::new()
+    }
+}
+
+pub(crate) fn set_bounds(id: NativeId, bounds: Rectangle) {
+    let Ok(widget) = widget(id) else {
+        return;
+    };
+    widget.set_size_request(bounds.width, bounds.height);
+    if let Some(parent) = widget.parent()
+        && let Ok(fixed) = parent.downcast::<Fixed>()
+    {
+        fixed.move_(&widget, bounds.x as f64, bounds.y as f64);
+    }
+}
+
+pub(crate) fn set_size_pixels(id: NativeId, size: Size) {
+    let Ok(widget) = widget(id) else {
+        return;
+    };
+    if let Ok(window) = widget.clone().downcast::<Window>() {
+        // GTK sizes are content sizes; the window manager decides on
+        // the frame, which walk's outer-size concept cannot express
+        // on this platform (see multiplatform.md).
+        window.set_default_size(size.width, size.height);
+    } else {
+        widget.set_size_request(size.width, size.height);
+    }
+}
+
+pub(crate) fn client_size(id: NativeId) -> Size {
+    let Ok(widget) = widget(id) else {
+        return Size::default();
+    };
+    if let Ok(window) = widget.clone().downcast::<Window>() {
+        match window.child() {
+            Some(child) => Size::new(child.width(), child.height()),
+            None => Size::default(),
+        }
+    } else {
+        Size::new(widget.width(), widget.height())
+    }
 }
 
 pub(crate) fn dpi(_id: NativeId) -> u32 {
@@ -52,18 +280,55 @@ pub(crate) fn dpi(_id: NativeId) -> u32 {
     96
 }
 
+/// GTK decides the frame itself, so the content size is the best a
+/// window can ask for (see `set_size_pixels`).
 pub(crate) fn outer_size_from_client(_id: NativeId, client: Size) -> Size {
     client
 }
 
-pub(crate) fn measure(_core: &Core) -> Measure {
-    Measure::default()
+pub(crate) fn measure(core: &Core) -> Measure {
+    let Ok(widget) = widget(core.id) else {
+        return Measure::default();
+    };
+    // The previous layout pass set an explicit size request; forget
+    // it first, or GTK would measure our own last answer instead of
+    // the content.
+    widget.set_size_request(-1, -1);
+    let (min_w, ideal_w, _, _) = widget.measure(gtk4::Orientation::Horizontal, -1);
+    let (min_h, ideal_h, _, _) = widget.measure(gtk4::Orientation::Vertical, -1);
+    Measure {
+        min: Size::new(min_w, min_h),
+        ideal: Size::new(ideal_w, ideal_h),
+    }
 }
 
 pub(crate) fn run_message_loop() -> Result<i32> {
-    unsupported()
+    if let Some(code) = EXIT_REQUESTED.with(|exit| exit.take()) {
+        // An exit was requested before the loop started.
+        return Ok(code);
+    }
+
+    let main_loop = glib::MainLoop::new(None, false);
+    MAIN_LOOP.with(|main| *main.borrow_mut() = Some(main_loop.clone()));
+    main_loop.run();
+    MAIN_LOOP.with(|main| *main.borrow_mut() = None);
+    Ok(EXIT_REQUESTED.with(|exit| exit.take()).unwrap_or(0))
 }
 
-pub(crate) fn set_active_form(_id: NativeId) {}
+pub(crate) fn post_quit(exit_code: i32) {
+    EXIT_REQUESTED.with(|exit| exit.set(Some(exit_code)));
+    if let Some(main_loop) = MAIN_LOOP.with(|main| main.borrow().clone()) {
+        main_loop.quit();
+    }
+}
 
-pub(crate) fn focus_first_tabstop(_id: NativeId) {}
+pub(crate) fn set_active_form(_id: NativeId) {
+    // Dialog key handling (IsDialogMessage) is a Win32 concept; GTK
+    // navigates focus natively.
+}
+
+pub(crate) fn focus_first_tabstop(id: NativeId) {
+    if let Ok(widget) = widget(id) {
+        let _ = widget.child_focus(gtk4::DirectionType::TabForward);
+    }
+}

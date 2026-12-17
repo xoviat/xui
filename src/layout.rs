@@ -185,7 +185,7 @@ pub(crate) struct LayoutCtx {
 }
 
 impl LayoutCtx {
-    fn new(dpi: u32) -> Self {
+    pub(crate) fn new(dpi: u32) -> Self {
         Self {
             dpi,
             min_cache: HashMap::new(),
@@ -311,15 +311,6 @@ pub(crate) fn start_layout(form: &Rc<Core>) {
     }
 
     form.in_layout.set(false);
-}
-
-/// The form's minimum client size, for `WM_GETMINMAXINFO`. Port of
-/// walk's `FormBase.WndProc` handling of that message.
-pub(crate) fn min_client_size(form: &Rc<Core>) -> Size {
-    debug_assert_eq!(form.kind, Kind::MainWindow);
-    let mut ctx = LayoutCtx::new(sys::dpi(form.id));
-    let client = sys::client_size(form.id);
-    box_min_size_for_size(form, client, &mut ctx)
 }
 
 /// Lays out the children of `container` over a `size` client area and
@@ -454,7 +445,7 @@ fn item_min_effective(core: &Rc<Core>, ctx: &mut LayoutCtx) -> Size {
 
 /// The minimum size of a container's content for a given client size.
 /// Port of walk's `boxLayoutItem.MinSizeForSize`.
-fn box_min_size_for_size(container: &Rc<Core>, size: Size, ctx: &mut LayoutCtx) -> Size {
+pub(crate) fn box_min_size_for_size(container: &Rc<Core>, size: Size, ctx: &mut LayoutCtx) -> Size {
     let layout = container
         .layout
         .borrow()

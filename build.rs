@@ -1,6 +1,17 @@
 fn main() {
-    // Embed an application manifest with Common Controls 6 (visual styles)
-    // and per-monitor-v2 DPI awareness, as walk requires.
+    // The manifest is a Windows concern; the reference to
+    // `winresource` must be compiled out on other hosts, or the build
+    // script itself fails to compile there.
+    #[cfg(windows)]
+    embed_manifest();
+
+    println!("cargo:rerun-if-changed=build.rs");
+}
+
+/// Embed an application manifest with Common Controls 6 (visual
+/// styles) and per-monitor-v2 DPI awareness, as walk requires.
+#[cfg(windows)]
+fn embed_manifest() {
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
         let mut res = winresource::WindowsResource::new();
         res.set(
@@ -23,5 +34,4 @@ fn main() {
         );
         res.compile().expect("failed to embed application manifest");
     }
-    println!("cargo:rerun-if-changed=build.rs");
 }

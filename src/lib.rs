@@ -35,6 +35,7 @@
 //!
 //! [walk]: https://github.com/lpintes/walk
 
+mod application;
 mod core;
 mod error;
 mod event;
@@ -43,6 +44,7 @@ mod layout;
 mod sys;
 mod widgets;
 
+pub use application::Application;
 pub use core::{Container, Widget};
 pub use error::{Error, Result};
 pub use event::Event;

@@ -13,14 +13,19 @@ look and behave the same everywhere.
 
 ## Status
 
-Early. The first stage is working:
+Both platform backends work with the first controls:
 
 - `MainWindow`, `Composite`, `Label`, `PushButton`
 - walk's box layout engine (margins, spacing, stretch factors,
-  alignment), ported line by line and unit tested
-- Win32 backend: message loop, dialog keys (Tab/Enter), per-monitor
-  DPI, default font, text measuring
-- Linux backend: interface complete, GTK 4 implementation pending
+  alignment), ported line by line and unit tested on both platforms
+- Win32 backend: message loop with dialog keys (Tab/Enter),
+  per-monitor DPI, default font, text measuring, `WM_COMMAND` routing
+- GTK 4 backend: `GtkFixed` placement under walk's own layout engine,
+  GTK measurement, resize tracking through a tick callback, signal
+  wiring — tested end to end on CI under Xvfb
+- UI test facility: drives a real window on Windows (raw window
+  messages, `PrintWindow` screenshots that work while the window is
+  hidden) and runs the GTK application end to end on Linux
 
 ## Example
 

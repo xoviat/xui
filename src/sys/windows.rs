@@ -207,7 +207,7 @@ fn dispatch_form(core: &Rc<Core>, msg: u32, wp: usize, lp: isize) -> Option<isiz
             if core.in_layout.get() || core.layout.borrow().is_none() {
                 return None;
             }
-            let client_min = crate::layout::min_client_size(core);
+            let client_min = min_client_size(core);
             let track = outer_size_from_client(core.id, client_min);
             let mmi = unsafe { &mut *(lp as *mut MINMAXINFO) };
             mmi.ptMinTrackSize = POINT {
@@ -237,7 +237,7 @@ fn dispatch_form(core: &Rc<Core>, msg: u32, wp: usize, lp: isize) -> Option<isiz
         }
 
         WM_DESTROY => {
-            unsafe { PostQuitMessage(0) };
+            post_quit(0);
             None
         }
 
@@ -248,6 +248,16 @@ fn dispatch_form(core: &Rc<Core>, msg: u32, wp: usize, lp: isize) -> Option<isiz
 // ---------------------------------------------------------------------------
 // The interface used by the portable layer
 // ---------------------------------------------------------------------------
+
+/// The form's minimum client size, for `WM_GETMINMAXINFO`. Port of
+/// walk's `FormBase.WndProc` handling of that message; the minimum
+/// tracking size is a Win32 concept, so it lives here with the rest
+/// of the message handling.
+fn min_client_size(form: &Rc<Core>) -> Size {
+    let mut ctx = crate::layout::LayoutCtx::new(dpi(form.id));
+    let client = client_size(form.id);
+    crate::layout::box_min_size_for_size(form, client, &mut ctx)
+}
 
 pub(crate) fn create_widget(kind: Kind, parent: Option<NativeId>, title: &str) -> Result<NativeId> {
     ensure_window_classes()?;
@@ -584,6 +594,12 @@ pub(crate) fn run_message_loop() -> Result<i32> {
 
 pub(crate) fn set_active_form(id: NativeId) {
     ACTIVE_FORM.with(|form| form.set(id));
+}
+
+/// Ends the message loop with the given exit code, as walk's
+/// `Application.Exit` (`PostQuitMessage`).
+pub(crate) fn post_quit(exit_code: i32) {
+    unsafe { PostQuitMessage(exit_code) };
 }
 
 /// Focuses the first focusable descendant of a window, as walk's

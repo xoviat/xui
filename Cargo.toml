@@ -8,7 +8,7 @@ description = "Cross-platform GUI library for Rust. A port of walk (Windows Appl
 repository = "https://github.com/xoviat/xui"
 readme = "README.md"
 
-[dependencies]
+[target.'cfg(windows)'.dependencies]
 windows = { version = "0.101", features = [
     "Win32_Foundation",
     "Win32_Graphics_Gdi",
@@ -28,6 +28,9 @@ winresource = "0.1"
 # for now; the Linux variant comes with the GTK backend.
 [target.'cfg(windows)'.dev-dependencies]
 png = "0.18"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+gtk4 = { version = "0.11", features = ["v4_10"] }
 
 [lib]
 name = "xui"
