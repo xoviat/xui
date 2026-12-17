@@ -10,7 +10,7 @@ use crate::widgets::create_child;
 
 /// A progress bar showing a value within a range.
 #[derive(Clone)]
-pub struct ProgressBar(Rc<Core>);
+pub struct ProgressBar(pub(crate) Rc<Core>);
 
 impl ProgressBar {
     /// Creates a progress bar as a child of `parent`.

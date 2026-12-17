@@ -18,7 +18,7 @@ use crate::widgets::create_child;
 /// its box, like walk's `GreedyLayoutItem`), and every repaint calls
 /// the paint callback with the region to update. The callback is
 /// fixed at construction, as in walk's constructors.
-pub struct CustomWidget(Rc<Core>);
+pub struct CustomWidget(pub(crate) Rc<Core>);
 
 impl CustomWidget {
     /// Creates a custom-draw widget as a child of `parent`. `paint`

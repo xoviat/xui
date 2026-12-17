@@ -13,7 +13,7 @@ use crate::widgets::create_child;
 ///
 /// [`BoxLayout`]: crate::BoxLayout
 #[derive(Clone)]
-pub struct Composite(Rc<Core>);
+pub struct Composite(pub(crate) Rc<Core>);
 
 impl Composite {
     /// Creates a composite as a child of `parent`.

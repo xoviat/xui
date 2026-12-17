@@ -42,6 +42,12 @@ Three backends work end to end on CI (Windows, Linux, macOS):
   (`Subscription`), snapshotting, and panics contained at the
   native callback boundary; each backend translates its native
   notification so every change is announced exactly once.
+- **Declarative layer** (`xui::declarative`): declare the tree,
+  build it once, look handles up by name with typed, checked
+  accessors (walk's `AssignTo` replacement), attach events after
+  build. `examples/declarative.rs` shows the style; walk's
+  reflection, string properties and binding system are
+  deliberately not ported (see the module docs).
 
 ## Example
 
@@ -101,6 +107,8 @@ platform yet (walk's per-platform porting order).
 | `tests/ui_windows.rs` | ✓ | — | — | a real window driven by raw messages: every widget's native notification, user-style clicks, the radio group dance and tab stops, the cross-backend scenario (one-way visibility/enablement plus events), the self-drawn widget's pixels (buffered mode, resize repaint), screenshots |
 | `tests/ui_linux.rs` | — | ✓ | — | the same cross-backend scenario in the GTK loop: programmatic events exactly once and in order, hide/show round trips, recursive enablement; the self-drawn widget's callback and API (no pixel sampling on GTK). User clicks are a Windows-only stage limit |
 | `tests/ui_macos.rs` | — | — | ✓ | initial text and bounds only; the cross-backend scenario needs `LineEdit`, which is still gated — stage limit. Asserts the `CustomWidget` gate still holds |
+| `tests/declarative_windows.rs` | ✓ | — | — | the declarative layer natively: rollback after a failed build, typed lookup errors, every common option (visible/enabled/min/max/alignment/stretch), range/value properties, events attached after build |
+| `tests/declarative_linux.rs` | — | ✓ | — | the declarative layer portably: rollback, typed lookup, visible/enabled, range/value, the post-build text event. Bounds-dependent options are covered by the Windows row; the declarative test does not run on macOS (stage limit) |
 
 The cross-backend scenario (one nested tree, the same visibility,
 enablement and event checks) lives in `tests/support/scenario.rs`

@@ -60,6 +60,7 @@ mod application;
 mod canvas;
 mod color;
 mod core;
+pub mod declarative;
 mod error;
 mod event;
 mod geometry;

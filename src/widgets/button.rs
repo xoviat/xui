@@ -12,7 +12,7 @@ use crate::widgets::create_child;
 
 /// A push button.
 #[derive(Clone)]
-pub struct PushButton(Rc<Core>);
+pub struct PushButton(pub(crate) Rc<Core>);
 
 impl PushButton {
     /// Creates a push button as a child of `parent`.

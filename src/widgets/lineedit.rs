@@ -11,7 +11,7 @@ use crate::widgets::create_child;
 
 /// A single-line text input field.
 #[derive(Clone)]
-pub struct LineEdit(Rc<Core>);
+pub struct LineEdit(pub(crate) Rc<Core>);
 
 impl LineEdit {
     /// Creates a line edit as a child of `parent`.

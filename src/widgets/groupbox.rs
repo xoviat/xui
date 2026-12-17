@@ -13,7 +13,7 @@ use crate::widgets::create_child;
 /// laid out below the title, as walk's group box does with its
 /// inner composite (`compositePos`).
 #[derive(Clone)]
-pub struct GroupBox(Rc<Core>);
+pub struct GroupBox(pub(crate) Rc<Core>);
 
 impl GroupBox {
     /// Creates a group box as a child of `parent`.

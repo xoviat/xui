@@ -11,7 +11,7 @@ use crate::widgets::create_child;
 
 /// A slider with a value within a range.
 #[derive(Clone)]
-pub struct Slider(Rc<Core>);
+pub struct Slider(pub(crate) Rc<Core>);
 
 impl Slider {
     /// Creates a horizontal slider, as walk's `NewSlider`.

@@ -11,7 +11,7 @@ use crate::widgets::create_child;
 
 /// A check box with a text label.
 #[derive(Clone)]
-pub struct CheckBox(Rc<Core>);
+pub struct CheckBox(pub(crate) Rc<Core>);
 
 impl CheckBox {
     /// Creates a check box as a child of `parent`.

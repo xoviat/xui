@@ -11,7 +11,7 @@ use crate::widgets::create_child;
 
 /// A single-line or multi-line text label.
 #[derive(Clone)]
-pub struct Label(Rc<Core>);
+pub struct Label(pub(crate) Rc<Core>);
 
 impl Label {
     /// Creates a label as a child of `parent`.

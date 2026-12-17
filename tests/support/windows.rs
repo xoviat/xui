@@ -1,6 +1,10 @@
 //! Win32 implementation of the automation facility: raw window
 //! messages, no COM and no UIA.
 
+// Each test binary drives a different subset of the facility, so
+// methods unused by a particular binary must not warn there.
+#![allow(dead_code)]
+
 use std::path::Path;
 use std::time::{Duration, Instant};
 
