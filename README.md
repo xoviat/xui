@@ -97,7 +97,7 @@ platform yet (walk's per-platform porting order).
 | Test | Windows | Linux | macOS | Covers |
 | --- | --- | --- | --- | --- |
 | layout/event unit tests | ✓ | ✓ | ✓ | the shared scenario table (hand-derived and against walk's golden output), event order/detach/panic containment |
-| `tests/ui.rs` | ✓ | — | — | a real window driven by raw messages: every widget's native notification, user-style clicks, the radio group dance and tab stops, the cross-backend scenario (one-way visibility/enablement plus events), screenshots |
+| `tests/ui_windows.rs` | ✓ | — | — | a real window driven by raw messages: every widget's native notification, user-style clicks, the radio group dance and tab stops, the cross-backend scenario (one-way visibility/enablement plus events), screenshots |
 | `tests/ui_linux.rs` | — | ✓ | — | the same cross-backend scenario in the GTK loop: programmatic events exactly once and in order, hide/show round trips, recursive enablement. User clicks are a Windows-only stage limit |
 | `tests/ui_macos.rs` | — | — | ✓ | initial text and bounds only; the cross-backend scenario needs `LineEdit`, which is still gated — stage limit |
 

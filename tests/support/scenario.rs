@@ -7,8 +7,8 @@
 //! build and check the same thing; each backend drives and observes
 //! with the tools it has:
 //!
-//! * **Windows** (`tests/ui.rs`): portable calls happen in the
-//!   fixture on the UI thread — widget handles must not leave that
+//! * **Windows** (`tests/ui_windows.rs`): portable calls happen in
+//!   the fixture on the UI thread — widget handles must not leave that
 //!   thread — and the test thread asserts through native window
 //!   state and raw messages. The visibility/enablement steps are
 //!   therefore one-way, applied before the window shows, so the
