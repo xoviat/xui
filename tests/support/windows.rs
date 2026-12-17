@@ -6,9 +6,11 @@ use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::core::BOOL;
+use windows::Win32::Foundation::RECT;
 use windows::Win32::UI::WindowsAndMessaging::{
     EnumChildWindows, EnumWindows, GetClassNameW, GetWindowTextLengthW, GetWindowTextW,
-    IsWindowVisible, SendMessageW, WM_CLOSE, WM_GETTEXT, WM_GETTEXTLENGTH, WM_SETTEXT,
+    GetWindowRect, IsWindowVisible, SendMessageW, WM_CLOSE, WM_GETTEXT, WM_GETTEXTLENGTH,
+    WM_SETTEXT,
 };
 
 /// Press and release a button control as a mouse would.
@@ -198,6 +200,22 @@ impl Window {
     /// window (such as `WM_HSCROLL`'s lParam).
     pub fn handle(&self) -> isize {
         self.0.0 as isize
+    }
+
+    /// The window's rectangle in screen coordinates as
+    /// `(x, y, width, height)` — enough to compare the positions of
+    /// sibling windows without knowing their parent's origin.
+    pub fn screen_bounds(&self) -> (i32, i32, i32, i32) {
+        let mut rect = RECT::default();
+        unsafe {
+            let _ = GetWindowRect(self.0, &mut rect);
+        }
+        (
+            rect.left,
+            rect.top,
+            rect.right - rect.left,
+            rect.bottom - rect.top,
+        )
     }
 
     /// Sends a message and waits for the result. The application's

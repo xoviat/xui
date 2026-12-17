@@ -3,9 +3,12 @@
 //! AppKit requires the application on the process's main thread, and
 //! libtest runs each test on a worker thread — so this is a custom
 //! harness (`harness = false` in Cargo.toml): `main` is the test.
-//! It builds a small xui application, schedules an `NSTimer` check
-//! (the counterpart of the Linux test's timeout), drives a click
-//! through `performClick`, and exits non-zero on failure.
+//! It builds a small xui application and, from an `NSTimer` on the
+//! running loop (the counterpart of the Linux test's timeout),
+//! asserts the initial text and the laid-out bounds, then ends the
+//! loop with `Application::exit`. User clicks are not driven here:
+//! xui does not expose native handles, so — as on Linux — they are
+//! covered by the Windows UI test.
 //!
 //! On other platforms this binary compiles to an empty `main`, so a
 //! plain `cargo test` stays green everywhere.

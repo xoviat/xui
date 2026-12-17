@@ -36,7 +36,8 @@ impl Slider {
         sys::range(self.0.id).1
     }
 
-    /// Sets both bounds of the range.
+    /// Sets both bounds of the range. Deliberately infallible: the
+    /// native control applies the range as given.
     pub fn set_range(&self, min: i32, max: i32) {
         sys::set_range(self.0.id, min, max);
     }
@@ -46,10 +47,11 @@ impl Slider {
         sys::value(self.0.id)
     }
 
-    /// Sets the current value and publishes `value_changed`, as
-    /// walk's `SetValue` does: Win32 does not notify about
-    /// programmatic moves, and the backend suppresses GTK's signal
-    /// for them, so the event fires exactly once here.
+    /// Sets the current value (the control clamps it to the range)
+    /// and publishes `value_changed`, as walk's `SetValue` does: the
+    /// event fires exactly once, even when the value does not
+    /// change — Win32 does not notify about programmatic moves, and
+    /// the backend suppresses GTK's signal for them.
     pub fn set_value(&self, value: i32) {
         sys::set_value(self.0.id, value);
         self.0.raise_value_changed();

@@ -81,12 +81,6 @@ fn int_from_96dpi_size(size: Size, dpi: u32) -> Size {
     )
 }
 
-impl Default for MainWindow {
-    fn default() -> Self {
-        Self::new().expect("failed to create the main window")
-    }
-}
-
 impl Widget for MainWindow {
     fn core(&self) -> &Rc<Core> {
         &self.0

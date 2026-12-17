@@ -192,6 +192,9 @@ pub trait Widget {
     }
 
     /// Enables or disables the widget, recursively for containers.
+    ///
+    /// Deliberately infallible: the state is tracked portably and
+    /// applied best-effort to the native control.
     fn set_enabled(&self, enabled: bool) {
         fn apply(core: &Rc<Core>, enabled: bool) {
             if core.enabled.replace(enabled) == enabled {
@@ -218,9 +221,12 @@ pub trait Widget {
 
     /// Positions and sizes the widget directly, in native pixels.
     ///
-    /// Widgets inside a container with a layout are repositioned by the
-    /// layout on the next layout pass; this is intended for manual
-    /// positioning in layout-less containers and for top-level windows.
+    /// Deliberately infallible: a stale native id or a rejected
+    /// position leaves the widget where it was, which the next
+    /// layout pass corrects anyway. Widgets inside a container with
+    /// a layout are repositioned by the layout on the next layout
+    /// pass; this is intended for manual positioning in layout-less
+    /// containers and for top-level windows.
     fn set_bounds(&self, bounds: Rectangle) {
         let core = self.core();
         if core.geometry.borrow().bounds == bounds {
@@ -238,6 +244,37 @@ pub trait Widget {
             let mut geometry = self.core().geometry.borrow_mut();
             geometry.min_size = min;
             geometry.max_size = max;
+        }
+        self.request_layout();
+    }
+
+    /// The alignment of the widget inside its layout cell.
+    fn alignment(&self) -> Alignment2D {
+        self.core().geometry.borrow().alignment
+    }
+
+    /// Sets the alignment of the widget inside its layout cell and
+    /// relayouts, as walk's `SetAlignment` does.
+    fn set_alignment(&self, alignment: Alignment2D) {
+        let core = self.core();
+        if core.geometry.borrow().alignment == alignment {
+            return;
+        }
+        core.geometry.borrow_mut().alignment = alignment;
+        self.request_layout();
+    }
+
+    /// Whether the widget consumes space even while invisible.
+    fn always_consume_space(&self) -> bool {
+        self.core().always_consume_space.get()
+    }
+
+    /// Sets whether the widget consumes space even while invisible
+    /// and relayouts, as walk's `SetAlwaysConsumeSpace` does.
+    fn set_always_consume_space(&self, always: bool) {
+        let core = self.core();
+        if core.always_consume_space.replace(always) == always {
+            return;
         }
         self.request_layout();
     }
@@ -261,9 +298,13 @@ pub trait Container: Widget {
         Ok(())
     }
 
-    /// Sets the layout of the container. Port of walk's `SetLayout`.
+    /// Sets the layout of the container, linking it back so that
+    /// layout property changes (margins, spacing, alignment, stretch)
+    /// relayout on their own. Port of walk's `SetLayout`.
     fn set_layout(&self, layout: BoxLayout) {
-        *self.core().layout.borrow_mut() = Some(Rc::new(layout));
+        let layout = Rc::new(layout);
+        layout.set_container(self.core());
+        *self.core().layout.borrow_mut() = Some(layout);
         self.request_layout();
     }
 

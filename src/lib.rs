@@ -33,6 +33,27 @@
 //! }
 //! ```
 //!
+//! # Threading and the event loop
+//!
+//! xui is single-threaded by design:
+//!
+//! - Create widgets, call their methods, and attach handlers on the
+//!   **UI thread** — the thread that creates the [`MainWindow`] and
+//!   calls [`MainWindow::run`]. Widget handles are `Rc` based and
+//!   not `Send`, so the compiler prevents crossing threads.
+//! - [`MainWindow::run`] owns **one run loop** and, for now, one
+//!   top-level window: closing it ends `run`. Modal dialogs and
+//!   nested loops (walk's `Dialog.Run`) are future work and will
+//!   build on this model.
+//! - Handlers run on the UI thread inside native callbacks; a
+//!   panicking handler is contained and reported rather than
+//!   unwinding into Win32, GTK, or Objective-C (see [`Event`]).
+//! - **macOS**: the UI thread must be the process's main thread
+//!   (an AppKit requirement); the backend returns an error
+//!   otherwise. On Windows and Linux any thread works, as long as
+//!   it stays the UI thread for the whole lifetime of the
+//!   application.
+//!
 //! [walk]: https://github.com/lpintes/walk
 
 mod application;
@@ -47,7 +68,7 @@ mod widgets;
 pub use application::Application;
 pub use core::{Container, Widget};
 pub use error::{Error, Result};
-pub use event::Event;
+pub use event::{Event, Subscription};
 pub use geometry::{
     int_from_96dpi, int_to_96dpi, margins_from_96dpi, size_from_96dpi, size_to_96dpi,
     Alignment1D, Alignment2D, Margins, Point, Rectangle, Size,

@@ -19,8 +19,8 @@ use support::UiTestLock;
 use windows::Win32::UI::Controls::{PBM_GETPOS, TB_ENDTRACK, TBM_GETRANGEMAX};
 use windows::Win32::UI::WindowsAndMessaging::{BM_GETCHECK, WM_HSCROLL};
 use xui::{
-    BoxLayout, CheckBox, Container, Label, LineEdit, MainWindow, ProgressBar, PushButton,
-    Slider, Size,
+    Alignment2D, BoxLayout, CheckBox, Container, Label, LineEdit, MainWindow, ProgressBar,
+    PushButton, Slider, Size, Widget,
 };
 
 const TITLE: &str = "xui ui test";
@@ -42,9 +42,22 @@ fn control_events_work() {
         let mw = MainWindow::new().expect("MainWindow::new");
         mw.set_size(Size::new(320, 340));
         mw.set_layout(BoxLayout::vertical());
+        // A layout property change relayouts through the container's
+        // layout (exercise the contract; the exact gap has no
+        // assertion).
+        mw.layout().expect("layout").set_spacing(8);
 
         let label = Label::new(&mw).expect("Label::new");
         label.set_text("before").expect("label.set_text");
+        // Pin the label to the near edge of its cell; without this
+        // the default alignment centers it.
+        label.set_alignment(Alignment2D::HNearVNear);
+
+        // An invisible child that always consumes space still takes
+        // room in the layout (walk's AlwaysConsumeSpace).
+        let spacer = Label::new(&mw).expect("spacer label");
+        spacer.set_visible(false);
+        spacer.set_always_consume_space(true);
 
         let button = PushButton::new(&mw).expect("PushButton::new");
         button.set_text("click me").expect("button.set_text");
@@ -114,6 +127,28 @@ fn control_events_work() {
         .expect("no check box window");
 
     assert_eq!(label.text(), "before");
+
+    // The alignment setter pinned the label to the near edge of its
+    // cell: both children of the same parent start at the same
+    // screen x (the default alignment would have centered the
+    // label, moving it right of the full-width button).
+    let (label_x, ..) = label.screen_bounds();
+    let (button_x, ..) = button.screen_bounds();
+    assert_eq!(label_x, button_x, "label not near-aligned");
+
+    // The invisible spacer still consumes space: the push button
+    // starts below it (screen coordinates keep this comparison
+    // independent of the parent's origin).
+    let spacer = window
+        .find_child_with_text("STATIC", "")
+        .expect("no spacer window");
+    let (_, spacer_top, _, spacer_height) = spacer.screen_bounds();
+    let (_, button_top, _, _) = button.screen_bounds();
+    assert!(
+        button_top > spacer_top + spacer_height,
+        "invisible spacer consumed no space: spacer {spacer_top}+{spacer_height}, button at {button_top}"
+    );
+
     shot("01-before.png");
 
     // The line edit's own notification (EN_CHANGE) reaches the

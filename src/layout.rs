@@ -102,9 +102,13 @@ pub struct BoxLayout {
     /// Per-widget stretch factors, keyed by native id, as in walk
     /// (which keys them by HWND).
     stretch: RefCell<HashMap<sys::NativeId, i32>>,
+    /// The container this layout is attached to, set by
+    /// `Container::set_layout`; property changes relayout through it.
+    container: RefCell<Weak<Core>>,
 }
 
 use std::cell::Cell;
+use std::rc::Weak;
 
 impl BoxLayout {
     pub fn new(orientation: Orientation) -> Self {
@@ -114,6 +118,7 @@ impl BoxLayout {
             spacing96: Cell::new(DEFAULT_SPACING),
             alignment: Cell::new(Alignment2D::Default),
             stretch: RefCell::new(HashMap::new()),
+            container: RefCell::new(Weak::new()),
         }
     }
 
@@ -136,9 +141,11 @@ impl BoxLayout {
         self.margins96.get()
     }
 
-    /// Sets the margins in 1/96 inch units.
+    /// Sets the margins in 1/96 inch units and relayouts the
+    /// container this layout is attached to.
     pub fn set_margins(&self, margins: Margins) {
         self.margins96.set(margins);
+        self.relayout();
     }
 
     /// Returns the spacing in 1/96 inch units.
@@ -146,9 +153,12 @@ impl BoxLayout {
         self.spacing96.get()
     }
 
-    /// Sets the spacing in 1/96 inch units.
+    /// Sets the spacing in 1/96 inch units and relayouts the
+    /// container this layout is attached to.
     pub fn set_spacing(&self, spacing: i32) {
+        assert!(spacing >= 0, "spacing cannot be negative");
         self.spacing96.set(spacing);
+        self.relayout();
     }
 
     /// Returns the default alignment for children.
@@ -156,9 +166,11 @@ impl BoxLayout {
         self.alignment.get()
     }
 
-    /// Sets the default alignment for children.
+    /// Sets the default alignment for children and relayouts the
+    /// container this layout is attached to.
     pub fn set_alignment(&self, alignment: Alignment2D) {
         self.alignment.set(alignment);
+        self.relayout();
     }
 
     /// Returns the stretch factor of a widget, default 1.
@@ -166,10 +178,29 @@ impl BoxLayout {
         self.stretch_factor_for_id(widget.core().id)
     }
 
-    /// Sets the stretch factor of a widget. Factors must be >= 1.
+    /// Sets the stretch factor of a widget (factors must be >= 1)
+    /// and relayouts the container this layout is attached to.
     pub fn set_stretch_factor<W: Widget>(&self, widget: &W, factor: i32) {
         assert!(factor >= 1, "factor must be >= 1");
-        self.stretch.borrow_mut().insert(widget.core().id, factor);
+        self.stretch
+            .borrow_mut()
+            .insert(widget.core().id, factor);
+        self.relayout();
+    }
+
+    /// Called by `Container::set_layout` when the layout is
+    /// attached.
+    pub(crate) fn set_container(&self, container: &Rc<Core>) {
+        *self.container.borrow_mut() = Rc::downgrade(container);
+    }
+
+    /// Requests a layout pass on the attached container. Changes made
+    /// before the layout is attached are picked up by `set_layout`'s
+    /// own relayout.
+    fn relayout(&self) {
+        if let Some(container) = self.container.borrow().upgrade() {
+            crate::layout::request_layout(&container);
+        }
     }
 
     pub(crate) fn stretch_factor_for_id(&self, id: sys::NativeId) -> i32 {
@@ -984,5 +1015,74 @@ mod tests {
         // Cross axis: 9 + (182 - 40) / 2 = 80. Main axis: one item,
         // excess 62, half share 31 before: 9 + 31 = 40.
         assert_eq!(results[0], Rectangle::new(80, 40, 40, 20));
+    }
+
+    #[test]
+    fn shrinkable_child_gives_up_width_when_space_is_short() {
+        // A child whose preferred width exceeds the space: it gives
+        // up width down to, never below, its minimum.
+        let items = [leaf(
+            Size::new(40, 20),
+            Size::new(100, 20),
+            LayoutFlags::SHRINKABLE_HORZ,
+            1,
+            Alignment2D::HNearVNear,
+        )];
+        let results = run(&items, Orientation::Horizontal, Size::new(60, 60));
+
+        // space1 = 42, preferred 100: shrunk to the available 42,
+        // which is still above the minimum of 40.
+        assert_eq!(results[0], Rectangle::new(9, 9, 42, 20));
+    }
+
+    #[test]
+    fn maximum_size_clamps_growth() {
+        // Two growable children; the first has a maximum, so it
+        // stops there and the second takes the rest.
+        let mut first = leaf(
+            Size::new(40, 20),
+            Size::new(40, 20),
+            LayoutFlags::GROWABLE_HORZ,
+            1,
+            Alignment2D::HNearVNear,
+        );
+        first.max = Size::new(60, 0);
+        let second = leaf(
+            Size::new(40, 20),
+            Size::new(40, 20),
+            LayoutFlags::GROWABLE_HORZ,
+            1,
+            Alignment2D::HNearVNear,
+        );
+        let results = run(
+            &[first, second],
+            Orientation::Horizontal,
+            Size::new(400, 60),
+        );
+
+        // space1 = 382, mins 40 + 40, spacing 6: the excess is
+        // split by stretch (1:1), but the first child clamps at its
+        // maximum of 60. The distribution consumes space1 exactly
+        // (60 + 6 + 316 = 382), so no excess share is left for the
+        // alignment switches to advance.
+        assert_eq!(results[0], Rectangle::new(9, 9, 60, 20));
+        assert_eq!(results[1], Rectangle::new(75, 9, 316, 20));
+    }
+
+    #[test]
+    fn empty_item_list_lays_out_nothing() {
+        assert!(
+            run(&[], Orientation::Vertical, Size::new(100, 100)).is_empty()
+        );
+    }
+
+    #[test]
+    fn invisible_children_are_skipped_unless_they_consume_space() {
+        let core = Core::fake();
+        core.visible.set(false);
+        let core = Rc::new(core);
+        assert!(!should_layout_item(&core));
+        core.always_consume_space.set(true);
+        assert!(should_layout_item(&core));
     }
 }
