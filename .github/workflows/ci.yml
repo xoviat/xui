@@ -56,7 +56,11 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Build
         run: cargo build --all-targets
+      # The UI test drives AppKit's run loop; cap it so a stuck loop
+      # fails fast instead of hanging the job (the test also carries
+      # its own watchdog).
       - name: Test
         run: cargo test
+        timeout-minutes: 2
       - name: Clippy
         run: cargo clippy --all-targets -- -D warnings

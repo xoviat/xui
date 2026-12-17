@@ -22,8 +22,9 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObject, NSObjectProtocol, ProtocolObject};
 use objc2::{DefinedClass, MainThreadOnly, Message, define_class, msg_send};
 use objc2_app_kit::{
-    NSApplication, NSApplicationActivationPolicy, NSBackingStoreType, NSButton, NSTextField,
-    NSView, NSWindow, NSWindowDelegate, NSWindowStyleMask,
+    NSApplication, NSApplicationActivationPolicy, NSBackingStoreType, NSButton, NSEvent,
+    NSEventModifierFlags, NSEventType, NSTextField, NSView, NSWindow, NSWindowDelegate,
+    NSWindowStyleMask,
 };
 use objc2_core_foundation::CFRunLoop;
 use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
@@ -504,7 +505,23 @@ pub(crate) fn post_quit(exit_code: i32) {
     EXIT_REQUESTED.with(|exit| exit.set(Some(exit_code)));
     if let Ok(app) = application() {
         app.stop(None);
-        // `stop` alone leaves the loop blocked in nextEvent; wake it.
+        // `stop` alone leaves NSApplication blocked in nextEvent:
+        // post a dummy event so there is something to process — the
+        // standard AppKit shutdown pattern — and wake the run loop
+        // as well.
+        if let Some(event) = NSEvent::otherEventWithType_location_modifierFlags_timestamp_windowNumber_context_subtype_data1_data2(
+            NSEventType::ApplicationDefined,
+            NSPoint { x: 0.0, y: 0.0 },
+            NSEventModifierFlags::empty(),
+            0.0,
+            0,
+            None,
+            0,
+            0,
+            0,
+        ) {
+            app.postEvent_atStart(&event, true);
+        }
         if let Some(run_loop) = CFRunLoop::main() {
             run_loop.wake_up();
         }

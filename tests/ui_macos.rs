@@ -15,7 +15,7 @@ mod support;
 
 #[cfg(target_os = "macos")]
 mod macos {
-    use std::cell::RefCell;
+    use std::cell::{Cell, RefCell};
     use std::process::ExitCode;
 
     use objc2::rc::Retained;
@@ -35,6 +35,10 @@ mod macos {
         /// callbacks must not unwind across the Objective-C runtime,
         /// so failures are recorded and reported after the loop.
         static FAILURE: RefCell<Option<String>> = const { RefCell::new(None) };
+        /// Whether the check ran at all, and whether it asked the
+        /// loop to end — read by the watchdog for its diagnosis.
+        static CHECK_RAN: Cell<bool> = const { Cell::new(false) };
+        static EXIT_CALLED: Cell<bool> = const { Cell::new(false) };
     }
 
     struct CheckIvars {
@@ -53,6 +57,7 @@ mod macos {
             /// ends it with the right exit code.
             #[unsafe(method(fire:))]
             fn fire(&self, _timer: &AnyObject) {
+                CHECK_RAN.with(|ran| ran.set(true));
                 let check = |message: String| {
                     FAILURE.with(|failure| {
                         let mut failure = failure.borrow_mut();
@@ -79,6 +84,7 @@ mod macos {
                 // xui does not expose native handles, so the action
                 // path is not reachable from here (as on Linux).
                 let failed = FAILURE.with(|failure| failure.borrow().is_some());
+                EXIT_CALLED.with(|called| called.set(true));
                 Application::get().exit(i32::from(failed));
             }
         }
@@ -86,9 +92,49 @@ mod macos {
         unsafe impl NSObjectProtocol for CheckTarget {}
     );
 
+    /// Watchdog state: present only so the class has the same
+    /// shape as the other `define_class!` types (an ivars-less
+    /// class could not call `init` through `super`).
+    #[derive(Default)]
+    struct WatchdogIvars {
+        _unused: Cell<bool>,
+    }
+
+    define_class!(
+        #[unsafe(super(NSObject))]
+        #[thread_kind = MainThreadOnly]
+        #[ivars = WatchdogIvars]
+        struct Watchdog;
+
+        impl Watchdog {
+            /// Kills a stuck test with a diagnosis instead of letting
+            /// the CI step time out blind.
+            #[unsafe(method(fire:))]
+            fn fire(&self, _timer: &AnyObject) {
+                eprintln!(
+                    "watchdog: the UI test did not finish within 10s \
+                     (check ran: {}, exit requested: {}, recorded failure: {:?})",
+                    CHECK_RAN.with(|ran| ran.get()),
+                    EXIT_CALLED.with(|called| called.get()),
+                    FAILURE.with(|failure| failure.borrow().clone()),
+                );
+                std::process::exit(1);
+            }
+        }
+
+        unsafe impl NSObjectProtocol for Watchdog {}
+    );
+
     impl CheckTarget {
         fn new(label: Label, button: PushButton, mtm: objc2::MainThreadMarker) -> Retained<Self> {
             let this = Self::alloc(mtm).set_ivars(CheckIvars { label, button });
+            unsafe { msg_send![super(this), init] }
+        }
+    }
+
+    impl Watchdog {
+        fn new(mtm: objc2::MainThreadMarker) -> Retained<Self> {
+            let this = Self::alloc(mtm).set_ivars(WatchdogIvars::default());
             unsafe { msg_send![super(this), init] }
         }
     }
@@ -124,6 +170,18 @@ mod macos {
             NSTimer::scheduledTimerWithTimeInterval_target_selector_userInfo_repeats(
                 1.0,
                 &target,
+                objc2::sel!(fire:),
+                None,
+                false,
+            )
+        };
+        // The watchdog turns a hung run loop into a fast, explained
+        // failure instead of a CI timeout.
+        let watchdog = Watchdog::new(mtm);
+        let _watchdog_timer = unsafe {
+            NSTimer::scheduledTimerWithTimeInterval_target_selector_userInfo_repeats(
+                10.0,
+                &watchdog,
                 objc2::sel!(fire:),
                 None,
                 false,
