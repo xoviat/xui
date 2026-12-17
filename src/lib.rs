@@ -53,4 +53,4 @@ pub use geometry::{
     Alignment1D, Alignment2D, Margins, Point, Rectangle, Size,
 };
 pub use layout::{BoxLayout, LayoutFlags, Orientation};
-pub use widgets::{Composite, Label, MainWindow, PushButton};
+pub use widgets::{CheckBox, Composite, Label, LineEdit, MainWindow, PushButton};

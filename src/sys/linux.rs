@@ -27,8 +27,9 @@ use crate::geometry::{Rectangle, Size};
 thread_local! {
     /// Strong references: a native widget lives until `destroy`
     /// removes it, mirroring the lifetime of native windows on
-    /// Windows.
-    static WIDGETS: RefCell<HashMap<NativeId, gtk4::Widget>> = RefCell::new(HashMap::new());
+    /// Windows, together with the backend-side state each widget
+    /// needs.
+    static WIDGETS: RefCell<HashMap<NativeId, Native>> = RefCell::new(HashMap::new());
 
     /// The next widget id. Backends choose their own id scheme;
     /// Windows uses the HWND itself.
@@ -50,9 +51,24 @@ fn init() -> Result<()> {
         .map_err(|e| Error::Platform(format!("gtk4::init: {e}")))
 }
 
+/// A native widget and its backend-side state.
+struct Native {
+    widget: gtk4::Widget,
+    /// The `toggled` handler of a check box. It models user
+    /// interaction — raising `clicked` as well, like `BN_CLICKED` on
+    /// Windows — so it is blocked while the program changes the
+    /// state through `set_checked`.
+    toggled: Option<glib::SignalHandlerId>,
+}
+
 fn widget(id: NativeId) -> Result<gtk4::Widget> {
-    WIDGETS.with(|widgets| widgets.borrow().get(&id).cloned())
-        .ok_or_else(|| Error::Invalid(format!("unknown native widget {id}")))
+    WIDGETS.with(|widgets| {
+        widgets
+            .borrow()
+            .get(&id)
+            .map(|native| native.widget.clone())
+    })
+    .ok_or_else(|| Error::Invalid(format!("unknown native widget {id}")))
 }
 
 fn next_id() -> NativeId {
@@ -67,7 +83,7 @@ pub(crate) fn create_widget(kind: Kind, parent: Option<NativeId>, title: &str) -
     init()?;
     let id = next_id();
 
-    let created: gtk4::Widget = match kind {
+    let (created, toggled): (gtk4::Widget, Option<glib::SignalHandlerId>) = match kind {
         Kind::MainWindow => {
             let window = Window::new();
             window.set_title(Some(title));
@@ -89,10 +105,21 @@ pub(crate) fn create_widget(kind: Kind, parent: Option<NativeId>, title: &str) -
                 }
                 glib::Propagation::Proceed
             });
-            window.upcast()
+            (window.upcast(), None)
         }
-        Kind::Composite => Fixed::new().upcast(),
-        Kind::Label => Label::new(Some(title)).upcast(),
+        Kind::Composite => (Fixed::new().upcast(), None),
+        Kind::Label => (Label::new(Some(title)).upcast(), None),
+        Kind::LineEdit => {
+            let entry = gtk4::Entry::new();
+            // The `changed` signal fires for user edits and for
+            // `set_text`, as `EN_CHANGE` does on Windows.
+            let _ = entry.connect_changed(move |_| {
+                if let Some(core) = lookup(id) {
+                    core.raise_text_changed();
+                }
+            });
+            (entry.upcast(), None)
+        }
         Kind::PushButton => {
             let button = Button::with_label(title);
             // The handler resolves the widget's core through the
@@ -102,7 +129,21 @@ pub(crate) fn create_widget(kind: Kind, parent: Option<NativeId>, title: &str) -
                     core.raise_clicked();
                 }
             });
-            button.upcast()
+            (button.upcast(), None)
+        }
+        Kind::CheckBox => {
+            let check = gtk4::CheckButton::new();
+            // Like `BN_CLICKED` on Windows, a user change raises the
+            // state event first, then the click. The handler is
+            // blocked during `set_checked`, so programmatic changes
+            // raise neither.
+            let toggled = check.connect_toggled(move |_| {
+                if let Some(core) = lookup(id) {
+                    core.raise_checked_changed();
+                    core.raise_clicked();
+                }
+            });
+            (check.upcast(), Some(toggled))
         }
     };
 
@@ -121,7 +162,14 @@ pub(crate) fn create_widget(kind: Kind, parent: Option<NativeId>, title: &str) -
         fixed.put(&created, 0.0, 0.0);
     }
 
-    WIDGETS.with(|widgets| widgets.borrow_mut().insert(id, created));
+    WIDGETS.with(|widgets| {
+        widgets
+            .borrow_mut()
+            .insert(id, Native {
+                widget: created,
+                toggled,
+            });
+    });
     Ok(id)
 }
 
@@ -172,9 +220,10 @@ fn relayout_on_resize(fixed: &Fixed, id: NativeId) {
 }
 
 pub(crate) fn destroy(id: NativeId) {
-    let Some(widget) = WIDGETS.with(|widgets| widgets.borrow_mut().remove(&id)) else {
+    let Some(native) = WIDGETS.with(|widgets| widgets.borrow_mut().remove(&id)) else {
         return;
     };
+    let widget = native.widget;
     if let Ok(window) = widget.clone().downcast::<Window>() {
         window.destroy();
     } else if widget.parent().is_some() {
@@ -196,13 +245,75 @@ pub(crate) fn set_enabled(id: NativeId, enabled: bool) {
     }
 }
 
+pub(crate) fn checked(id: NativeId) -> bool {
+    widget(id)
+        .ok()
+        .and_then(|widget| widget.downcast::<gtk4::CheckButton>().ok())
+        .is_some_and(|check| check.is_active())
+}
+
+pub(crate) fn set_checked(id: NativeId, value: bool) {
+    let changed = WIDGETS.with(|widgets| {
+        let map = widgets.borrow();
+        let Some(native) = map.get(&id) else {
+            return false;
+        };
+        let Ok(check) = native.widget.clone().downcast::<gtk4::CheckButton>() else {
+            return false;
+        };
+        if check.is_active() == value {
+            return false;
+        }
+        // The toggled handler models user interaction; block it while
+        // the program changes the state, and announce the change once
+        // below, like walk's SetChecked.
+        if let Some(toggled) = &native.toggled {
+            check.block_signal(toggled);
+        }
+        check.set_active(value);
+        if let Some(toggled) = &native.toggled {
+            check.unblock_signal(toggled);
+        }
+        true
+    });
+    if changed
+        && let Some(core) = lookup(id)
+    {
+        core.raise_checked_changed();
+    }
+}
+
+pub(crate) fn set_read_only(id: NativeId, read_only: bool) -> Result<()> {
+    let widget = widget(id)?;
+    let entry = widget
+        .downcast::<gtk4::Entry>()
+        .map_err(|_| Error::Unsupported("set_read_only on a non-entry"))?;
+    entry.set_editable(!read_only);
+    Ok(())
+}
+
+pub(crate) fn read_only(id: NativeId) -> bool {
+    widget(id)
+        .ok()
+        .and_then(|widget| widget.downcast::<gtk4::Entry>().ok())
+        .is_some_and(|entry| !entry.is_editable())
+}
+
 pub(crate) fn set_text(id: NativeId, text: &str) -> Result<()> {
     let widget = widget(id)?;
     if let Ok(label) = widget.clone().downcast::<Label>() {
         label.set_text(text);
         Ok(())
-    } else if let Ok(button) = widget.downcast::<Button>() {
+    } else if let Ok(button) = widget.clone().downcast::<Button>() {
         button.set_label(text);
+        Ok(())
+    } else if let Ok(entry) = widget.clone().downcast::<gtk4::Entry>() {
+        entry.set_text(text);
+        Ok(())
+    } else if let Ok(check) = widget.downcast::<gtk4::CheckButton>() {
+        // GtkCheckButton is not a GtkButton in GTK 4; it has its
+        // own label property.
+        check.set_label(Some(text));
         Ok(())
     } else {
         Err(Error::Unsupported("set_text on this widget"))
@@ -226,6 +337,10 @@ pub(crate) fn get_text(id: NativeId) -> String {
         label.text().to_string()
     } else if let Ok(button) = widget.clone().downcast::<Button>() {
         button.label().map(|label| label.to_string()).unwrap_or_default()
+    } else if let Ok(entry) = widget.clone().downcast::<gtk4::Entry>() {
+        entry.text().to_string()
+    } else if let Ok(check) = widget.clone().downcast::<gtk4::CheckButton>() {
+        check.label().map(|label| label.to_string()).unwrap_or_default()
     } else if let Ok(window) = widget.downcast::<Window>() {
         window.title().map(|title| title.to_string()).unwrap_or_default()
     } else {

@@ -540,6 +540,15 @@ fn box_layout_flags(container: &Rc<Core>) -> LayoutFlags {
 fn leaf_layout_flags(core: &Core) -> LayoutFlags {
     match core.kind {
         Kind::PushButton => LayoutFlags::GROWABLE_HORZ,
+        // walk's Button base lays out with flags 0: a check box
+        // keeps its natural width.
+        Kind::CheckBox => LayoutFlags::NONE,
+        // walk: ShrinkableHorz | GrowableHorz, plus GreedyHorz while
+        // MaxLength exceeds lineEditGreedyLimit (29); the default
+        // limit of 32767 is greedy.
+        Kind::LineEdit => {
+            LayoutFlags::SHRINKABLE_HORZ | LayoutFlags::GROWABLE_HORZ | LayoutFlags::GREEDY_HORZ
+        }
         Kind::Label | Kind::Composite | Kind::MainWindow => LayoutFlags::NONE,
     }
 }

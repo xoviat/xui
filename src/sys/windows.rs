@@ -15,7 +15,9 @@ use windows::Win32::Graphics::Gdi::{
     TRANSPARENT,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::UI::Controls::BCM_GETIDEALSIZE;
+use windows::Win32::UI::Controls::{
+    BCM_GETIDEALSIZE, BST_CHECKED, BST_UNCHECKED, EM_SETREADONLY,
+};
 use windows::Win32::UI::HiDpi::{AdjustWindowRectExForDpi, GetDpiForSystem, GetDpiForWindow};
 use windows::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, GetFocus, IsWindowEnabled, SetFocus};
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -159,9 +161,17 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
 
 /// Translates a control notification code into a portable event.
 fn route_command(core: &Core, code: u16) {
-    // BN_CLICKED is 0; only buttons send it.
-    if core.kind == Kind::PushButton && code == 0 {
-        core.raise_clicked();
+    // Win32 notification codes: BN_CLICKED is 0, EN_CHANGE is 768.
+    match core.kind {
+        Kind::PushButton if code == BN_CLICKED as u16 => core.raise_clicked(),
+        Kind::CheckBox if code == BN_CLICKED as u16 => {
+            // walk's CheckBox.WndProc publishes the state change
+            // before the Button chain raises the click.
+            core.raise_checked_changed();
+            core.raise_clicked();
+        }
+        Kind::LineEdit if code == EN_CHANGE as u16 => core.raise_text_changed(),
+        _ => {}
     }
 }
 
@@ -278,6 +288,20 @@ pub(crate) fn create_widget(kind: Kind, parent: Option<NativeId>, title: &str) -
                 WS_CHILD | WS_VISIBLE | WS_TABSTOP,
                 Default::default(),
             ),
+            Kind::CheckBox => (
+                w!("BUTTON"),
+                WINDOW_STYLE(
+                    WS_CHILD.0 | WS_VISIBLE.0 | WS_TABSTOP.0 | BS_AUTOCHECKBOX as u32,
+                ),
+                Default::default(),
+            ),
+            Kind::LineEdit => (
+                w!("EDIT"),
+                WINDOW_STYLE(
+                    WS_CHILD.0 | WS_VISIBLE.0 | WS_TABSTOP.0 | ES_AUTOHSCROLL as u32,
+                ),
+                WS_EX_CLIENTEDGE,
+            ),
         };
 
         let hwnd = if kind == Kind::MainWindow {
@@ -363,6 +387,63 @@ pub(crate) fn set_enabled(id: NativeId, enabled: bool) {
     unsafe {
         let _ = EnableWindow(HWND(id as _), enabled);
     }
+}
+
+pub(crate) fn checked(id: NativeId) -> bool {
+    unsafe {
+        SendMessageW(
+            HWND(id as _),
+            BM_GETCHECK,
+            Some(WPARAM(0)),
+            Some(LPARAM(0)),
+        )
+        .0
+            == BST_CHECKED.0 as isize
+    }
+}
+
+pub(crate) fn set_checked(id: NativeId, value: bool) {
+    if checked(id) == value {
+        return;
+    }
+    let state = if value {
+        BST_CHECKED.0 as usize
+    } else {
+        BST_UNCHECKED.0 as usize
+    };
+    unsafe {
+        SendMessageW(
+            HWND(id as _),
+            BM_SETCHECK,
+            Some(WPARAM(state)),
+            Some(LPARAM(0)),
+        );
+    }
+    // Win32 does not notify about programmatic checks; walk
+    // publishes explicitly from SetChecked, so does the backend.
+    if let Some(core) = lookup(id) {
+        core.raise_checked_changed();
+    }
+}
+
+pub(crate) fn set_read_only(id: NativeId, read_only: bool) -> Result<()> {
+    let result = unsafe {
+        SendMessageW(
+            HWND(id as _),
+            EM_SETREADONLY,
+            Some(WPARAM(read_only as usize)),
+            Some(LPARAM(0)),
+        )
+    };
+    if result.0 == 0 {
+        Err(Error::Platform("EM_SETREADONLY".into()))
+    } else {
+        Ok(())
+    }
+}
+
+pub(crate) fn read_only(id: NativeId) -> bool {
+    unsafe { GetWindowLongW(HWND(id as _), GWL_STYLE) as u32 & ES_READONLY as u32 != 0 }
 }
 
 pub(crate) fn set_text(id: NativeId, text: &str) -> Result<()> {
@@ -468,34 +549,71 @@ pub(crate) fn outer_size_from_client(id: NativeId, client: Size) -> Size {
 /// in each widget's `CreateLayoutItem`; here they are computed on
 /// demand from the native control.
 pub(crate) fn measure(core: &Core) -> Measure {
-    unsafe {
-        match core.kind {
-            Kind::Label => {
-                let text = get_text(core.id);
-                let ideal = text_size(core.id, &text);
-                Measure { min: ideal, ideal }
-            }
-            Kind::PushButton => {
-                let text = get_text(core.id);
-                let min = dialog_base_units_to_pixels(core.id, Size::new(50, 14));
-                let ideal = if text.is_empty() {
-                    min
-                } else {
-                    let hwnd = HWND(core.id as _);
-                    let mut size = SIZE::default();
-                    let _ = SendMessageW(
-                        hwnd,
-                        BCM_GETIDEALSIZE,
-                        Some(WPARAM(0)),
-                        Some(LPARAM(&mut size as *mut SIZE as isize)),
-                    );
-                    let ideal = Size::new(size.cx, size.cy);
-                    Size::new(ideal.width.max(min.width), ideal.height.max(min.height))
-                };
-                Measure { min: ideal, ideal }
-            }
-            _ => Measure::default(),
+    match core.kind {
+        Kind::Label => {
+            let text = get_text(core.id);
+            let ideal = unsafe { text_size(core.id, &text) };
+            Measure { min: ideal, ideal }
         }
+        Kind::PushButton | Kind::CheckBox => button_measure(core.id),
+        Kind::LineEdit => line_edit_measure(core.id),
+        _ => Measure::default(),
+    }
+}
+
+/// walk's `buttonLayoutItem`: the ideal size from the button's own
+/// ideal-size message, floored at 50x14 dialog units.
+fn button_measure(id: NativeId) -> Measure {
+    let text = get_text(id);
+    let min = unsafe { dialog_base_units_to_pixels(id, Size::new(50, 14)) };
+    let ideal = if text.is_empty() {
+        min
+    } else {
+        let hwnd = HWND(id as _);
+        let mut size = SIZE::default();
+        unsafe {
+            let _ = SendMessageW(
+                hwnd,
+                BCM_GETIDEALSIZE,
+                Some(WPARAM(0)),
+                Some(LPARAM(&mut size as *mut SIZE as isize)),
+            );
+        }
+        let ideal = Size::new(size.cx, size.cy);
+        Size::new(ideal.width.max(min.width), ideal.height.max(min.height))
+    };
+    Measure { min: ideal, ideal }
+}
+
+/// walk's `lineEditLayoutItem` through `sizeHintForLimit`: the
+/// height from 50x12 dialog units, the width from the character
+/// count — one character minimum, `lineEditGreedyLimit` (29) ideal.
+fn line_edit_measure(id: NativeId) -> Measure {
+    let char_width = char_width(id);
+    let dlg = unsafe { dialog_base_units_to_pixels(id, Size::new(50, 12)) };
+    Measure {
+        min: Size::new(char_width * 2, dlg.height),
+        ideal: Size::new(char_width * 30, dlg.height),
+    }
+}
+
+/// The width of one character ("M") in the control's font, walk's
+/// `initCharWidth`.
+fn char_width(id: NativeId) -> i32 {
+    unsafe {
+        let hwnd = HWND(id as _);
+        let hdc = GetDC(Some(hwnd));
+        let old = SelectObject(hdc, control_font(hwnd));
+        let m: Vec<u16> = "M".encode_utf16().collect();
+        let mut extent = SIZE::default();
+        let width = if GetTextExtentPoint32W(hdc, &m, &mut extent).as_bool() {
+            extent.cx
+        } else {
+            8
+        };
+        SelectObject(hdc, old);
+        ReleaseDC(Some(hwnd), hdc);
+        width
     }
 }
 

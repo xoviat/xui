@@ -8,7 +8,7 @@ use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::core::BOOL;
 use windows::Win32::UI::WindowsAndMessaging::{
     EnumChildWindows, EnumWindows, GetClassNameW, GetWindowTextLengthW, GetWindowTextW,
-    IsWindowVisible, SendMessageW, WM_CLOSE, WM_GETTEXT, WM_GETTEXTLENGTH,
+    IsWindowVisible, SendMessageW, WM_CLOSE, WM_GETTEXT, WM_GETTEXTLENGTH, WM_SETTEXT,
 };
 
 /// Press and release a button control as a mouse would.
@@ -138,6 +138,26 @@ impl Window {
         self.children()
             .into_iter()
             .find(|window| window.class_name().eq_ignore_ascii_case(class))
+    }
+
+    /// The first descendant window with the given class and text,
+    /// e.g. a push button labeled "click me" or a line edit
+    /// containing "input". The text comparison is exact.
+    pub fn find_child_with_text(&self, class: &str, text: &str) -> Option<Window> {
+        self.children().into_iter().find(|window| {
+            window.class_name().eq_ignore_ascii_case(class) && window.text() == text
+        })
+    }
+
+    /// Sets a window's text with `WM_SETTEXT`. The system marshals
+    /// the string to the window's thread, so a change notification
+    /// (such as `EN_CHANGE`) has been delivered when this returns.
+    pub fn set_text(&self, text: &str) {
+        let text: Vec<u16> = text
+            .encode_utf16()
+            .chain(std::iter::once(0))
+            .collect();
+        self.send(WM_SETTEXT, 0, text.as_ptr() as isize);
     }
 
     /// Waits for a descendant window with the given class name to

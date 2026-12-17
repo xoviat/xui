@@ -2,10 +2,10 @@
 //! with its own message loop, drives it through the test facility
 //! (raw window messages), and verifies the results.
 //!
-//! The whole file is gated to Windows for now; the Linux variant
-//! arrives with the GTK backend. `support::UiTestLock` makes a plain
-//! `cargo test` safe: UI tests never run concurrently with each
-//! other, in this process or another.
+//! The whole file is gated to Windows for now; the Linux variant is
+//! in `ui_linux.rs`. `support::UiTestLock` makes a plain `cargo test`
+//! safe: UI tests never run concurrently with each other, in this
+//! process or another.
 
 #![cfg(target_os = "windows")]
 
@@ -16,20 +16,27 @@ use std::thread;
 use std::time::Duration;
 
 use support::UiTestLock;
-use xui::{BoxLayout, Container, Label, MainWindow, PushButton, Size};
+use xui::{
+    BoxLayout, CheckBox, Container, Label, LineEdit, MainWindow, PushButton, Size,
+};
 
 const TITLE: &str = "xui ui test";
 
+/// `BM_GETCHECK`, to read a check box's state from outside.
+const BM_GETCHECK: u32 = 0x00F0;
+
 #[test]
-fn button_click_updates_label() {
+fn control_events_work() {
     // One UI test at a time, across threads and processes.
     let _lock = UiTestLock::acquire();
 
     // The application runs on its own thread with its own message
-    // loop, exactly like a real xui program.
+    // loop, exactly like a real xui program. Every handler writes
+    // the label, which the test reads from its own thread with
+    // `WM_GETTEXT`.
     let app = thread::spawn(|| {
         let mw = MainWindow::new().expect("MainWindow::new");
-        mw.set_size(Size::new(320, 160));
+        mw.set_size(Size::new(320, 260));
         mw.set_layout(BoxLayout::vertical());
 
         let label = Label::new(&mw).expect("Label::new");
@@ -37,10 +44,32 @@ fn button_click_updates_label() {
 
         let button = PushButton::new(&mw).expect("PushButton::new");
         button.set_text("click me").expect("button.set_text");
+        button.on_clicked({
+            let label = label.clone();
+            move || {
+                let _ = label.set_text("after");
+            }
+        });
 
-        let label = label.clone();
-        button.on_clicked(move || {
-            let _ = label.set_text("after");
+        // Initial state first, handlers second: the label must still
+        // read "before" when the test looks at it.
+        let edit = LineEdit::new(&mw).expect("LineEdit::new");
+        edit.set_text("input").expect("edit.set_text");
+        edit.on_text_changed({
+            let label = label.clone();
+            move || {
+                let _ = label.set_text("edited");
+            }
+        });
+
+        let check = CheckBox::new(&mw).expect("CheckBox::new");
+        check.set_text("check").expect("check.set_text");
+        check.set_checked(true);
+        check.on_checked_changed({
+            let label = label.clone();
+            move || {
+                let _ = label.set_text("checked");
+            }
         });
 
         // The title is set last: when the test sees it, the whole
@@ -56,13 +85,34 @@ fn button_click_updates_label() {
     window.wait_visible(Duration::from_secs(5));
 
     let label = window.wait_for_child("STATIC", Duration::from_secs(5));
-    let button = window.wait_for_child("BUTTON", Duration::from_secs(5));
-    assert_eq!(label.text(), "before");
+    let button = window
+        .find_child_with_text("BUTTON", "click me")
+        .expect("no push button window");
+    let edit = window
+        .find_child_with_text("EDIT", "input")
+        .expect("no line edit window");
+    let check = window
+        .find_child_with_text("BUTTON", "check")
+        .expect("no check box window");
 
+    assert_eq!(label.text(), "before");
     shot("01-before.png");
 
-    // Synchronous: when this returns, the click handler has run on
-    // the application thread.
+    // The line edit's own notification (EN_CHANGE) reaches the
+    // portable event: `WM_SETTEXT` runs on the application thread,
+    // so the handler has finished when the call returns.
+    edit.set_text("typed");
+    assert_eq!(label.text(), "edited");
+
+    // The programmatic check state arrived (BM_SETCHECK does not
+    // notify on Win32, so the backend publishes it), and a click
+    // toggles the box, raising the state event through BN_CLICKED.
+    assert_eq!(check.send(BM_GETCHECK, 0, 0), 1, "not checked");
+    check.click();
+    assert_eq!(label.text(), "checked");
+    assert_eq!(check.send(BM_GETCHECK, 0, 0), 0, "not toggled");
+
+    // The push button click still works.
     button.click();
     assert_eq!(label.text(), "after");
 

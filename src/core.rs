@@ -23,6 +23,8 @@ use crate::sys;
 pub enum Kind {
     Label,
     PushButton,
+    CheckBox,
+    LineEdit,
     Composite,
     MainWindow,
 }
@@ -78,6 +80,9 @@ pub struct Core {
     pub(crate) text_changed: Event,
     /// Published when a button is clicked.
     pub(crate) clicked: Event,
+    /// Published when a check box's state changes — by the user or
+    /// by `set_checked`.
+    pub(crate) checked_changed: Event,
 }
 
 impl Core {
@@ -95,6 +100,7 @@ impl Core {
             in_layout: Cell::new(false),
             text_changed: Event::new(),
             clicked: Event::new(),
+            checked_changed: Event::new(),
         })
     }
 
@@ -113,6 +119,10 @@ impl Core {
         self.text_changed.publish();
     }
 
+    pub(crate) fn raise_checked_changed(&self) {
+        self.checked_changed.publish();
+    }
+
     /// A detached core for layout algorithm tests; never registered.
     #[cfg(test)]
     pub(crate) fn fake() -> Core {
@@ -129,6 +139,7 @@ impl Core {
             in_layout: Cell::new(false),
             text_changed: Event::new(),
             clicked: Event::new(),
+            checked_changed: Event::new(),
         }
     }
 }

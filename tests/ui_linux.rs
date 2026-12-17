@@ -1,8 +1,11 @@
 //! End-to-end test for the GTK backend: runs a small xui application
 //! on its own thread with its own message loop and verifies, from
 //! inside that loop once the window is mapped, that the window
-//! showed, that walk's layout gave the children their bounds, and
-//! that `Application::exit` ends the loop with the right code.
+//! showed, that walk's layout gave the children their bounds, that
+//! the line edit and the check box carry their state, and that the
+//! programmatic changes raised their events exactly once (recorded
+//! in a log by handlers attached before the changes). Finally,
+//! `Application::exit` must end the loop with the right code.
 //!
 //! The check retries for a few seconds (the first frame can be slow
 //! on a software-rendered runner) and, when it gives up, forces one
@@ -10,14 +13,14 @@
 //! layout in its failure message.
 //!
 //! Runs under `xvfb-run` in CI (see `.github/workflows/ci.yml`).
-//! The click signal path is driven by the Windows UI test; it is not
+//! User clicks are driven by the Windows UI test; they are not
 //! reachable portably from here yet.
 
 #![cfg(target_os = "linux")]
 
 mod support;
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::mpsc;
 use std::thread;
@@ -25,7 +28,8 @@ use std::time::Duration;
 
 use support::UiTestLock;
 use xui::{
-    Application, BoxLayout, Container, Label, MainWindow, PushButton, Size, Widget,
+    Application, BoxLayout, CheckBox, Container, Label, LineEdit, MainWindow, PushButton, Size,
+    Widget,
 };
 
 /// Shared state of the in-loop check.
@@ -34,6 +38,10 @@ struct Check {
     mw: MainWindow,
     label: Label,
     button: PushButton,
+    edit: LineEdit,
+    checkbox: CheckBox,
+    /// Events raised by the program's own changes, in order.
+    log: Rc<RefCell<String>>,
     attempts: Cell<u32>,
 }
 
@@ -46,14 +54,17 @@ fn schedule(state: Rc<Check>) {
 fn step(state: &Rc<Check>) -> gtk4::glib::ControlFlow {
     let lb = state.label.bounds();
     let bb = state.button.bounds();
-    let text_ok = state.label.text() == "before";
-    let bounds_ok = lb.width > 0
+    let ok = state.label.text() == "before"
+        && state.edit.text() == "input"
+        && state.checkbox.checked()
+        && state.log.borrow().as_str() == "text;check;"
+        && lb.width > 0
         && lb.height > 0
         && bb.width > 0
         && bb.height > 0
         && bb.y > lb.y;
 
-    if text_ok && bounds_ok {
+    if ok {
         let _ = state.tx.send(None);
         Application::get().exit(0);
         return gtk4::glib::ControlFlow::Break;
@@ -65,9 +76,13 @@ fn step(state: &Rc<Check>) -> gtk4::glib::ControlFlow {
         // that computes garbage either way.
         state.mw.set_layout(BoxLayout::vertical());
         let message = format!(
-            "visible={} text_ok={text_ok} label={lb:?} button={bb:?} | \
-             after forced layout: label={:?} button={:?}",
+            "visible={} label={:?} edit={:?} checked={} log={:?} | \
+             bounds: label={lb:?} button={bb:?} | after forced layout: label={:?} button={:?}",
             state.mw.visible(),
+            state.label.text(),
+            state.edit.text(),
+            state.checkbox.checked(),
+            state.log.borrow(),
             state.label.bounds(),
             state.button.bounds(),
         );
@@ -93,20 +108,38 @@ fn form_shows_and_lays_out() {
 
     let app = thread::spawn(move || {
         let mw = MainWindow::new().expect("MainWindow::new");
-        mw.set_size(Size::new(320, 160));
+        mw.set_size(Size::new(320, 260));
         mw.set_layout(BoxLayout::vertical());
 
         let label = Label::new(&mw).expect("Label::new");
-        label.set_text("before").expect("set_text");
+        label.set_text("before").expect("label.set_text");
 
         let button = PushButton::new(&mw).expect("PushButton::new");
-        button.set_text("click me").expect("set_text");
+        button.set_text("click me").expect("button.set_text");
+
+        let log = Rc::new(RefCell::new(String::new()));
+
+        // Handlers first, changes second: each change must be
+        // announced exactly once through the portable event.
+        let edit = LineEdit::new(&mw).expect("LineEdit::new");
+        let log1 = log.clone();
+        edit.on_text_changed(move || log1.borrow_mut().push_str("text;"));
+        edit.set_text("input").expect("edit.set_text");
+
+        let checkbox = CheckBox::new(&mw).expect("CheckBox::new");
+        checkbox.set_text("check").expect("check.set_text");
+        let log2 = log.clone();
+        checkbox.on_checked_changed(move || log2.borrow_mut().push_str("check;"));
+        checkbox.set_checked(true);
 
         schedule(Rc::new(Check {
             tx,
             mw: mw.clone(),
             label,
             button,
+            edit,
+            checkbox,
+            log,
             attempts: Cell::new(0),
         }));
 

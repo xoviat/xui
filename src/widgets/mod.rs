@@ -3,13 +3,17 @@
 //! `Composite` and `MainWindow`.
 
 mod button;
+mod checkbox;
 mod composite;
 mod label;
+mod lineedit;
 mod mainwindow;
 
 pub use button::PushButton;
+pub use checkbox::CheckBox;
 pub use composite::Composite;
 pub use label::Label;
+pub use lineedit::LineEdit;
 pub use mainwindow::MainWindow;
 
 use std::rc::Rc;
