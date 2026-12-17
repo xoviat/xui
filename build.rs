@@ -14,8 +14,11 @@ fn main() {
 fn embed_manifest() {
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
         let mut res = winresource::WindowsResource::new();
-        res.set(
-            "Manifest",
+        // set_manifest embeds the XML as RT_MANIFEST; the generic
+        // set() would only create a string resource, which Windows
+        // does not read — and without the manifest, Common Controls
+        // 6 never activates and everything keeps the Win95 look.
+        res.set_manifest(
             r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
     <assemblyIdentity version="0.1.0.0" processorArchitecture="*" name="xui" type="win32"/>
