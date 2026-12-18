@@ -29,6 +29,7 @@ pub enum Kind {
     LineEdit,
     TextEdit,
     LogView,
+    LinkLabel,
     ListBox,
     ProgressBar,
     Slider,
@@ -146,6 +147,15 @@ pub struct Core {
     /// The items a status bar shows (walk's
     /// `StatusBarItemList` on the widget).
     pub(crate) status_items: RefCell<Vec<Rc<crate::widgets::ItemInner>>>,
+    /// The link a LinkLabel just activated (walk's
+    /// `LinkLabelLink`, read after `link_activated`).
+    pub(crate) current_link: RefCell<Option<crate::widgets::LinkLabelLink>>,
+    /// The LinkLabel's text as set (walk's `Text`): stored
+    /// portably because the GTK port rewrites the markup for
+    /// Pango at the widget, while SysLink stores it verbatim.
+    pub(crate) link_text: RefCell<String>,
+    /// A link label link was activated (walk's `LinkActivated`).
+    pub(crate) link_activated: Event,
 }
 
 impl Core {
@@ -181,6 +191,9 @@ impl Core {
             image_changed: Event::new(),
             margin_changed: Event::new(),
             status_items: RefCell::new(Vec::new()),
+            current_link: RefCell::new(None),
+            link_text: RefCell::new(String::new()),
+            link_activated: Event::new(),
         })
     }
 
@@ -224,6 +237,13 @@ impl Core {
 
     pub(crate) fn raise_margin_changed(&self) {
         self.margin_changed.publish();
+    }
+
+    /// Only the backends with link labels (Windows, Linux) raise
+    /// this one; macOS gates LinkLabel.
+    #[cfg(any(target_os = "windows", target_os = "linux"))]
+    pub(crate) fn raise_link_activated(&self) {
+        self.link_activated.publish();
     }
 
     /// Runs a CustomWidget's paint callback with `canvas` over
@@ -280,6 +300,9 @@ impl Core {
             image_changed: Event::new(),
             margin_changed: Event::new(),
             status_items: RefCell::new(Vec::new()),
+            current_link: RefCell::new(None),
+            link_text: RefCell::new(String::new()),
+            link_activated: Event::new(),
         }
     }
 }

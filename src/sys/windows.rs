@@ -23,11 +23,11 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Controls::{
     BCM_GETIDEALSIZE, BST_CHECKED, BST_UNCHECKED, EM_SETREADONLY, ICC_BAR_CLASSES,
     ICC_LINK_CLASS, ICC_LISTVIEW_CLASSES, ICC_PROGRESS_CLASS, ICC_TAB_CLASSES,
-    ICC_TREEVIEW_CLASSES, INITCOMMONCONTROLSEX, InitCommonControlsEx, NM_CLICK, NMHDR,
-    NMMOUSE, PBM_GETPOS, PBM_GETRANGE, PBM_SETPOS, PBM_SETRANGE32, SBARS_SIZEGRIP,
-    SBARS_TOOLTIPS, SB_SETPARTS, SB_SETTEXT, SB_SETTIPTEXTW, TB_ENDTRACK, TB_THUMBPOSITION,
-    TBM_GETRANGEMAX, TBM_GETRANGEMIN, TBM_SETPOS, TBM_SETRANGEMAX, TBM_SETRANGEMIN,
-    TBS_TOOLTIPS, TBS_VERT,
+    ICC_TREEVIEW_CLASSES, INITCOMMONCONTROLSEX, InitCommonControlsEx, LM_GETIDEALSIZE,
+    NMLINK, NM_CLICK, NMHDR, NM_RETURN, NMMOUSE, PBM_GETPOS, PBM_GETRANGE,
+    PBM_SETPOS, PBM_SETRANGE32, SBARS_SIZEGRIP, SBARS_TOOLTIPS, SB_SETPARTS, SB_SETTEXT,
+    SB_SETTIPTEXTW, TB_ENDTRACK, TB_THUMBPOSITION, TBM_GETRANGEMAX, TBM_GETRANGEMIN,
+    TBM_SETPOS, TBM_SETRANGEMAX, TBM_SETRANGEMIN, TBS_TOOLTIPS, TBS_VERT,
 };
 use windows::Win32::System::Com::{
     CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx,
@@ -326,6 +326,16 @@ fn route_scroll(core: &Core, code: u16) {
     }
 }
 
+/// A NUL-terminated UTF-16 buffer as a String — the link
+/// control's `szID`/`szUrl` fields.
+fn utf16_z(buffer: &[u16]) -> String {
+    let len = buffer
+        .iter()
+        .position(|&c| c == 0)
+        .unwrap_or(buffer.len());
+    String::from_utf16_lossy(&buffer[..len])
+}
+
 fn dispatch(core: &Rc<Core>, msg: u32, wp: usize, lp: isize) -> Option<isize> {
     // A posted text arrives from any thread as a message on the
     // parent (child windows keep their system window procedure, so
@@ -434,19 +444,37 @@ fn dispatch_form(core: &Rc<Core>, msg: u32, wp: usize, lp: isize) -> Option<isiz
         }
 
         WM_NOTIFY if lp != 0 => {
-            // A status bar item was clicked (walk's
-            // StatusBar.WndProc on NM_CLICK): `NMMOUSE` overlays
-            // the header the control sent, with the part index in
-            // `dwItemSpec`.
             let hdr = unsafe { &*(lp as *const NMHDR) };
-            if hdr.code == NM_CLICK {
-                let mouse = unsafe { &*(lp as *const NMMOUSE) };
-                if let Some(bar) = lookup(hdr.idFrom as NativeId)
-                    && bar.kind == Kind::StatusBar
-                    && let Some(item) = bar.status_items.borrow().get(mouse.dwItemSpec)
-                {
-                    item.clicked.publish();
-                    return Some(0);
+            if (hdr.code == NM_CLICK || hdr.code == NM_RETURN)
+                && let Some(target) = lookup(hdr.idFrom as NativeId)
+            {
+                match target.kind {
+                    // A status bar item was clicked (walk's
+                    // StatusBar.WndProc on NM_CLICK): `NMMOUSE`
+                    // overlays the header, with the part index
+                    // in `dwItemSpec`.
+                    Kind::StatusBar if hdr.code == NM_CLICK => {
+                        let mouse = unsafe { &*(lp as *const NMMOUSE) };
+                        if let Some(item) = target.status_items.borrow().get(mouse.dwItemSpec) {
+                            item.clicked.publish();
+                            return Some(0);
+                        }
+                    }
+                    // A link label link was activated (walk's
+                    // LinkLabel.WndProc): `NMLINK` overlays the
+                    // header, carrying the link's index, id
+                    // and URL.
+                    Kind::LinkLabel => {
+                        let nml = unsafe { &*(lp as *const NMLINK) };
+                        *target.current_link.borrow_mut() = Some(crate::widgets::LinkLabelLink {
+                            index: nml.item.iLink.max(0) as usize,
+                            id: utf16_z(&nml.item.szID),
+                            url: utf16_z(&nml.item.szUrl),
+                        });
+                        target.raise_link_activated();
+                        return Some(0);
+                    }
+                    _ => {}
                 }
             }
             None
@@ -516,6 +544,13 @@ pub(crate) fn create_widget(
             Kind::MainWindow => (MAIN_WINDOW_CLASS, WS_OVERLAPPEDWINDOW, WS_EX_CONTROLPARENT),
             Kind::Composite => (COMPOSITE_CLASS, WS_CHILD | WS_VISIBLE, WS_EX_CONTROLPARENT),
             Kind::Label => (w!("STATIC"), WS_CHILD | WS_VISIBLE, Default::default()),
+            // walk's LinkLabel: the SysLink common control, whose
+            // text carries the link markup.
+            Kind::LinkLabel => (
+                w!("SysLink"),
+                WINDOW_STYLE(WS_CHILD.0 | WS_VISIBLE.0 | WS_TABSTOP.0),
+                Default::default(),
+            ),
             Kind::PushButton => (
                 w!("BUTTON"),
                 WS_CHILD | WS_VISIBLE | WS_TABSTOP,
@@ -1770,6 +1805,24 @@ pub(crate) fn outer_size_from_client(id: NativeId, client: Size) -> Size {
 /// demand from the native control.
 pub(crate) fn measure(core: &Core) -> Measure {
     match core.kind {
+        // walk's linkLabelLayoutItem: LM_GETIDEALSIZE with the
+        // widget's maximum width (0 = no limit) — the ideal is
+        // also the minimum; flags are zero (in layout.rs).
+        Kind::LinkLabel => {
+            let hwnd = HWND(core.id as _);
+            let max_width = core.geometry.borrow().max_size.width;
+            let mut size = SIZE::default();
+            unsafe {
+                let _ = SendMessageW(
+                    hwnd,
+                    LM_GETIDEALSIZE,
+                    Some(WPARAM(max_width.max(0) as usize)),
+                    Some(LPARAM(&mut size as *mut SIZE as isize)),
+                );
+            }
+            let ideal = Size::new(size.cx, size.cy);
+            Measure { min: ideal, ideal }
+        }
         Kind::Label => {
             let text = get_text(core.id);
             let ideal = unsafe { text_size(core.id, &text) };

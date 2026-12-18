@@ -68,6 +68,13 @@ thread_local! {
     /// List box id (its scrolled window) → the list inside.
     static LIST_BOXES: RefCell<HashMap<NativeId, gtk4::ListBox>> = RefCell::new(HashMap::new());
 
+    /// Link label id → its parsed (id, href) pairs in order.
+    /// Pango's markup has no `id` attribute (set_text offers
+    /// `title` instead), so activation recovers the id here —
+    /// walk's SysLink carries it natively.
+    static LINK_PARSES: RefCell<HashMap<NativeId, Vec<(String, String)>>> =
+        RefCell::new(HashMap::new());
+
     /// The message loop, while `run_message_loop` is active.
     static MAIN_LOOP: RefCell<Option<glib::MainLoop>> = const { RefCell::new(None) };
 
@@ -171,6 +178,36 @@ pub(crate) fn create_widget(
         }
         Kind::Composite => (Fixed::new().upcast(), None, None),
         Kind::Label => (Label::new(Some(title)).upcast(), None, None),
+        // walk's LinkLabel: markup text with clickable links.
+        // SysLink delivers NM_CLICK on Windows; GTK's markup
+        // label has the matching activate-link signal (returning
+        // Break keeps the activation with us, as walk's handler
+        // owns it too — neither opens the URL).
+        Kind::LinkLabel => {
+            let label = Label::new(None);
+            let _ = label.connect_activate_link(move |_label, uri| {
+                let activated = LINK_PARSES.with(|parses| {
+                    parses.borrow().get(&id).and_then(|links| {
+                        links.iter().position(|(_, url)| url == uri).map(|index| {
+                            let (link_id, url) = links[index].clone();
+                            (index, link_id, url)
+                        })
+                    })
+                });
+                if let Some((index, link_id, url)) = activated
+                    && let Some(core) = lookup(id)
+                {
+                    *core.current_link.borrow_mut() = Some(crate::widgets::LinkLabelLink {
+                        index,
+                        id: link_id,
+                        url,
+                    });
+                    core.raise_link_activated();
+                }
+                gtk4::glib::Propagation::Stop
+            });
+            (label.upcast(), None, None)
+        }
         Kind::LineEdit => {
             let entry = gtk4::Entry::new();
             // The `changed` signal fires for user edits and for
@@ -1362,6 +1399,17 @@ pub(crate) fn set_text(id: NativeId, text: &str) -> Result<()> {
         // same); the swallowed buffer signal would double it.
         return Ok(());
     }
+    if lookup(id).is_some_and(|core| core.kind == Kind::LinkLabel)
+        && let Ok(label) = widget.clone().downcast::<Label>()
+    {
+        // A link label's text is markup (walk's SysLink syntax):
+        // parse the walk-style links, offer Pango what it
+        // understands, and record the pairs for activation.
+        let (links, markup) = link_markup_for_pango(text);
+        label.set_markup(&markup);
+        LINK_PARSES.with(|parses| parses.borrow_mut().insert(id, links));
+        return Ok(());
+    }
     if let Ok(label) = widget.clone().downcast::<Label>() {
         // Labels render mnemonics; the underline shows only when
         // the portable text carries an accelerator.
@@ -1444,6 +1492,13 @@ pub(crate) fn get_text(id: NativeId) -> String {
     let Ok(widget) = widget(id) else {
         return String::new();
     };
+    if lookup(id).is_some_and(|core| core.kind == Kind::LinkLabel)
+        && let Ok(label) = widget.clone().downcast::<Label>()
+    {
+        // The markup as stored (walk's WM_GETTEXT returns it too);
+        // `label.text()` would be the rendered text.
+        return label.label().to_string();
+    }
     if let Ok(label) = widget.clone().downcast::<Label>() {
         label.text().to_string()
     } else if let Ok(button) = widget.clone().downcast::<Button>() {
@@ -1577,6 +1632,18 @@ pub(crate) fn measure(core: &Core) -> Measure {
         // hints (the helper is shared with Windows).
         return crate::widgets::imageview_measure(core, dpi(core.id));
     }
+    if core.kind == Kind::LinkLabel {
+        // walk passes the widget's maximum width to
+        // LM_GETIDEALSIZE; here a cap becomes a fixed request
+        // with wrapping, so the height follows the wrapped text.
+        let max_width = core.geometry.borrow().max_size.width;
+        if max_width > 0
+            && let Ok(label) = widget.clone().downcast::<Label>()
+        {
+            label.set_wrap(true);
+            label.set_size_request(max_width, -1);
+        }
+    }
     let (min_w, ideal_w, _, _) = widget.measure(gtk4::Orientation::Horizontal, -1);
     let (min_h, ideal_h, _, _) = widget.measure(gtk4::Orientation::Vertical, -1);
     Measure {
@@ -1613,5 +1680,166 @@ pub(crate) fn set_active_form(_id: NativeId) {
 pub(crate) fn focus_first_tabstop(id: NativeId) {
     if let Ok(widget) = widget(id) {
         let _ = widget.child_focus(gtk4::DirectionType::TabForward);
+    }
+}
+
+/// walk's link markup (`<a id="..." href="...">text</a>` — tag and
+/// attribute names per SysLink's case tolerance) rewritten for
+/// Pango: tags lowercased, `href` kept, `id` offered as `title`
+/// (Pango's own attribute), other attributes dropped. The pairs
+/// come back in order so activation can recover ids by URL.
+///
+/// Attribute values are treated as raw (SysLink reads them to the
+/// closing quote) and XML-escaped for Pango; the text between tags
+/// is the caller's to escape, as it must be for SysLink too.
+fn link_markup_for_pango(text: &str) -> (Vec<(String, String)>, String) {
+    let mut links = Vec::new();
+    let mut out = String::with_capacity(text.len());
+    let bytes = text.as_bytes();
+    let mut i = 0;
+    while i < text.len() {
+        // An opening link tag: '<' + a/A + whitespace or '>'.
+        if bytes[i] == b'<'
+            && i + 2 <= text.len()
+            && (bytes[i + 1] == b'a' || bytes[i + 1] == b'A')
+            && (i + 2 == text.len() || bytes[i + 2].is_ascii_whitespace() || bytes[i + 2] == b'>')
+            && let Some(end) = text[i..].find('>').map(|offset| i + offset)
+        {
+            let tag = &text[i + 2..end];
+            let href = html_attr(tag, "href").unwrap_or_default();
+            let id = html_attr(tag, "id").unwrap_or_default();
+            links.push((id.clone(), href.clone()));
+            out.push_str("<a href=\"");
+            out.push_str(&xml_escape(&href));
+            out.push('"');
+            if !id.is_empty() {
+                out.push_str(" title=\"");
+                out.push_str(&xml_escape(&id));
+                out.push('"');
+            }
+            out.push('>');
+            i = end + 1;
+            continue;
+        }
+        // A closing link tag: '</a>'.
+        if bytes[i] == b'<'
+            && i + 3 <= text.len()
+            && bytes[i + 1] == b'/'
+            && (bytes[i + 2] == b'a' || bytes[i + 2] == b'A')
+            && (i + 3 == text.len() || bytes[i + 3].is_ascii_whitespace() || bytes[i + 3] == b'>')
+            && let Some(end) = text[i..].find('>').map(|offset| i + offset)
+        {
+            out.push_str("</a>");
+            i = end + 1;
+            continue;
+        }
+        let ch = text[i..].chars().next().expect("i is on a char boundary");
+        i += ch.len_utf8();
+        out.push(ch);
+    }
+    (links, out)
+}
+
+/// One quoted attribute from an opening tag, name
+/// case-insensitively (`SysLink` reads both spellings).
+fn html_attr(tag: &str, name: &str) -> Option<String> {
+    let lowered = tag.to_ascii_lowercase();
+    let mut search = 0;
+    while let Some(found) = lowered[search..].find(name) {
+        let at = search + found;
+        search = at + name.len();
+        let before_ok = at == 0 || lowered.as_bytes()[at - 1].is_ascii_whitespace();
+        let mut equals = at + name.len();
+        while equals < lowered.len() && lowered.as_bytes()[equals] == b' ' {
+            equals += 1;
+        }
+        if !before_ok || lowered.as_bytes().get(equals) != Some(&b'=') {
+            continue;
+        }
+        let mut quote = equals + 1;
+        while quote < lowered.len() && lowered.as_bytes()[quote] == b' ' {
+            quote += 1;
+        }
+        let quote_char = *lowered.as_bytes().get(quote)?;
+        if quote_char != b'"' && quote_char != b'\'' {
+            continue;
+        }
+        let rest = &tag[quote + 1..];
+        if let Some(end) = rest.find(quote_char as char) {
+            return Some(rest[..end].to_string());
+        }
+    }
+    None
+}
+
+/// Minimal XML escaping for attribute values going into Pango
+/// markup (attribute values are raw, as SysLink reads them).
+fn xml_escape(value: &str) -> String {
+    value
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+}
+
+#[cfg(test)]
+mod link_markup_tests {
+    use super::{html_attr, link_markup_for_pango};
+
+    #[test]
+    fn walk_links_become_pango_links_with_title_ids() {
+        let (links, markup) = link_markup_for_pango(
+            "I can contain links like <a id=\"this\" href=\"https://golang.org\">this</a>.",
+        );
+        assert_eq!(
+            links,
+            vec![("this".to_string(), "https://golang.org".to_string())]
+        );
+        assert_eq!(
+            markup,
+            "I can contain links like <a href=\"https://golang.org\" title=\"this\">this</a>."
+        );
+    }
+
+    #[test]
+    fn uppercase_tags_and_a_link_without_an_id() {
+        let (links, markup) =
+            link_markup_for_pango("<A ID=\"first\" HREF=\"u1\">one</A> then <A HREF=\"u2\">two</A>");
+        assert_eq!(
+            links,
+            vec![
+                ("first".to_string(), "u1".to_string()),
+                (String::new(), "u2".to_string()),
+            ]
+        );
+        assert!(markup.contains("<a href=\"u1\" title=\"first\">one</a>"));
+        assert!(markup.contains("<a href=\"u2\">two</a>"));
+        assert!(markup.contains("</a>"));
+    }
+
+    #[test]
+    fn attribute_values_are_raw_and_escaped_for_pango() {
+        let (links, markup) = link_markup_for_pango("<a id=\"x\" href=\"a&b\">go</a>");
+        // Raw in what the caller gave us...
+        assert_eq!(links[0].1, "a&b");
+        // ...escaped for Pango.
+        assert!(markup.contains("href=\"a&amp;b\""));
+    }
+
+    #[test]
+    fn plain_text_passes_through_unchanged() {
+        let (links, markup) = link_markup_for_pango("no links, just < text");
+        assert!(links.is_empty());
+        assert_eq!(markup, "no links, just < text");
+    }
+
+    #[test]
+    fn attributes_are_found_case_insensitively_and_between_words() {
+        assert_eq!(
+            html_attr(" id=\"x\" href=\"y\"", "id").as_deref(),
+            Some("x")
+        );
+        // 'id' inside another word is not the attribute.
+        assert_eq!(html_attr(" valid=\"x\"", "id"), None);
     }
 }

@@ -660,6 +660,8 @@ fn leaf_layout_flags(core: &Core) -> LayoutFlags {
             }
         }
         Kind::Label | Kind::GroupBox | Kind::Composite | Kind::MainWindow => LayoutFlags::NONE,
+        // walk's linkLabelLayoutItem: flags zero.
+        Kind::LinkLabel => LayoutFlags::NONE,
         // walk's statusBarLayoutItem: flags zero — the bar is
         // sized as a plain box child (walk docks it to the window
         // instead; see widgets::statusbar).

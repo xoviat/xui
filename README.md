@@ -19,6 +19,7 @@ Three backends work end to end on CI (Windows, Linux, macOS):
   `LineEdit`, `TextEdit` (multiline, with compact height-for-width
   sizing), `LogView` (walk's read-only log pane, with a
   thread-safe output handle for filling it from other threads),
+  `LinkLabel` (walk's link markup, activation events),
   `CheckBox`, `RadioButton` (with walk's group
   semantics), `ProgressBar`, `Slider` (horizontal and vertical),
   `ListBox` (string items, selection and activation), `ImageView`
@@ -132,6 +133,7 @@ alignment) and stretch factors.
 | `ImageView` | background, image, margin, mode | image_changed, margin_changed | clear_image, image_path, invalidate | ✓ | ✓ | gated |
 | `Label` | text | text_changed | — | ✓ | ✓ | ✓ |
 | `LineEdit` | read_only, text | text_changed | — | ✓ | ✓ | gated |
+| `LinkLabel` | text | text_changed, link_activated | current_link | ✓ | ✓ | gated |
 | `ListBox` | current_index, items | current_index_changed, item_activated | — | ✓ | ✓ | gated |
 | `LogView` | — | — | append_text, output, text | ✓ | ✓ | gated |
 | `MainWindow` | client_size, menu, size, title | — | build, child, children, layout, run | ✓ | ✓ | ✓ |
@@ -169,6 +171,8 @@ platform yet (walk's per-platform porting order).
 | `tests/logview_linux.rs` | — | ✓ | — | the portable half: idle wakeups drain the queue on the UI thread into the edit |
 | `tests/statusbar_windows.rs` | ✓ | — | — | parts and aligned texts through the native control (SB_ messages probed empirically), a click delivered as NM_CLICK with the part index |
 | `tests/statusbar_linux.rs` | — | ✓ | — | portable list contracts: containment, bounds-checked errors, visibility following the item count. Part rendering and clicks are a Windows-only stage limit |
+| `tests/linklabel_windows.rs` | ✓ | — | — | walk's markup round-trips through SysLink, the max-width cap wraps the measured height, a click arrives as NM_CLICK carrying index/id/URL |
+| `tests/linklabel_linux.rs` | — | ✓ | — | walk-style markup stored and read back exactly (the Pango conversion's parser is unit-tested in the backend); driving an activation is a Windows-only stage limit |
 
 The cross-backend scenario (one nested tree, the same visibility,
 enablement and event checks) lives in `tests/support/scenario.rs`

@@ -14,6 +14,7 @@ mod mainwindow;
 mod progressbar;
 mod radiobutton;
 mod listbox;
+mod linklabel;
 mod logview;
 mod slider;
 mod statusbar;
@@ -33,6 +34,7 @@ pub use radiobutton::RadioButton;
 pub use listbox::ListBox;
 pub use slider::Slider;
 pub use logview::{LogOutput, LogView};
+pub use linklabel::{LinkLabel, LinkLabelLink};
 pub use statusbar::{StatusBar, StatusBarItem, StatusBarItems};
 pub use textedit::TextEdit;
 

@@ -34,8 +34,9 @@ mod macos {
 
     use super::support::UiTestLock;
     use xui::{
-        msg_box, Application, BoxLayout, Container, CustomWidget, ImageView, Label, ListBox,
-        LogView, MainWindow, MsgBoxStyle, PushButton, Size, StatusBar, TextEdit, Widget,
+        msg_box, Application, BoxLayout, Container, CustomWidget, ImageView, Label, LinkLabel,
+        ListBox, LogView, MainWindow, MsgBoxStyle, PushButton, Size, StatusBar, TextEdit,
+        Widget,
     };
 
     const TITLE: &str = "xui ui test";
@@ -194,6 +195,10 @@ mod macos {
         assert!(
             LogView::new(&mw).is_err(),
             "LogView must stay gated on macOS"
+        );
+        assert!(
+            LinkLabel::new(&mw).is_err(),
+            "LinkLabel must stay gated on macOS"
         );
         assert!(
             msg_box("gate", "gate", MsgBoxStyle::OK).is_err(),
