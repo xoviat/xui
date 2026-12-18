@@ -405,6 +405,44 @@ impl LineEdit {
 
 options_accessors!(LineEdit);
 
+/// A multiline text edit declaration.
+pub struct TextEdit {
+    name: String,
+    text: String,
+    compact_height: bool,
+    read_only: bool,
+    options: WidgetOptions,
+}
+
+impl TextEdit {
+    /// Declares a multiline text edit with the given lookup name
+    /// and initial text.
+    pub fn new(name: impl Into<String>, text: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            text: text.into(),
+            compact_height: false,
+            read_only: false,
+            options: WidgetOptions::default(),
+        }
+    }
+
+    /// Sets compact height: the height follows the wrapped text
+    /// instead of filling the box.
+    pub fn compact_height(mut self, compact: bool) -> Self {
+        self.compact_height = compact;
+        self
+    }
+
+    /// Sets the read-only state.
+    pub fn read_only(mut self, read_only: bool) -> Self {
+        self.read_only = read_only;
+        self
+    }
+}
+
+options_accessors!(TextEdit);
+
 /// A check box declaration.
 pub struct CheckBox {
     name: String,
@@ -556,6 +594,7 @@ pub enum Child {
     Label(Label),
     PushButton(PushButton),
     LineEdit(LineEdit),
+    TextEdit(TextEdit),
     CheckBox(CheckBox),
     RadioButton(RadioButton),
     ProgressBar(ProgressBar),
@@ -581,6 +620,7 @@ child_from! {
     Label => Label,
     PushButton => PushButton,
     LineEdit => LineEdit,
+    TextEdit => TextEdit,
     CheckBox => CheckBox,
     RadioButton => RadioButton,
     ProgressBar => ProgressBar,
@@ -633,6 +673,16 @@ impl Child {
             Child::LineEdit(decl) => {
                 let runtime = LineEdit_runtime::new(parent)?;
                 runtime.set_text(&decl.text)?;
+                apply_options(&runtime, &decl.options, parent);
+                ctx.insert(&decl.name, runtime.core().clone())?;
+            }
+            Child::TextEdit(decl) => {
+                let runtime = TextEdit_runtime::new(parent)?;
+                runtime.set_text(&decl.text)?;
+                runtime.set_compact_height(decl.compact_height);
+                if decl.read_only {
+                    runtime.set_read_only(true)?;
+                }
                 apply_options(&runtime, &decl.options, parent);
                 ctx.insert(&decl.name, runtime.core().clone())?;
             }
@@ -777,6 +827,7 @@ lookup_accessors! {
     label => Label -> Label_runtime,
     push_button => PushButton -> PushButton_runtime,
     line_edit => LineEdit -> LineEdit_runtime,
+    text_edit => TextEdit -> TextEdit_runtime,
     check_box => CheckBox -> CheckBox_runtime,
     radio_button => RadioButton -> RadioButton_runtime,
     progress_bar => ProgressBar -> ProgressBar_runtime,
@@ -818,6 +869,12 @@ impl LineEdit_runtime {
     }
 }
 
+impl TextEdit_runtime {
+    pub(crate) fn from_core(core: Rc<Core>) -> Self {
+        TextEdit_runtime(core)
+    }
+}
+
 impl CheckBox_runtime {
     pub(crate) fn from_core(core: Rc<Core>) -> Self {
         CheckBox_runtime(core)
@@ -852,6 +909,7 @@ use crate::widgets::CustomWidget as CustomWidget_runtime;
 use crate::widgets::GroupBox as GroupBox_runtime;
 use crate::widgets::Label as Label_runtime;
 use crate::widgets::LineEdit as LineEdit_runtime;
+use crate::widgets::TextEdit as TextEdit_runtime;
 use crate::widgets::MainWindow as MainWindow_runtime;
 use crate::widgets::ProgressBar as ProgressBar_runtime;
 use crate::widgets::PushButton as PushButton_runtime;

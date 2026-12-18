@@ -583,6 +583,12 @@ pub(crate) fn invalidate(_id: NativeId) {
     // there is nothing to repaint yet.
 }
 
+pub(crate) fn height_for_width(_id: NativeId, _width: i32) -> i32 {
+    // TextEdit construction returns Unsupported on macOS, so no
+    // layout ever asks a text edit for its height.
+    0
+}
+
 // The canvas primitives complete the seam; a paint callback never
 // runs on macOS (CustomWidget is gated), so these are never
 // reached.

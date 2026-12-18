@@ -1,0 +1,106 @@
+//! A multiline text edit, port of walk's `TextEdit`.
+
+use std::rc::Rc;
+
+use crate::core::{Container, Core, Kind, Widget};
+use crate::error::Result;
+use crate::event::Event;
+use crate::layout::Orientation;
+use crate::sys;
+use crate::widgets::create_child;
+
+/// A multiline edit control (`ES_MULTILINE`/`ES_WANTRETURN` on
+/// Windows, a text view in a scrolled window on GTK), port of
+/// walk's `TextEdit`.
+///
+/// The event contract mirrors [`LineEdit`](crate::LineEdit): text
+/// changes are native-driven (`EN_CHANGE` / the GTK buffer), so
+/// both user edits and [`set_text`](TextEdit::set_text) announce
+/// exactly once.
+pub struct TextEdit(pub(crate) Rc<Core>);
+
+impl TextEdit {
+    /// Creates a multiline text edit as a child of `parent`.
+    pub fn new(parent: &dyn Container) -> Result<TextEdit> {
+        let core = create_child(Kind::TextEdit, parent.core(), Orientation::Horizontal)?;
+        parent.add_child(&core)?;
+        Ok(TextEdit(core))
+    }
+
+    /// Returns the text.
+    pub fn text(&self) -> String {
+        sys::get_text(self.0.id)
+    }
+
+    /// Replaces the text; raises [`text_changed`](TextEdit::text_changed)
+    /// exactly once when it differs (walk publishes from `SetText`
+    /// too: a multiline edit's `WM_SETTEXT` does not raise
+    /// `EN_CHANGE` on Windows).
+    pub fn set_text(&self, text: &str) -> Result<()> {
+        if self.text() == text {
+            return Ok(());
+        }
+        sys::set_text(self.0.id, text)?;
+        self.0.raise_text_changed();
+        // Compact height re-measures; walk does the same when the
+        // line count changes.
+        if self.0.compact_height.get() {
+            self.request_layout();
+        }
+        Ok(())
+    }
+
+    /// Appends to the text (and raises `text_changed` if anything
+    /// changed). walk positions the caret via `EM_REPLACESEL`;
+    /// xui's portable form does not manage the caret yet.
+    pub fn append_text(&self, text: &str) -> Result<()> {
+        let current = self.text();
+        if current.is_empty() {
+            return self.set_text(text);
+        }
+        self.set_text(&format!("{current}\r\n{text}"))
+    }
+
+    /// Returns whether the edit is read-only.
+    pub fn read_only(&self) -> bool {
+        sys::read_only(self.0.id)
+    }
+
+    /// Makes the edit read-only (walk's `SetReadOnly`).
+    pub fn set_read_only(&self, read_only: bool) -> Result<()> {
+        sys::set_read_only(self.0.id, read_only)
+    }
+
+    /// Returns whether the height follows the wrapped text instead
+    /// of filling the box (walk's `CompactHeight`). Only compact
+    /// edits carry a height-for-width function into the layout —
+    /// this is what activates the dormant hfw branches of the port.
+    pub fn compact_height(&self) -> bool {
+        self.0.compact_height.get()
+    }
+
+    /// Sets compact height; relayouts, since both the layout flags
+    /// and the height-for-width behavior change.
+    pub fn set_compact_height(&self, compact: bool) {
+        if self.0.compact_height.replace(compact) != compact {
+            self.request_layout();
+        }
+    }
+
+    /// The event raised when the text changes — by the user or by
+    /// [`set_text`](TextEdit::set_text).
+    pub fn text_changed(&self) -> Event {
+        self.0.text_changed.clone()
+    }
+
+    /// Convenience for [`TextEdit::text_changed`].
+    pub fn on_text_changed<F: Fn() + 'static>(&self, handler: F) {
+        self.0.text_changed.attach(handler);
+    }
+}
+
+impl Widget for TextEdit {
+    fn core(&self) -> &Rc<Core> {
+        &self.0
+    }
+}

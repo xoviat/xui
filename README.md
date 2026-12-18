@@ -16,7 +16,8 @@ that forms look and behave the same everywhere.
 Three backends work end to end on CI (Windows, Linux, macOS):
 
 - **Widgets**: `MainWindow`, `Composite`, `Label`, `PushButton`,
-  `LineEdit`, `CheckBox`, `RadioButton` (with walk's group
+  `LineEdit`, `TextEdit` (multiline, with compact height-for-width
+  sizing), `CheckBox`, `RadioButton` (with walk's group
   semantics), `ProgressBar`, `Slider` (horizontal and vertical),
   `GroupBox` — see the [support matrix](#support-matrix) for
   properties, events and the macOS gate.
@@ -89,6 +90,7 @@ alignment) and stretch factors.
 | `Label` | text, alignment, always_consume_space | `text_changed` | ✓ | ✓ | ✓ |
 | `PushButton` | text | `clicked` | ✓ | ✓ | ✓ |
 | `LineEdit` | text, read_only | `text_changed` | ✓ | ✓ | gated |
+| `TextEdit` | text, read_only, compact_height, append_text | `text_changed` | ✓ | ✓ | gated |
 | `CheckBox` | text, checked | `checked_changed`, `clicked` | ✓ | ✓ | gated |
 | `RadioButton` | text, checked, group | `checked_changed`, `clicked` | ✓ | ✓ | gated |
 | `ProgressBar` | value, range | — | ✓ | ✓ | gated |
@@ -109,6 +111,8 @@ platform yet (walk's per-platform porting order).
 | `tests/ui_macos.rs` | — | — | ✓ | initial text and bounds only; the cross-backend scenario needs `LineEdit`, which is still gated — stage limit. Asserts the `CustomWidget` gate still holds |
 | `tests/declarative_windows.rs` | ✓ | — | — | the declarative layer natively: rollback after a failed build, typed lookup errors, every common option (visible/enabled/min/max/alignment/stretch), range/value properties, events attached after build |
 | `tests/declarative_linux.rs` | — | ✓ | — | the declarative layer portably: rollback, typed lookup, visible/enabled, range/value, the post-build text event. Bounds-dependent options are covered by the Windows row; the declarative test does not run on macOS (stage limit) |
+| `tests/textedit_windows.rs` | ✓ | — | — | multiline `EN_CHANGE` (the programmatic drive runs on the UI thread: `WM_SETTEXT` raises no `EN_CHANGE` for multiline edits), the `ES_READONLY` style, `WM_GETDLGCODE` wanting Enter, and compact height growing through the height-for-width path |
+| `tests/textedit_linux.rs` | — | ✓ | — | the portable TextEdit contracts: exactly-once text events for set and append, read-only and compact-height round trips. The hfw growth is covered by the Windows row |
 
 The cross-backend scenario (one nested tree, the same visibility,
 enablement and event checks) lives in `tests/support/scenario.rs`

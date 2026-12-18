@@ -26,6 +26,7 @@ pub enum Kind {
     CheckBox,
     RadioButton,
     LineEdit,
+    TextEdit,
     ProgressBar,
     Slider,
     CustomWidget,
@@ -114,6 +115,10 @@ pub struct Core {
     /// Whether resizing triggers a repaint (walk's
     /// `InvalidatesOnResize`).
     pub(crate) invalidates_on_resize: Cell<bool>,
+    /// Whether a TextEdit sizes its height from the wrapped text
+    /// (walk's `CompactHeight`); only it carries a height-for-
+    /// width function into the layout.
+    pub(crate) compact_height: Cell<bool>,
 }
 
 impl Core {
@@ -139,6 +144,7 @@ impl Core {
             paint: RefCell::new(None),
             paint_mode: Cell::new(crate::canvas::PaintMode::Normal),
             invalidates_on_resize: Cell::new(false),
+            compact_height: Cell::new(false),
         })
     }
 
@@ -209,6 +215,7 @@ impl Core {
             paint: RefCell::new(None),
             paint_mode: Cell::new(crate::canvas::PaintMode::Normal),
             invalidates_on_resize: Cell::new(false),
+            compact_height: Cell::new(false),
         }
     }
 }

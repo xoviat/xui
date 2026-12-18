@@ -46,6 +46,11 @@ thread_local! {
     /// Windows uses the HWND itself.
     static NEXT_ID: Cell<NativeId> = const { Cell::new(1) };
 
+    /// Text edit id (its scrolled window, the layout child) → the
+    /// text view inside: the view carries the text, the scrolled
+    /// window is what the layout places.
+    static TEXT_VIEWS: RefCell<HashMap<NativeId, gtk4::TextView>> = RefCell::new(HashMap::new());
+
     /// The message loop, while `run_message_loop` is active.
     static MAIN_LOOP: RefCell<Option<glib::MainLoop>> = const { RefCell::new(None) };
 
@@ -164,6 +169,31 @@ pub(crate) fn create_widget(
                 }
             });
             (entry.upcast(), None, None)
+        }
+        Kind::TextEdit => {
+            let scrolled = gtk4::ScrolledWindow::new();
+            let view = gtk4::TextView::new();
+            scrolled.set_child(Some(&view));
+            // The buffer's changed signal plays EN_CHANGE: swallowed
+            // during a programmatic set (SETTING_TEXT) and published
+            // once by set_text — directly for user edits.
+            let buffer = view.buffer();
+            let _ = buffer.connect_changed(move |_| {
+                if SETTING_TEXT.with(|setting| setting.borrow().contains(&id)) {
+                    return;
+                }
+                if let Some(core) = lookup(id) {
+                    core.raise_text_changed();
+                    // A compact edit re-measures after every change
+                    // — its height follows the wrapped text (walk's
+                    // EN_CHANGE handler).
+                    if core.compact_height.get() {
+                        crate::layout::request_layout(&core);
+                    }
+                }
+            });
+            TEXT_VIEWS.with(|views| views.borrow_mut().insert(id, view));
+            (scrolled.upcast(), None, None)
         }
         Kind::ProgressBar => (gtk4::ProgressBar::new().upcast(), None, None),
         Kind::Slider => {
@@ -421,6 +451,10 @@ pub(crate) fn set_checked(id: NativeId, value: bool) {
 }
 
 pub(crate) fn set_read_only(id: NativeId, read_only: bool) -> Result<()> {
+    if let Some(view) = TEXT_VIEWS.with(|views| views.borrow().get(&id).cloned()) {
+        view.set_editable(!read_only);
+        return Ok(());
+    }
     let widget = widget(id)?;
     let entry = widget
         .downcast::<gtk4::Entry>()
@@ -430,6 +464,9 @@ pub(crate) fn set_read_only(id: NativeId, read_only: bool) -> Result<()> {
 }
 
 pub(crate) fn read_only(id: NativeId) -> bool {
+    if let Some(view) = TEXT_VIEWS.with(|views| views.borrow().get(&id).cloned()) {
+        return !view.is_editable();
+    }
     widget(id)
         .ok()
         .and_then(|widget| widget.downcast::<gtk4::Entry>().ok())
@@ -440,6 +477,15 @@ pub(crate) fn invalidate(id: NativeId) {
     if let Ok(widget) = widget(id) {
         widget.queue_draw();
     }
+}
+
+/// walk's `textEditLayoutItem.HeightForWidth`: the height the text
+/// needs at `width` — the view wrapped at that width plus the
+/// scrolled window's chrome, which GTK reports through measure.
+pub(crate) fn height_for_width(id: NativeId, width: i32) -> i32 {
+    widget(id)
+        .map(|widget| widget.measure(gtk4::Orientation::Vertical, width).1)
+        .unwrap_or(0)
 }
 
 /// Runs `f` with the cairo context a draw callback handed us: the
@@ -691,6 +737,22 @@ pub(crate) fn value(id: NativeId) -> i32 {
 
 pub(crate) fn set_text(id: NativeId, text: &str) -> Result<()> {
     let widget = widget(id)?;
+    // A text edit: its view lives inside the scrolled window that
+    // carries the id.
+    if let Some(view) = TEXT_VIEWS.with(|views| views.borrow().get(&id).cloned()) {
+        let buffer = view.buffer();
+        let start = buffer.start_iter();
+        let end = buffer.end_iter();
+        if buffer.text(&start, &end, true) == text {
+            return Ok(());
+        }
+        SETTING_TEXT.with(|setting| setting.borrow_mut().insert(id));
+        buffer.set_text(text);
+        SETTING_TEXT.with(|setting| setting.borrow_mut().remove(&id));
+        // The portable set_text publishes (walk's SetText does the
+        // same); the swallowed buffer signal would double it.
+        return Ok(());
+    }
     if let Ok(label) = widget.clone().downcast::<Label>() {
         label.set_text(text);
         Ok(())
@@ -754,6 +816,13 @@ pub(crate) fn get_text(id: NativeId) -> String {
         })
     {
         return frame.label().map(|label| label.to_string()).unwrap_or_default();
+    }
+
+    if let Some(view) = TEXT_VIEWS.with(|views| views.borrow().get(&id).cloned()) {
+        let buffer = view.buffer();
+        let start = buffer.start_iter();
+        let end = buffer.end_iter();
+        return buffer.text(&start, &end, true).to_string();
     }
 
     let Ok(widget) = widget(id) else {
@@ -857,6 +926,24 @@ pub(crate) fn measure(core: &Core) -> Measure {
         return Measure {
             min: Size::new(50, 50),
             ideal: Size::new(100, 100),
+        };
+    }
+    if core.kind == Kind::TextEdit {
+        if let Ok(widget) = widget(core.id) {
+            widget.set_size_request(-1, -1);
+        }
+        return if core.compact_height.get() {
+            // walk: min and ideal are the height of the text
+            // wrapped at 100 1/96" units wide (GTK reports DPI 96).
+            let size = Size::new(100, height_for_width(core.id, 100));
+            Measure { min: size, ideal: size }
+        } else {
+            // walk's non-compact minimum (20x12 dialog units,
+            // approximated at GTK's DPI 96) and 100x100 ideal.
+            Measure {
+                min: Size::new(40, 24),
+                ideal: Size::new(100, 100),
+            }
         };
     }
     let Ok(widget) = widget(core.id) else {

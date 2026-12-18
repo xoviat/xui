@@ -12,7 +12,8 @@ use windows::Win32::Graphics::Gdi::{
     BeginPaint, BitBlt, COLOR_WINDOW, COLOR_WINDOWTEXT, CreateCompatibleBitmap,
     CreateCompatibleDC, CreateFontIndirectW, CreatePen, CreateSolidBrush, DEFAULT_GUI_FONT,
     DeleteDC, DeleteObject, DrawTextW, DT_BOTTOM, DT_CENTER, DT_LEFT, DT_NOPREFIX, DT_RIGHT,
-    DT_SINGLELINE, DT_TOP, DT_VCENTER, EndPaint, FillRect, GetDC,
+    DT_SINGLELINE, DT_TOP, DT_VCENTER, DT_CALCRECT, DT_EDITCONTROL, DT_WORDBREAK,
+    EndPaint, FillRect, GetDC,
     GetStockObject, GetTextExtentPoint32W, GetTextMetricsW, GetSysColor, HBRUSH, HDC, HFONT,
     HGDIOBJ, InvalidateRect, LineTo, LOGFONTW, MoveToEx, PAINTSTRUCT, PS_SOLID,
     ReleaseDC, SelectObject, SetBkMode, SetBrushOrgEx, SetTextColor, SetViewportOrgEx, SRCCOPY,
@@ -28,7 +29,7 @@ use windows::Win32::UI::Controls::{
     TBS_TOOLTIPS, TBS_VERT,
 };
 use windows::Win32::UI::HiDpi::{AdjustWindowRectExForDpi, GetDpiForSystem, GetDpiForWindow};
-use windows::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, GetFocus, IsWindowEnabled, SetFocus};
+use windows::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, GetFocus, IsWindowEnabled, SetFocus, VK_RETURN};
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{BOOL, PCWSTR, w};
 
@@ -234,6 +235,15 @@ fn route_command(core: &Rc<Core>, code: u16) {
             core.raise_clicked();
         }
         Kind::LineEdit if code == EN_CHANGE as u16 => core.raise_text_changed(),
+        Kind::TextEdit if code == EN_CHANGE as u16 => {
+            // walk's TextEdit.WndProc: the change is announced and
+            // a compact edit re-measures — its height follows the
+            // wrapped text.
+            core.raise_text_changed();
+            if core.compact_height.get() {
+                crate::layout::request_layout(core);
+            }
+        }
         Kind::RadioButton if code == BN_CLICKED as u16 => {
             // The group dance and the click, as walk's
             // RadioButton.WndProc + Button.WndProc do.
@@ -256,6 +266,18 @@ fn route_scroll(core: &Core, code: u16) {
 }
 
 fn dispatch(core: &Rc<Core>, msg: u32, wp: usize, lp: isize) -> Option<isize> {
+    if msg == WM_GETDLGCODE && core.kind == Kind::TextEdit {
+        // walk's TextEdit.WndProc: the multiline edit wants Enter
+        // (it inserts a newline) plus selection and navigation
+        // keys, so IsDialogMessage does not turn Enter into a
+        // default-button click.
+        return Some(if wp == VK_RETURN.0 as usize {
+            DLGC_WANTALLKEYS as isize
+        } else {
+            (DLGC_HASSETSEL | DLGC_WANTARROWS | DLGC_WANTCHARS) as isize
+        });
+    }
+
     if msg == WM_CTLCOLORSTATIC {
         // Static controls ask their parent for colors: draw the text
         // transparently over the parent background, like walk does.
@@ -417,6 +439,14 @@ pub(crate) fn create_widget(
                 w!("EDIT"),
                 WINDOW_STYLE(
                     WS_CHILD.0 | WS_VISIBLE.0 | WS_TABSTOP.0 | ES_AUTOHSCROLL as u32,
+                ),
+                WS_EX_CLIENTEDGE,
+            ),
+            Kind::TextEdit => (
+                w!("EDIT"),
+                WINDOW_STYLE(
+                    WS_CHILD.0 | WS_VISIBLE.0 | WS_TABSTOP.0 | ES_MULTILINE as u32
+                        | ES_WANTRETURN as u32,
                 ),
                 WS_EX_CLIENTEDGE,
             ),
@@ -838,6 +868,43 @@ pub(crate) fn canvas_draw_text(
     }
 }
 
+/// walk's `textEditLayoutItem.HeightForWidth`: the outer height
+/// the text needs when wrapped at `width` pixels — the wrapped
+/// text (measured with `DT_CALCRECT | DT_WORDBREAK` on the edit's
+/// own font), plus the edit's chrome, floored at walk's non-compact
+/// minimum.
+pub(crate) fn height_for_width(id: NativeId, width: i32) -> i32 {
+    unsafe {
+        let hwnd = HWND(id as _);
+        let mut outer = RECT::default();
+        let _ = GetWindowRect(hwnd, &mut outer);
+        let mut client = RECT::default();
+        let _ = GetClientRect(hwnd, &mut client);
+        let chrome = Size::new(
+            (outer.right - outer.left) - (client.right - client.left),
+            (outer.bottom - outer.top) - (client.bottom - client.top),
+        );
+
+        let hdc = GetDC(Some(hwnd));
+        let old = SelectObject(hdc, control_font(hwnd));
+        let text = get_text(id);
+        let mut utf16: Vec<u16> = text.encode_utf16().collect();
+        let mut rect = RECT {
+            left: 0,
+            top: 0,
+            right: (width - chrome.width).max(1),
+            bottom: 0,
+        };
+        let flags = DT_CALCRECT | DT_WORDBREAK | DT_NOPREFIX | DT_EDITCONTROL;
+        DrawTextW(hdc, &mut utf16, &mut rect, flags);
+        SelectObject(hdc, old);
+        ReleaseDC(Some(hwnd), hdc);
+
+        let text_height = rect.bottom - rect.top;
+        (text_height + chrome.height).max(dialog_base_units_to_pixels(id, Size::new(20, 12)).height)
+    }
+}
+
 pub(crate) fn radio_group(id: NativeId, previous: Option<NativeId>) {
     // The first button of a group carries WS_GROUP, which delimits
     // the group range for the BUTTON control (walk's
@@ -1079,6 +1146,21 @@ pub(crate) fn measure(core: &Core) -> Measure {
         Kind::Slider => {
             let size = unsafe { dialog_base_units_to_pixels(core.id, Size::new(15, 15)) };
             Measure { min: size, ideal: size }
+        }
+        Kind::TextEdit => {
+            let dpi = dpi(core.id);
+            if core.compact_height.get() {
+                // walk: min and ideal are the height of the text
+                // wrapped at 100 1/96" units wide.
+                let width = int_from_96dpi(100, dpi);
+                let size = Size::new(width, height_for_width(core.id, width));
+                Measure { min: size, ideal: size }
+            } else {
+                Measure {
+                    min: unsafe { dialog_base_units_to_pixels(core.id, Size::new(20, 12)) },
+                    ideal: size_from_96dpi(Size::new(100, 100), dpi),
+                }
+            }
         }
         Kind::CustomWidget => {
             // walk's greedyLayoutItem: min 50x50, ideal 100x100 in

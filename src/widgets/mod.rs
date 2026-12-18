@@ -13,6 +13,7 @@ mod mainwindow;
 mod progressbar;
 mod radiobutton;
 mod slider;
+mod textedit;
 
 pub use button::PushButton;
 pub use checkbox::CheckBox;
@@ -25,6 +26,7 @@ pub use mainwindow::MainWindow;
 pub use progressbar::ProgressBar;
 pub use radiobutton::RadioButton;
 pub use slider::Slider;
+pub use textedit::TextEdit;
 
 // Called by the backends when a radio button is clicked. Only the
 // backends that can have radio buttons need it; they are gated on

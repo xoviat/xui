@@ -421,6 +421,13 @@ fn build_items(container: &Rc<Core>, layout: &Rc<BoxLayout>, ctx: &mut LayoutCtx
         let min = item_min_effective(&child, ctx);
         let geometry = *child.geometry.borrow();
         let stretch = layout.stretch_factor_for_id(child.id);
+        // Compact TextEdits size their height from the wrapped text
+        // (walk's textEditLayoutItem.HeightForWidth); the dormant
+        // hfw branches below activate for them.
+        let hfw = (child.kind == Kind::TextEdit && child.compact_height.get()).then(|| {
+            let id = child.id;
+            Rc::new(move |width: i32| sys::height_for_width(id, width)) as Rc<dyn Fn(i32) -> i32>
+        });
         items.push(BoxItem {
             core: child,
             min,
@@ -430,7 +437,7 @@ fn build_items(container: &Rc<Core>, layout: &Rc<BoxLayout>, ctx: &mut LayoutCtx
             stretch,
             alignment: geometry.alignment,
             is_spacer: false,
-            hfw: None,
+            hfw,
         });
     }
     items
@@ -600,6 +607,20 @@ fn leaf_layout_flags(core: &Core) -> LayoutFlags {
         // limit of 32767 is greedy.
         Kind::LineEdit => {
             LayoutFlags::SHRINKABLE_HORZ | LayoutFlags::GROWABLE_HORZ | LayoutFlags::GREEDY_HORZ
+        }
+        // walk's textEditLayoutItem: shrinkable/growable/greedy
+        // horizontally; vertically greedy too — unless compact
+        // height, where the height follows the wrapped text (the
+        // hfw path in build_items).
+        Kind::TextEdit => {
+            let mut flags =
+                LayoutFlags::SHRINKABLE_HORZ | LayoutFlags::GROWABLE_HORZ | LayoutFlags::GREEDY_HORZ;
+            if !core.compact_height.get() {
+                flags |= LayoutFlags::SHRINKABLE_VERT
+                    | LayoutFlags::GROWABLE_VERT
+                    | LayoutFlags::GREEDY_VERT;
+            }
+            flags
         }
         Kind::ProgressBar => {
             LayoutFlags::SHRINKABLE_HORZ | LayoutFlags::GROWABLE_HORZ | LayoutFlags::GREEDY_HORZ
