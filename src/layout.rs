@@ -774,7 +774,16 @@ fn leaf_layout_flags(core: &Core) -> LayoutFlags {
             | LayoutFlags::GROWABLE_VERT
             | LayoutFlags::GREEDY_HORZ
             | LayoutFlags::GREEDY_VERT,
-        Kind::ToolBar => LayoutFlags::NONE,
+        // walk's toolbar item: zero flags horizontally (its
+        // FIXME-flagged box behavior), and the vertical set for
+        // stacked bars.
+        Kind::ToolBar => {
+            if core.orientation.get() == Orientation::Vertical {
+                LayoutFlags::SHRINKABLE_VERT | LayoutFlags::GROWABLE_VERT | LayoutFlags::GREEDY_VERT
+            } else {
+                LayoutFlags::NONE
+            }
+        }
     }
 }
 

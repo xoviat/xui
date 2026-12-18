@@ -30,8 +30,8 @@ use windows::Win32::UI::Controls::{
     PBM_SETPOS, PBM_SETRANGE32, SBARS_SIZEGRIP, SBARS_TOOLTIPS, SB_SETPARTS, SB_SETTEXT,
     SB_SETTIPTEXTW, TB_AUTOSIZE, TB_ADDBUTTONSW, TB_BUTTONSTRUCTSIZE, TB_DELETEBUTTON,
     TB_ENDTRACK, TB_GETBUTTONSIZE, TB_BUTTONCOUNT, TB_THUMBPOSITION,
-    TBSTATE_ENABLED, BTNS_AUTOSIZE, BTNS_SHOWTEXT, BTNS_SEP, TBSTYLE_LIST, TBSTYLE_FLAT,
-    TBSTYLE_TOOLTIPS, TBSTYLE_WRAPABLE, CCS_NODIVIDER, TCN_SELCHANGE, TCIF_TEXT, TBBUTTON,
+    TBSTATE_ENABLED, BTNS_AUTOSIZE, TB_GETIDEALSIZE, BTNS_SHOWTEXT, BTNS_SEP, TBSTYLE_LIST, TBSTYLE_FLAT,
+    TBSTYLE_TOOLTIPS, TBSTYLE_WRAPABLE, CCS_NODIVIDER, CCS_NORESIZE, CCS_VERT, TCN_SELCHANGE, TCIF_TEXT, TBBUTTON,
     TCITEMW, TBM_GETRANGEMAX, TBM_GETRANGEMIN, TBM_SETPOS, TBM_SETRANGEMAX, TBM_SETRANGEMIN,
     TBS_TOOLTIPS, TBS_VERT, TCM_ADJUSTRECT, TCM_GETCURSEL, TCM_GETITEMCOUNT,
     TCM_INSERTITEMW, TCM_SETCURSEL, ICC_UPDOWN_CLASS, NMUPDOWN, UDM_SETBUDDY,
@@ -825,17 +825,33 @@ pub(crate) fn create_widget(
             // walk's toolbar: the common control, flat with list
             // style so the button text sits beside its (absent)
             // icon.
+            // walk's toolbar styles: vertical bars sit in
+            // CCS_VERT|CCS_NORESIZE without the list style
+            // (ImageAboveText), horizontal ones wrap with text
+            // beside the (absent) icon.
             Kind::ToolBar => (
                 w!("ToolbarWindow32"),
-                WINDOW_STYLE(
-                    WS_CHILD.0
-                        | WS_VISIBLE.0
-                        | CCS_NODIVIDER as u32
-                        | TBSTYLE_FLAT
-                        | TBSTYLE_TOOLTIPS
-                        | TBSTYLE_LIST
-                        | TBSTYLE_WRAPABLE,
-                ),
+                if orientation == Orientation::Vertical {
+                    WINDOW_STYLE(
+                        WS_CHILD.0
+                            | WS_VISIBLE.0
+                            | CCS_NODIVIDER as u32
+                            | TBSTYLE_FLAT
+                            | TBSTYLE_TOOLTIPS
+                            | CCS_VERT as u32
+                            | CCS_NORESIZE as u32,
+                    )
+                } else {
+                    WINDOW_STYLE(
+                        WS_CHILD.0
+                            | WS_VISIBLE.0
+                            | CCS_NODIVIDER as u32
+                            | TBSTYLE_FLAT
+                            | TBSTYLE_TOOLTIPS
+                            | TBSTYLE_LIST
+                            | TBSTYLE_WRAPABLE,
+                    )
+                },
                 Default::default(),
             ),
             // A group box is a container in our own class — so child
@@ -2842,16 +2858,33 @@ pub(crate) fn measure(core: &Core) -> Measure {
         }
         // walk's toolbar layout item: one button's size from
         // TB_GETBUTTONSIZE (ideal width = one button, height the
-        // row); flags are zero for the horizontal case.
+        // row); vertical bars ask TB_GETIDEALSIZE for the stack
+        // (walk passes TRUE there), and flags are set per
+        // orientation in layout.rs.
         Kind::ToolBar => {
             let hwnd = HWND(core.id as _);
-            let packed = unsafe { SendMessageW(hwnd, TB_GETBUTTONSIZE, None, None) }.0 as u32;
-            let width = (packed & 0xffff) as i32;
-            let height = ((packed >> 16) & 0xffff) as i32;
-            let (width, height) = if height > 0 {
-                (width, height)
+            let (width, height) = if core.orientation.get() == Orientation::Vertical {
+                let mut size = SIZE::default();
+                let ok = unsafe {
+                    SendMessageW(
+                        hwnd,
+                        TB_GETIDEALSIZE,
+                        Some(WPARAM(1)),
+                        Some(LPARAM(&mut size as *mut SIZE as isize)),
+                    )
+                }
+                .0 != 0;
+                if ok && size.cy > 0 {
+                    // walk's defaultButtonWidth for vertical bars.
+                    (size.cx.max(100), size.cy)
+                } else {
+                    (100, 24)
+                }
             } else {
-                (0, 24)
+                let packed = unsafe { SendMessageW(hwnd, TB_GETBUTTONSIZE, None, None) }.0 as u32;
+                let width = (packed & 0xffff) as i32;
+                let height = ((packed >> 16) & 0xffff) as i32;
+                if height > 0 { (width, height) } else { (0, 24) }
             };
             Measure {
                 min: Size::new(0, height),

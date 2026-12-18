@@ -29,8 +29,9 @@ Three backends work end to end on CI (Windows, Linux, macOS):
   `ListBox` (string items, selection and activation), `ImageView`
   (six modes, file images, background color), `StatusBar` (items,
   tooltips, clicks), `TabWidget`/`TabPage` (pages, switching),
-  `ToolBar` (buttons sharing the menu's actions), file drops on
-  the main window (`on_drop_files`), `GroupBox` — see the [support matrix](#support-matrix) for
+  `ToolBar` (buttons sharing the menu's actions, horizontal and
+  vertical), file drops on the main window (`on_drop_files`),
+  `GroupBox` — see the [support matrix](#support-matrix) for
   properties, events and the macOS gate.
 - **Canvas drawing**: fills and strokes, ellipses (solid and
   cross-hatched), lines plain and styled with width and dash,
@@ -158,7 +159,7 @@ alignment) and stretch factors.
 | `TabPage` | — | — | — | ✓ | ✓ | gated |
 | `TabWidget` | current_index | current_page_changed | add_page, page, page_count | ✓ | ✓ | gated |
 | `TextEdit` | compact_height, read_only, text | text_changed | append_text | ✓ | ✓ | gated |
-| `ToolBar` | — | — | add_action, add_separator, item_count | ✓ | ✓ | gated |
+| `ToolBar` | — | — | add_action, add_separator, item_count, with_orientation | ✓ | ✓ | gated |
 | `VSpacer` | — | — | — | ✓ | ✓ | gated |
 <!-- apidump:end -->
 
@@ -202,6 +203,8 @@ platform yet (walk's per-platform porting order).
 | `tests/numberedit_linux.rs` | — | ✓ | — | the portable contracts through the native spin button: exactly-once events, range clamping, increment |
 | `tests/gridlayout_windows.rs` | ✓ | — | — | walk's flow placement, same-row/same-column cell origins, span anchors, and the spacer's greedy push verified from real bounds |
 | `tests/gridlayout_linux.rs` | — | ✓ | — | portable contracts: flow cells, range bookkeeping, foreign-child and zero-span errors, re-placement. Geometry is a Windows-only stage limit |
+| `tests/multiplepages_windows.rs` | ✓ | — | — | the multiplepages pieces: vertical toolbar styles (CCS_VERT) with its buttons, and remove_child taking a page out of the container until its native window dies |
+| `tests/multiplepages_linux.rs` | — | ✓ | — | portable contracts: page container bookkeeping through remove + re-create, vertical toolbar action list. Native styles are a Windows-only stage limit |
 
 The cross-backend scenario (one nested tree, the same visibility,
 enablement and event checks) lives in `tests/support/scenario.rs`

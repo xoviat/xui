@@ -23,9 +23,20 @@ use crate::widgets::create_child;
 pub struct ToolBar(pub(crate) Rc<Core>);
 
 impl ToolBar {
-    /// Creates an empty toolbar as a child of `parent`.
+    /// Creates an empty horizontal toolbar as a child of `parent`
+    /// (walk's `NewToolBar`).
     pub fn new(parent: &dyn Container) -> Result<ToolBar> {
-        let core = create_child(Kind::ToolBar, parent.core(), Orientation::Horizontal)?;
+        Self::with_orientation(parent, Orientation::Horizontal)
+    }
+
+    /// Creates a toolbar with walk's `NewToolBarWithOrientation`:
+    /// vertical bars stack their buttons (walk's `NewVerticalToolBar`,
+    /// used for the page navigation of the multiplepages example).
+    pub fn with_orientation(
+        parent: &dyn Container,
+        orientation: Orientation,
+    ) -> Result<ToolBar> {
+        let core = create_child(Kind::ToolBar, parent.core(), orientation)?;
         parent.add_child(&core)?;
         Ok(ToolBar(core))
     }

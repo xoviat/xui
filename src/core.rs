@@ -710,6 +710,20 @@ pub trait Container: Widget {
         self.core().layout.borrow().clone()
     }
 
+    /// Removes a child from this container (walk's
+    /// `Children().Remove` — used when walk re-parents or disposes
+    /// pages): the child's native resources are released when the
+    /// caller drops its handle.
+    fn remove_child(&self, child: &dyn Widget) {
+        let child_core = child.core();
+        self.core()
+            .children
+            .borrow_mut()
+            .retain(|core| !Rc::ptr_eq(core, child_core));
+        *child_core.parent.borrow_mut() = Weak::new();
+        self.request_layout();
+    }
+
     /// Returns the child widgets, in creation order.
     fn children(&self) -> Vec<Rc<Core>> {
         self.core().children.borrow().clone()
