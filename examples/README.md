@@ -34,8 +34,8 @@ Status of every walk example:
 | `imageview` | blocked | `ImageView`, images |
 | `imageviewer` | blocked | `ImageView`, `TabWidget`, images |
 | `linklabel` | blocked | `LinkLabel` |
-| `listbox` | blocked | `ListBox` |
-| `listbox_ownerdrawing` | blocked | `ListBox`, owner drawing |
+| `listbox` | **ported** (`listbox.rs`) | — (adapted: a horizontal box instead of `HSplitter`, a plain name/value vector instead of `EnvModel`) |
+| `listbox_ownerdrawing` | blocked | owner drawing (the plain `ListBox` exists) |
 | `logview` | blocked | layout-context APIs (internal to walk) |
 | `mdi` | blocked | MDI windows, `StatusBar` |
 | `multiplepages` | blocked | `ToolBar` |

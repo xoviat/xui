@@ -56,6 +56,12 @@
 //!
 //! [walk]: https://github.com/lpintes/walk
 
+// `image` is the Rust equivalent of Go's builtin package that
+// walk's ImageView decodes through; it is a library dependency
+// ahead of its first use (the ImageView port), so the lint is
+// noted here rather than the dependency being removed.
+#![allow(unused_crate_dependencies)]
+
 mod application;
 mod accessibility;
 mod canvas;
@@ -89,6 +95,6 @@ pub use dialog::{
 };
 pub use menu::{Action, Menu, MenuBar, MenuNode};
 pub use widgets::{
-    CheckBox, Composite, CustomWidget, GroupBox, Label, LineEdit, MainWindow, ProgressBar,
-    PushButton, RadioButton, Slider, TextEdit,
+    CheckBox, Composite, CustomWidget, GroupBox, Label, LineEdit, ListBox, MainWindow,
+    ProgressBar, PushButton, RadioButton, Slider, TextEdit,
 };

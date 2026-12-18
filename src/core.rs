@@ -28,6 +28,7 @@ pub enum Kind {
     RadioButton,
     LineEdit,
     TextEdit,
+    ListBox,
     ProgressBar,
     Slider,
     CustomWidget,
@@ -126,6 +127,12 @@ pub struct Core {
     pub(crate) accessible_name: RefCell<String>,
     pub(crate) accessible_role: Cell<Option<AccRole>>,
     pub(crate) accessible_state: Cell<AccState>,
+    /// The list box selection changed (walk's ListBox
+    /// `CurrentIndexChanged`).
+    pub(crate) current_index_changed: Event,
+    /// A list box item was activated by the user (walk's
+    /// `ItemActivated` / `LBN_DBLCLK`).
+    pub(crate) item_activated: Event,
 }
 
 impl Core {
@@ -155,6 +162,8 @@ impl Core {
             accessible_name: RefCell::new(String::new()),
             accessible_role: Cell::new(None),
             accessible_state: Cell::new(AccState::NORMAL),
+            current_index_changed: Event::new(),
+            item_activated: Event::new(),
         })
     }
 
@@ -179,6 +188,17 @@ impl Core {
 
     pub(crate) fn raise_value_changed(&self) {
         self.value_changed.publish();
+    }
+
+    pub(crate) fn raise_current_index_changed(&self) {
+        self.current_index_changed.publish();
+    }
+
+    /// Only the backends with list boxes (Windows, Linux) raise
+    /// this one; macOS gates ListBox.
+    #[cfg(any(target_os = "windows", target_os = "linux"))]
+    pub(crate) fn raise_item_activated(&self) {
+        self.item_activated.publish();
     }
 
     /// Runs a CustomWidget's paint callback with `canvas` over
@@ -229,6 +249,8 @@ impl Core {
             accessible_name: RefCell::new(String::new()),
             accessible_role: Cell::new(None),
             accessible_state: Cell::new(AccState::NORMAL),
+            current_index_changed: Event::new(),
+            item_activated: Event::new(),
         }
     }
 }

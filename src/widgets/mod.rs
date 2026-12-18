@@ -12,6 +12,7 @@ mod lineedit;
 mod mainwindow;
 mod progressbar;
 mod radiobutton;
+mod listbox;
 mod slider;
 mod textedit;
 
@@ -25,6 +26,7 @@ pub use lineedit::LineEdit;
 pub use mainwindow::MainWindow;
 pub use progressbar::ProgressBar;
 pub use radiobutton::RadioButton;
+pub use listbox::ListBox;
 pub use slider::Slider;
 pub use textedit::TextEdit;
 

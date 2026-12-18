@@ -59,6 +59,15 @@ thread_local! {
     /// container, so a rebuild can find the content again.
     static MENU_BOXES: RefCell<HashMap<NativeId, gtk4::Box>> = RefCell::new(HashMap::new());
 
+    /// Ids whose selection `set_items`/`set_current_index` is
+    /// changing right now: the native signals are swallowed and
+    /// the portable side publishes exactly once (same pattern as
+    /// SETTING_TEXT).
+    static SETTING_SELECTION: RefCell<HashSet<NativeId>> = RefCell::new(HashSet::new());
+
+    /// List box id (its scrolled window) → the list inside.
+    static LIST_BOXES: RefCell<HashMap<NativeId, gtk4::ListBox>> = RefCell::new(HashMap::new());
+
     /// The message loop, while `run_message_loop` is active.
     static MAIN_LOOP: RefCell<Option<glib::MainLoop>> = const { RefCell::new(None) };
 
@@ -169,7 +178,10 @@ pub(crate) fn create_widget(
             // programmatic set it is swallowed (see SETTING_TEXT)
             // and set_text publishes the change itself.
             let _ = entry.connect_changed(move |_| {
-                if SETTING_TEXT.with(|setting| setting.borrow().contains(&id)) {
+                if SETTING_TEXT
+                    .try_with(|setting| setting.borrow().contains(&id))
+                    .unwrap_or(false)
+                {
                     return;
                 }
                 if let Some(core) = lookup(id) {
@@ -187,7 +199,10 @@ pub(crate) fn create_widget(
             // once by set_text — directly for user edits.
             let buffer = view.buffer();
             let _ = buffer.connect_changed(move |_| {
-                if SETTING_TEXT.with(|setting| setting.borrow().contains(&id)) {
+                if SETTING_TEXT
+                    .try_with(|setting| setting.borrow().contains(&id))
+                    .unwrap_or(false)
+                {
                     return;
                 }
                 if let Some(core) = lookup(id) {
@@ -201,6 +216,36 @@ pub(crate) fn create_widget(
                 }
             });
             TEXT_VIEWS.with(|views| views.borrow_mut().insert(id, view));
+            (scrolled.upcast(), None, None)
+        }
+        Kind::ListBox => {
+            let scrolled = gtk4::ScrolledWindow::new();
+            let list = gtk4::ListBox::new();
+            list.set_selection_mode(gtk4::SelectionMode::Single);
+            scrolled.set_child(Some(&list));
+            // User selection publishes the portable event;
+            // programmatic changes (set_items, set_current_index)
+            // swallow it through SETTING_SELECTION and publish
+            // themselves — the exactly-once pattern.
+            let _ = list.connect_row_selected(move |_list, row| {
+                if SETTING_SELECTION
+                    .try_with(|setting| setting.borrow().contains(&id))
+                    .unwrap_or(false)
+                {
+                    return;
+                }
+                if row.is_some()
+                    && let Some(core) = lookup(id)
+                {
+                    core.raise_current_index_changed();
+                }
+            });
+            let _ = list.connect_row_activated(move |_list, _row| {
+                if let Some(core) = lookup(id) {
+                    core.raise_item_activated();
+                }
+            });
+            LIST_BOXES.with(|lists| lists.borrow_mut().insert(id, list));
             (scrolled.upcast(), None, None)
         }
         Kind::ProgressBar => (gtk4::ProgressBar::new().upcast(), None, None),
@@ -971,6 +1016,76 @@ fn gtk_role(role: AccRole) -> Option<gtk4::AccessibleRole> {
 /// overrides are a Windows concept.
 pub(crate) fn set_accessible_state(_id: NativeId, _state: AccState) -> Result<()> {
     Ok(())
+}
+
+/// The list box of an id (its scrolled window is the layout
+/// child; the list lives inside it).
+fn list_of(id: NativeId) -> Option<gtk4::ListBox> {
+    LIST_BOXES.with(|lists| lists.borrow().get(&id).cloned())
+}
+
+/// walk's ListBox model operations on GTK: rows hold the strings;
+/// rebuilding resets the selection, with the native signal
+/// swallowed (the portable side publishes instead).
+pub(crate) fn list_set_items(id: NativeId, items: &[String]) {
+    let Some(list) = list_of(id) else {
+        return;
+    };
+    SETTING_SELECTION.with(|setting| setting.borrow_mut().insert(id));
+    while let Some(row) = list.first_child() {
+        list.remove(&row);
+    }
+    for text in items {
+        let row = gtk4::ListBoxRow::new();
+        row.set_child(Some(&gtk4::Label::new(Some(text))));
+        list.append(&row);
+    }
+    SETTING_SELECTION.with(|setting| setting.borrow_mut().remove(&id));
+}
+
+pub(crate) fn list_items(id: NativeId) -> Vec<String> {
+    let Some(list) = list_of(id) else {
+        return Vec::new();
+    };
+    let mut items = Vec::new();
+    let mut child = list.first_child();
+    while let Some(widget) = child {
+        // `downcast` consumes the handle, so read the sibling
+        // first.
+        let next = widget.next_sibling();
+        if let Ok(row) = widget.downcast::<gtk4::ListBoxRow>()
+            && let Some(row_child) = row.child()
+            && let Ok(label) = row_child.downcast::<gtk4::Label>()
+        {
+            items.push(label.text().to_string());
+        }
+        child = next;
+    }
+    items
+}
+
+pub(crate) fn list_current_index(id: NativeId) -> i32 {
+    list_of(id)
+        .and_then(|list| list.selected_row())
+        .map(|row| row.index())
+        .unwrap_or(-1)
+}
+
+pub(crate) fn list_set_current_index(id: NativeId, index: i32) {
+    let Some(list) = list_of(id) else {
+        return;
+    };
+    // The native selection signal is swallowed; the portable side
+    // publishes the change itself (walk's LB_SETCURSEL behaves the
+    // same way).
+    SETTING_SELECTION.with(|setting| setting.borrow_mut().insert(id));
+    let row = if index < 0 {
+        None
+    } else {
+        list.row_at_index(index)
+    };
+    list.select_row(row.as_ref());
+    SETTING_SELECTION.with(|setting| setting.borrow_mut().remove(&id));
 }
 
 pub(crate) fn radio_group(id: NativeId, previous: Option<NativeId>) {

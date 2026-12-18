@@ -642,6 +642,20 @@ pub(crate) fn set_menu(_id: NativeId, _nodes: &[crate::menu::MenuNode]) -> Resul
     Err(Error::Unsupported("set_menu"))
 }
 
+pub(crate) fn list_set_items(_id: NativeId, _items: &[String]) {
+    // ListBox is gated on macOS; never reached.
+}
+
+pub(crate) fn list_items(_id: NativeId) -> Vec<String> {
+    Vec::new()
+}
+
+pub(crate) fn list_current_index(_id: NativeId) -> i32 {
+    -1
+}
+
+pub(crate) fn list_set_current_index(_id: NativeId, _index: i32) {}
+
 pub(crate) fn set_accessible_name(_id: NativeId, _name: &str) -> Result<()> {
     // Accessibility is not ported on macOS yet; the gate.
     Err(Error::Unsupported("set_accessible_name"))

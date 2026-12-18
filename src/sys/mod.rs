@@ -69,7 +69,12 @@ pub(crate) fn unregister(id: NativeId) {
 }
 
 pub(crate) fn lookup(id: NativeId) -> Option<Rc<Core>> {
-    REGISTRY.with(|registry| registry.borrow().get(&id).and_then(Weak::upgrade))
+    // try_with: signal closures can run while the registry is
+    // already tearing down (GTK emits selection changes while
+    // rows are destroyed with their widgets).
+    REGISTRY
+        .try_with(|registry| registry.borrow().get(&id).and_then(Weak::upgrade))
+        .unwrap_or(None)
 }
 
 /// The portable accelerator convention — Win32's, which walk and

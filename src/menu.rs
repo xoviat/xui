@@ -337,11 +337,14 @@ fn rebuild_for_action(action_id: NativeId) {
 /// actions.
 #[cfg(any(target_os = "windows", target_os = "linux"))]
 pub(crate) fn action_triggered(id: NativeId) -> bool {
-    ACTIONS.with(|actions| match actions.borrow().get(&id) {
-        Some(action) => {
+    // try_with: the call arrives from native callbacks that can run
+    // while thread locals are tearing down.
+    let found = ACTIONS.try_with(|actions| actions.borrow().get(&id).cloned());
+    match found {
+        Ok(Some(action)) => {
             action.raise_triggered();
             true
         }
-        None => false,
-    })
+        _ => false,
+    }
 }

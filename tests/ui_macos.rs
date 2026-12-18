@@ -34,7 +34,7 @@ mod macos {
 
     use super::support::UiTestLock;
     use xui::{
-        msg_box, Application, BoxLayout, Container, CustomWidget, Label, MainWindow,
+        msg_box, Application, BoxLayout, Container, CustomWidget, Label, ListBox, MainWindow,
         MsgBoxStyle, PushButton, Size, TextEdit, Widget,
     };
 
@@ -178,6 +178,10 @@ mod macos {
         assert!(
             TextEdit::new(&mw).is_err(),
             "TextEdit must stay gated on macOS"
+        );
+        assert!(
+            ListBox::new(&mw).is_err(),
+            "ListBox must stay gated on macOS"
         );
         assert!(
             msg_box("gate", "gate", MsgBoxStyle::OK).is_err(),
