@@ -21,7 +21,8 @@ Three backends work end to end on CI (Windows, Linux, macOS):
   threads), `CheckBox`, `RadioButton` (with walk's group
   semantics), `ProgressBar`, `Slider` (horizontal and vertical),
   `ListBox` (string items, selection and activation), `ImageView`
-  (six modes, file images, background color), `GroupBox` — see the [support matrix](#support-matrix) for
+  (six modes, file images, background color), `StatusBar` (items,
+  tooltips, clicks), `GroupBox` — see the [support matrix](#support-matrix) for
   properties, events and the macOS gate.
 - **Layout**: walk's box layout engine ported line by line
   (margins, spacing, stretch factors, alignment, height-for-width
@@ -136,6 +137,7 @@ alignment) and stretch factors.
 | `PushButton` | text | clicked | — | ✓ | ✓ | ✓ |
 | `RadioButton` | checked, text | checked_changed, clicked | group | ✓ | ✓ | gated |
 | `Slider` | range, value | value_changed | max_value, min_value, with_orientation | ✓ | ✓ | gated |
+| `StatusBar` | text, tool_tip, width | clicked | add, at, clear, contains, insert, is_empty, items, len, remove, remove_at | ✓ | ✓ | gated |
 | `TextEdit` | compact_height, read_only, text | text_changed | append_text, text_sender | ✓ | ✓ | gated |
 <!-- apidump:end -->
 
@@ -163,6 +165,8 @@ platform yet (walk's per-platform porting order).
 | `tests/imageview_linux.rs` | — | ✓ | — | portable contracts: loading publishes once, same-path is a no-op, margin events, failed loads keep state. Pixel output is a Windows-only stage limit |
 | `tests/logview_windows.rs` | ✓ | — | — | text queued by a background thread reaches the UI thread through the wake message and lands in the edit |
 | `tests/logview_linux.rs` | — | ✓ | — | the portable half: idle wakeups drain the queue on the UI thread into the edit |
+| `tests/statusbar_windows.rs` | ✓ | — | — | parts and aligned texts through the native control (SB_ messages probed empirically), a click delivered as NM_CLICK with the part index |
+| `tests/statusbar_linux.rs` | — | ✓ | — | portable list contracts: containment, bounds-checked errors, visibility following the item count. Part rendering and clicks are a Windows-only stage limit |
 
 The cross-backend scenario (one nested tree, the same visibility,
 enablement and event checks) lives in `tests/support/scenario.rs`

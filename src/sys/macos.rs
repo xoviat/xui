@@ -657,6 +657,17 @@ pub(crate) fn show_file_dialog(
     Err(Error::Unsupported("show_file_dialog"))
 }
 
+/// The parts of a status bar. StatusBar is gated on macOS, so
+/// nothing applies there; the entry completes the seam (the live
+/// backends read the specs' fields).
+pub(crate) fn statusbar_set_items(
+    _id: NativeId,
+    items: &[crate::sys::StatusItemSpec],
+) -> Result<()> {
+    let _ = items.len();
+    Err(Error::Unsupported("statusbar_set_items"))
+}
+
 pub(crate) fn set_menu(_id: NativeId, _nodes: &[crate::menu::MenuNode]) -> Result<()> {
     // Menus are not ported on macOS yet; the menu gate.
     Err(Error::Unsupported("set_menu"))

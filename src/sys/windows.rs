@@ -23,8 +23,9 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Controls::{
     BCM_GETIDEALSIZE, BST_CHECKED, BST_UNCHECKED, EM_SETREADONLY, ICC_BAR_CLASSES,
     ICC_LINK_CLASS, ICC_LISTVIEW_CLASSES, ICC_PROGRESS_CLASS, ICC_TAB_CLASSES,
-    ICC_TREEVIEW_CLASSES, INITCOMMONCONTROLSEX, InitCommonControlsEx, PBM_GETPOS,
-    PBM_GETRANGE, PBM_SETPOS, PBM_SETRANGE32, TB_ENDTRACK, TB_THUMBPOSITION,
+    ICC_TREEVIEW_CLASSES, INITCOMMONCONTROLSEX, InitCommonControlsEx, NM_CLICK, NMHDR,
+    NMMOUSE, PBM_GETPOS, PBM_GETRANGE, PBM_SETPOS, PBM_SETRANGE32, SBARS_SIZEGRIP,
+    SBARS_TOOLTIPS, SB_SETPARTS, SB_SETTEXT, SB_SETTIPTEXTW, TB_ENDTRACK, TB_THUMBPOSITION,
     TBM_GETRANGEMAX, TBM_GETRANGEMIN, TBM_SETPOS, TBM_SETRANGEMAX, TBM_SETRANGEMIN,
     TBS_TOOLTIPS, TBS_VERT,
 };
@@ -74,6 +75,21 @@ const MAIN_WINDOW_CLASS: PCWSTR = w!("XUI_MainWindow_Class");
 /// controls keep their system window procedure, so it is sent to
 /// the parent, whose procedure is ours.
 const WM_XUI_POSTED_TEXT: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 1;
+
+/// `SBT_CENTER`/`SBT_RIGHT`, which windows-rs does not generate:
+/// the style bits of `SB_SETTEXT` (0x0200/0x0400, or'd with the
+/// part index).
+const SBT_CENTER: usize = 0x0200;
+const SBT_RIGHT: usize = 0x0400;
+
+// The natural height of each status bar, captured right after
+// creation (the control sizes itself to its font then; walk lets
+// it dock instead of measuring). Thread-local: creation and
+// measure both run on the UI thread.
+thread_local! {
+    static STATUS_NATURAL: RefCell<HashMap<NativeId, i32>> =
+        RefCell::new(HashMap::new());
+}
 
 /// Wakes the UI thread to drain `queue_posted_text` for `id` —
 /// a message to the control's parent, which carries our window
@@ -414,6 +430,25 @@ fn dispatch_form(core: &Rc<Core>, msg: u32, wp: usize, lp: isize) -> Option<isiz
             Some(0)
         }
 
+        WM_NOTIFY if lp != 0 => {
+            // A status bar item was clicked (walk's
+            // StatusBar.WndProc on NM_CLICK): `NMMOUSE` overlays
+            // the header the control sent, with the part index in
+            // `dwItemSpec`.
+            let hdr = unsafe { &*(lp as *const NMHDR) };
+            if hdr.code == NM_CLICK {
+                let mouse = unsafe { &*(lp as *const NMMOUSE) };
+                if let Some(bar) = lookup(hdr.idFrom as NativeId)
+                    && bar.kind == Kind::StatusBar
+                    && let Some(item) = bar.status_items.borrow().get(mouse.dwItemSpec)
+                {
+                    item.clicked.publish();
+                    return Some(0);
+                }
+            }
+            None
+        }
+
         WM_COMMAND => {
             // Menu, accelerator and dialog commands (lParam == 0).
             // Enter (IDOK) presses the focused push button, as in
@@ -547,6 +582,13 @@ pub(crate) fn create_widget(
                 WINDOW_STYLE(WS_CHILD.0 | WS_VISIBLE.0),
                 Default::default(),
             ),
+            // walk's status bar: the common control with its size
+            // grip and tooltips.
+            Kind::StatusBar => (
+                w!("msctls_statusbar32"),
+                WINDOW_STYLE(WS_CHILD.0 | WS_VISIBLE.0 | SBARS_SIZEGRIP | SBARS_TOOLTIPS),
+                Default::default(),
+            ),
             // A group box is a container in our own class — so child
             // notifications keep reaching our window procedure —
             // with the BS_GROUPBOX frame created below as chrome,
@@ -616,6 +658,17 @@ pub(crate) fn create_widget(
 
         let id = hwnd.0 as isize;
         apply_default_font(id);
+
+        if kind == Kind::StatusBar {
+            // The control sized itself to its font at creation;
+            // that is the measure hint the layout needs (walk
+            // docks the bar and never measures it).
+            let mut rect = RECT::default();
+            let _ = GetWindowRect(hwnd, &mut rect);
+            STATUS_NATURAL.with(|natural| {
+                natural.borrow_mut().insert(id, rect.bottom - rect.top);
+            });
+        }
 
         if kind == Kind::GroupBox {
             // The frame is chrome: not part of the widget tree, it
@@ -1054,6 +1107,66 @@ thread_local! {
 /// portable description. Rebuilding is v1's update mechanism: an
 /// action change re-enters here with fresh state (walk updates
 /// items in place).
+/// The parts, texts, tooltips and widths of a status bar — walk's
+/// `StatusBar.updateParts` + `updateText` + `updateToolTipText`
+/// through `SB_SETPARTS`/`SB_SETTEXT`/`SB_SETTIPTEXT`.
+pub(crate) fn statusbar_set_items(
+    id: NativeId,
+    items: &[crate::sys::StatusItemSpec],
+) -> Result<()> {
+    if items.is_empty() {
+        // The portable layer hides an empty bar instead.
+        return Ok(());
+    }
+    unsafe {
+        let hwnd = HWND(id as _);
+        let dpi = dpi(id);
+        // walk: cumulative right edges in DPI-scaled units; a
+        // single part stretches over the whole bar (-1).
+        let mut edges: Vec<usize> = Vec::with_capacity(items.len());
+        let mut right = 0i32;
+        for item in items {
+            right += int_from_96dpi(item.width96, dpi);
+            edges.push(right as usize);
+        }
+        if edges.len() == 1 {
+            edges[0] = usize::MAX; // -1 as the message's pointer-width arg
+        }
+        let _ = SendMessageW(
+            hwnd,
+            SB_SETPARTS,
+            Some(WPARAM(edges.len())),
+            Some(LPARAM(edges.as_ptr() as isize)),
+        );
+        for (index, item) in items.iter().enumerate() {
+            let style = match item.halign {
+                crate::geometry::HAlign::Near => 0,
+                crate::geometry::HAlign::Center => SBT_CENTER,
+                crate::geometry::HAlign::Far => SBT_RIGHT,
+            };
+            let text: Vec<u16> = item.text.encode_utf16().chain(std::iter::once(0)).collect();
+            let _ = SendMessageW(
+                hwnd,
+                SB_SETTEXT,
+                Some(WPARAM(style | index)),
+                Some(LPARAM(text.as_ptr() as isize)),
+            );
+            let tip: Vec<u16> = item
+                .tool_tip
+                .encode_utf16()
+                .chain(std::iter::once(0))
+                .collect();
+            let _ = SendMessageW(
+                hwnd,
+                SB_SETTIPTEXTW,
+                Some(WPARAM(index)),
+                Some(LPARAM(tip.as_ptr() as isize)),
+            );
+        }
+        Ok(())
+    }
+}
+
 pub(crate) fn set_menu(id: NativeId, nodes: &[MenuNode]) -> Result<()> {
     unsafe {
         let hwnd = HWND(id as _);
@@ -1693,6 +1806,19 @@ pub(crate) fn measure(core: &Core) -> Measure {
         // walk's ImageView.CreateLayoutItem: mode-dependent (the
         // image's size or a greedy box, see the helper).
         Kind::ImageView => crate::widgets::imageview_measure(core, dpi(core.id)),
+        // walk's statusBarLayoutItem: no size hints of its own;
+        // xui sizes the bar as a box child with the natural height
+        // captured at creation (full width comes from the box
+        // alignment, as in walk's docked layout).
+        Kind::StatusBar => {
+            let height = STATUS_NATURAL
+                .with(|natural| natural.borrow().get(&core.id).copied())
+                .unwrap_or(0);
+            Measure {
+                min: Size::new(0, height),
+                ideal: Size::new(0, height),
+            }
+        }
         _ => Measure::default(),
     }
 }

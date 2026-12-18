@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use std::rc::{Rc, Weak};
 
 use crate::core::Core;
-use crate::geometry::Size;
+use crate::geometry::{HAlign, Size};
 
 /// Opaque native widget reference: `HWND` on Windows, `*mut GtkWidget`
 /// on Linux. The portable layer only compares and stores it.
@@ -22,6 +22,26 @@ pub struct Measure {
     pub min: Size,
     /// Preferred (ideal) size.
     pub ideal: Size,
+}
+
+/// One status bar item as the backends apply it (built portably
+/// from the item state, with the alignment tabs already parsed).
+///
+/// The live backends read these fields; macOS gates StatusBar, so
+/// the read-never lint is suppressed there rather than the type
+/// splitting per platform.
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+#[derive(Clone, Debug)]
+pub struct StatusItemSpec {
+    /// The text without alignment tabs.
+    pub text: String,
+    /// The tool tip text (empty for none).
+    pub tool_tip: String,
+    /// The width in 1/96 inch units (a single item stretches
+    /// instead, as walk's parts do).
+    pub width96: i32,
+    /// The horizontal alignment in the part.
+    pub halign: HAlign,
 }
 
 #[cfg(target_os = "windows")]

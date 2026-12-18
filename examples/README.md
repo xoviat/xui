@@ -43,7 +43,7 @@ Status of every walk example:
 | `progressindicator` | blocked | `Dialog`, fonts |
 | `settings` | blocked | settings/ini file API |
 | `slider` | blocked | `NumberEdit` |
-| `statusbar` | blocked | `StatusBar` |
+| `statusbar` | **ported** (`statusbar.rs`) | — (adapted: no icons yet — the clicked item toggles its text only and the icon-only item is left out; the bar is the last box child instead of walk's docked window edge) |
 | `tableview` | blocked | `TableView`, cell styles |
 | `webview` | blocked | `WebView` |
 | `webview_events` | blocked | `WebView` |

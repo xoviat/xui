@@ -176,7 +176,13 @@ impl Api {
         let Some(last) = path.path.segments.last() else {
             return;
         };
-        let type_name = last.ident.to_string();
+        let mut type_name = last.ident.to_string();
+        // The list and item types are documented under their
+        // widget's row: they exist only as part of it (like the
+        // methods a widget shares with its module).
+        if matches!(type_name.as_str(), "StatusBarItem" | "StatusBarItems") {
+            type_name = "StatusBar".to_string();
+        }
         for item in &item_impl.items {
             let ImplItem::Fn(method) = item else {
                 continue;

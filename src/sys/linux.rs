@@ -317,6 +317,15 @@ pub(crate) fn create_widget(
             (area.upcast(), None, None)
         }
         Kind::GroupBox => (Fixed::new().upcast(), None, None),
+        // GTK has no status bar control (walk's
+        // msctls_statusbar32): a plain box whose children the
+        // portable apply builds — labels with separators, as the
+        // parts of the Win32 control.
+        Kind::StatusBar => (
+            gtk4::Box::new(gtk4::Orientation::Horizontal, 0).upcast(),
+            None,
+            None,
+        ),
     };
 
     if kind == Kind::GroupBox {
@@ -725,6 +734,65 @@ pub(crate) fn canvas_draw_text(
 /// a single child, so the menubar and the fixed container share a
 /// vertical box; rebuilding is v1's update mechanism (walk updates
 /// items in place).
+/// The parts of a status bar: GTK has no native equivalent, so
+/// the box gets one label per item (alignment, tooltip, click
+/// gesture) with separators between them — walk's parts drawn by
+/// msctls_statusbar32.
+pub(crate) fn statusbar_set_items(
+    id: NativeId,
+    items: &[crate::sys::StatusItemSpec],
+) -> Result<()> {
+    let Ok(widget) = widget(id) else {
+        return Err(Error::Platform("statusbar widget is gone".into()));
+    };
+    let Ok(bar) = widget.downcast::<gtk4::Box>() else {
+        return Err(Error::Platform("not a status bar".into()));
+    };
+    while let Some(child) = bar.first_child() {
+        bar.remove(&child);
+    }
+    let single = items.len() == 1;
+    for (index, item) in items.iter().enumerate() {
+        if index > 0 {
+            bar.append(&gtk4::Separator::new(gtk4::Orientation::Vertical));
+        }
+        let label = gtk4::Label::new(Some(&item.text));
+        label.set_xalign(match item.halign {
+            crate::geometry::HAlign::Near => 0.0,
+            crate::geometry::HAlign::Center => 0.5,
+            crate::geometry::HAlign::Far => 1.0,
+        });
+        if single {
+            // One part stretches over the whole bar, as walk's -1
+            // part does on Windows.
+            label.set_hexpand(true);
+        } else {
+            label.set_width_request(item.width96);
+        }
+        label.set_ellipsize(gtk4::pango::EllipsizeMode::End);
+        label.set_margin_top(3);
+        label.set_margin_bottom(3);
+        label.set_margin_start(6);
+        label.set_margin_end(6);
+        if !item.tool_tip.is_empty() {
+            label.set_tooltip_text(Some(&item.tool_tip));
+        }
+        // walk delivers clicks through NM_CLICK with the part
+        // index; here each label carries its own gesture.
+        let gesture = gtk4::GestureClick::new();
+        gesture.connect_pressed(move |_, _, _, _| {
+            if let Some(core) = lookup(id)
+                && let Some(item) = core.status_items.borrow().get(index)
+            {
+                item.clicked.publish();
+            }
+        });
+        label.add_controller(gesture);
+        bar.append(&label);
+    }
+    Ok(())
+}
+
 pub(crate) fn set_menu(id: NativeId, nodes: &[MenuNode]) -> Result<()> {
     let window = widget(id)
         .and_then(|widget| {

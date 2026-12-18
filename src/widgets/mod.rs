@@ -15,6 +15,7 @@ mod progressbar;
 mod radiobutton;
 mod listbox;
 mod slider;
+mod statusbar;
 mod textedit;
 
 pub use button::PushButton;
@@ -30,6 +31,7 @@ pub use progressbar::ProgressBar;
 pub use radiobutton::RadioButton;
 pub use listbox::ListBox;
 pub use slider::Slider;
+pub use statusbar::{StatusBar, StatusBarItem, StatusBarItems};
 pub use textedit::{TextEdit, TextSender};
 
 // Called by the backends when a radio button is clicked. Only the
@@ -42,6 +44,9 @@ pub(crate) use textedit::drain_posted_text;
 // The ImageView state lives on the widget core, its measurement is
 // shared by the backends; exported to the crate only.
 pub(crate) use imageview::{imageview_measure, ImageViewState};
+// Status bar items live on their bar's core; the backends raise
+// their clicks through it.
+pub(crate) use statusbar::ItemInner;
 
 use std::rc::Rc;
 

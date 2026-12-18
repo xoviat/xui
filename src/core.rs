@@ -33,6 +33,7 @@ pub enum Kind {
     Slider,
     CustomWidget,
     ImageView,
+    StatusBar,
     GroupBox,
     Composite,
     MainWindow,
@@ -134,13 +135,16 @@ pub struct Core {
     /// A list box item was activated by the user (walk's
     /// `ItemActivated` / `LBN_DBLCLK`).
     pub(crate) item_activated: Event,
-    /// The mode, margin, loaded image and background of an
-    /// ImageView (walk's `ImageView` fields behind its properties).
+    /// The ImageView's mode, margin, loaded image and background
+    /// (walk's `ImageView` fields behind its properties).
     pub(crate) imageview: RefCell<crate::widgets::ImageViewState>,
     /// The ImageView's image changed (walk's `ImageChanged`).
     pub(crate) image_changed: Event,
     /// The ImageView's margin changed (walk's `MarginChanged`).
     pub(crate) margin_changed: Event,
+    /// The items a status bar shows (walk's
+    /// `StatusBarItemList` on the widget).
+    pub(crate) status_items: RefCell<Vec<Rc<crate::widgets::ItemInner>>>,
 }
 
 impl Core {
@@ -175,6 +179,7 @@ impl Core {
             imageview: RefCell::new(crate::widgets::ImageViewState::default()),
             image_changed: Event::new(),
             margin_changed: Event::new(),
+            status_items: RefCell::new(Vec::new()),
         })
     }
 
@@ -273,6 +278,7 @@ impl Core {
             imageview: RefCell::new(crate::widgets::ImageViewState::default()),
             image_changed: Event::new(),
             margin_changed: Event::new(),
+            status_items: RefCell::new(Vec::new()),
         }
     }
 }
