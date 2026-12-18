@@ -1,0 +1,55 @@
+# Porting walk's examples
+
+walk ships27 examples (`examples/` in the walk repository, cloned
+in `.tmp/walk-reference/` for regeneration work). This directory
+holds the xui ports; each file keeps walk's window title and
+structure and notes where it deviates — usually because xui has
+deliberately not ported a feature (data binding, shortcuts,
+toolbars) or because a widget is not ported yet.
+
+Two substitution rules apply:
+
+* Where an example needs *functionality* covered by a widely used
+  cross-platform crate, the example may use that crate directly —
+  as a **dev-dependency only**: the xui library itself must not
+  depend on it. (`clipboard` uses `arboard` this way.)
+* Where walk uses Go's builtin `image` package, the Rust
+  equivalent is the `image` crate — that one *is* a library
+  dependency, because it plays the role of a standard library.
+
+Status of every walk example:
+
+| walk example | status | needs |
+| --- | --- | --- |
+| `actions` | **ported** (`actions.rs`) | — (adapted: no `Bind` conditions, shortcuts, toolbar, images or context menu) |
+| `radiobutton` | **ported** (`radiobutton.rs`) | — (adapted: `Bind` replaced by `checked_changed` handlers; no `DataBinder`) |
+| `clipboard` | **ported** (`clipboard.rs`) | uses `arboard` (example-only crate substitute for walk's `Clipboard()`) |
+| `databinding` | blocked | data binding (deliberately not ported), `Dialog`, effects |
+| `drawing` | blocked | bitmap/canvas drawing beyond the CustomWidget primitives |
+| `dropfiles` | blocked | drop-file events |
+| `externalwidgets` | blocked | widget subclassing from user code |
+| `filebrowser` | blocked | `Splitter`, `TableView`, `TreeView`, `WebView` |
+| `gradientcomposite` | blocked | gradient brushes, `Grid` layout, data binding |
+| `imageicon` | blocked | icons |
+| `imageview` | blocked | `ImageView`, images |
+| `imageviewer` | blocked | `ImageView`, `TabWidget`, images |
+| `linklabel` | blocked | `LinkLabel` |
+| `listbox` | blocked | `ListBox` |
+| `listbox_ownerdrawing` | blocked | `ListBox`, owner drawing |
+| `logview` | blocked | layout-context APIs (internal to walk) |
+| `mdi` | blocked | MDI windows, `StatusBar` |
+| `multiplepages` | blocked | `ToolBar` |
+| `notifyicon` | blocked | tray icons |
+| `progressindicator` | blocked | `Dialog`, fonts |
+| `settings` | blocked | settings/ini file API |
+| `slider` | blocked | `NumberEdit` |
+| `statusbar` | blocked | `StatusBar` |
+| `tableview` | blocked | `TableView`, cell styles |
+| `webview` | blocked | `WebView` |
+| `webview_events` | blocked | `WebView` |
+
+"Blocked" means the example needs an xui widget or feature that
+does not exist yet; each is a candidate for the batch that
+implements it. The ported examples build with everything else via
+`cargo build --all-targets` (CI) and run with
+`cargo run --example <name>`.

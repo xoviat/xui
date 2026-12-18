@@ -804,6 +804,13 @@ impl BuiltUi {
     pub fn run(&self) -> Result<i32> {
         self.window.run()
     }
+
+    /// Installs a menu bar on the built window (the declarative
+    /// declarations have no menu property; menus build through
+    /// their own API).
+    pub fn set_menu(&self, menu: &crate::menu::MenuBar) -> Result<()> {
+        self.window.set_menu(menu)
+    }
 }
 
 /// The typed lookup accessors; each maps to the runtime handle it

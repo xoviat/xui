@@ -17,6 +17,7 @@ use crate::widgets::create_child;
 /// changes are native-driven (`EN_CHANGE` / the GTK buffer), so
 /// both user edits and [`set_text`](TextEdit::set_text) announce
 /// exactly once.
+#[derive(Clone)]
 pub struct TextEdit(pub(crate) Rc<Core>);
 
 impl TextEdit {

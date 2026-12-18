@@ -27,6 +27,14 @@ windows = { version = "0.101", features = [
     "Win32_UI_WindowsAndMessaging",
 ] }
 
+# The library's only non-target-specific dependency: Go's builtin
+# `image` package is what walk's ImageView and bitmap code decode
+# through, so its Rust equivalent belongs in the library itself
+# (unlike the example-only crate substitutes below).
+[dependencies]
+image = "0.25"
+
+# The library's manifest is embedded by build.rs on Windows.
 [target.'cfg(windows)'.build-dependencies]
 winresource = "0.1"
 
@@ -40,6 +48,9 @@ png = "0.18"
 # generate and check the README support matrix.
 [dev-dependencies]
 syn = { version = "3", features = ["full"] }
+# Example-only substitutes for functionality xui does not (yet)
+# implement — the library itself must not depend on these.
+arboard = "3"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 gtk4 = { version = "0.11", features = ["v4_10"] }
