@@ -49,6 +49,12 @@ Three backends work end to end on CI (Windows, Linux, macOS):
   build. `examples/declarative.rs` shows the style; walk's
   reflection, string properties and binding system are
   deliberately not ported (see the module docs).
+- **Menus and actions** (`xui::Action`, `Menu`, `MenuBar`):
+  reusable commands with a `triggered` event, checkable state,
+  and live updates (v1 rebuilds the bar where walk edits items in
+  place). Windows drives native `WM_COMMAND`; GTK uses `GMenu`
+  models behind `MenuButton` popovers (GTK4 has no classic menu
+  bar); `set_menu` is gated on macOS.
 
 ## Example
 
@@ -96,6 +102,7 @@ alignment) and stretch factors.
 | `ProgressBar` | value, range | — | ✓ | ✓ | gated |
 | `Slider` | value, range, orientation | `value_changed` | ✓ | ✓ | gated |
 | `GroupBox` | title, layout inset | — | ✓ | ✓ | gated |
+| `Action`, `Menu`, `MenuBar` | text, enabled, checked, checkable, visible; triggered | `triggered` | ✓ | ✓ | gated (`set_menu`) |
 | `CustomWidget` | paint callback, paint mode, invalidates_on_resize, invalidate | paint (callback, not an event) | ✓ | ✓ | gated |
 
 "Gated" means construction returns `Error::Unsupported` on that
@@ -113,6 +120,8 @@ platform yet (walk's per-platform porting order).
 | `tests/declarative_linux.rs` | — | ✓ | — | the declarative layer portably: rollback, typed lookup, visible/enabled, range/value, the post-build text event. Bounds-dependent options are covered by the Windows row; the declarative test does not run on macOS (stage limit) |
 | `tests/textedit_windows.rs` | ✓ | — | — | multiline `EN_CHANGE` (the programmatic drive runs on the UI thread: `WM_SETTEXT` raises no `EN_CHANGE` for multiline edits), the `ES_READONLY` style, `WM_GETDLGCODE` wanting Enter, and compact height growing through the height-for-width path |
 | `tests/textedit_linux.rs` | — | ✓ | — | the portable TextEdit contracts: exactly-once text events for set and append, read-only and compact-height round trips. The hfw growth is covered by the Windows row |
+| `tests/menu_windows.rs` | ✓ | — | — | native menu commands (`WM_COMMAND`, lParam 0), grayed/checked/hidden states surviving rebuilds, the checkable toggle, submenu items, and the rebuild-on-change model |
+| `tests/menu_linux.rs` | — | ✓ | — | the menu builds, installs and rebuilds through every portable change. Activation is a Windows-only stage limit (no native click driver here) |
 
 The cross-backend scenario (one nested tree, the same visibility,
 enablement and event checks) lives in `tests/support/scenario.rs`

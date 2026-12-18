@@ -48,6 +48,14 @@ impl MainWindow {
         sys::set_title(self.0.id, title)
     }
 
+    /// Installs the menu bar across the top of the window. Action
+    /// changes after this call rebuild the bar so they show up.
+    /// Not supported on macOS yet (the menu gate).
+    pub fn set_menu(&self, menu: &crate::menu::MenuBar) -> Result<()> {
+        crate::menu::remember_window_menu(self.0.id, menu);
+        sys::set_menu(self.0.id, &menu.nodes())
+    }
+
     /// Sets the outer size of the window, in 1/96 inch units, as in
     /// walk's `SetSize`.
     pub fn set_size(&self, size: Size) {

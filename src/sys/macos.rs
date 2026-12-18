@@ -314,7 +314,13 @@ pub(crate) fn create_widget(
 }
 
 pub(crate) fn destroy(id: NativeId) {
-    let Some(native) = WIDGETS.with(|widgets| widgets.borrow_mut().remove(&id)) else {
+    // try_with: a Core can drop during thread-local teardown (menu
+    // action closures keep widget handles alive until their own
+    // thread locals die).
+    let Some(native) = WIDGETS
+        .try_with(|widgets| widgets.borrow_mut().remove(&id))
+        .unwrap_or(None)
+    else {
         return;
     };
     match &*native {
@@ -612,6 +618,11 @@ pub(crate) fn canvas_draw_text(
     _color: Color,
     _alignment: Alignment2D,
 ) {
+}
+
+pub(crate) fn set_menu(_id: NativeId, _nodes: &[crate::menu::MenuNode]) -> Result<()> {
+    // Menus are not ported on macOS yet; the menu gate.
+    Err(Error::Unsupported("set_menu"))
 }
 
 pub(crate) fn radio_group(_id: NativeId, _previous: Option<NativeId>) {

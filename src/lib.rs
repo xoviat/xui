@@ -65,6 +65,7 @@ mod error;
 mod event;
 mod geometry;
 mod layout;
+mod menu;
 mod sys;
 mod widgets;
 
@@ -79,6 +80,7 @@ pub use geometry::{
     Alignment1D, Alignment2D, Margins, Point, Rectangle, Size,
 };
 pub use layout::{BoxLayout, LayoutFlags, Orientation};
+pub use menu::{Action, Menu, MenuBar, MenuNode};
 pub use widgets::{
     CheckBox, Composite, CustomWidget, GroupBox, Label, LineEdit, MainWindow, ProgressBar,
     PushButton, RadioButton, Slider, TextEdit,

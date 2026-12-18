@@ -60,7 +60,10 @@ pub(crate) fn register(id: NativeId, core: &Rc<Core>) {
 }
 
 pub(crate) fn unregister(id: NativeId) {
-    REGISTRY.with(|registry| {
+    // try_with: a Core can drop while the registry is already
+    // tearing down (menu action closures keep widget handles alive
+    // until their own thread locals die).
+    let _ = REGISTRY.try_with(|registry| {
         registry.borrow_mut().remove(&id);
     });
 }

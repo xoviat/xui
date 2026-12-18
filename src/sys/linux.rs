@@ -15,6 +15,7 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::OnceLock;
 
+use gtk4::gio;
 use gtk4::glib;
 use gtk4::prelude::*;
 use gtk4::{Button, Fixed, Label, Window};
@@ -25,6 +26,7 @@ use crate::core::{Core, Kind};
 use crate::error::{Error, Result};
 use crate::geometry::{Alignment2D, HAlign, Margins, Point, Rectangle, Size, VAlign};
 use crate::layout::Orientation;
+use crate::menu::MenuNode;
 use crate::Color;
 
 thread_local! {
@@ -50,6 +52,10 @@ thread_local! {
     /// text view inside: the view carries the text, the scrolled
     /// window is what the layout places.
     static TEXT_VIEWS: RefCell<HashMap<NativeId, gtk4::TextView>> = RefCell::new(HashMap::new());
+
+    /// Window id → the box that packs its menu bar over the fixed
+    /// container, so a rebuild can find the content again.
+    static MENU_BOXES: RefCell<HashMap<NativeId, gtk4::Box>> = RefCell::new(HashMap::new());
 
     /// The message loop, while `run_message_loop` is active.
     static MAIN_LOOP: RefCell<Option<glib::MainLoop>> = const { RefCell::new(None) };
@@ -376,18 +382,32 @@ fn relayout_on_resize(fixed: &Fixed, id: NativeId) {
 }
 
 pub(crate) fn destroy(id: NativeId) {
+    // try_with throughout: a Core can drop while these thread
+    // locals are already tearing down (menu action closures keep
+    // widget handles alive until their own thread locals die).
+    //
     // A group box's frame is destroyed with its container.
-    if let Some(frame_id) = FRAMES.with(|frames| frames.borrow_mut().remove(&id))
-        && let Some(frame) = WIDGETS.with(|widgets| widgets.borrow_mut().remove(&frame_id))
+    let frame_id = FRAMES
+        .try_with(|frames| frames.borrow_mut().remove(&id))
+        .unwrap_or(None);
+    let frame = frame_id.and_then(|frame_id| {
+        WIDGETS
+            .try_with(|widgets| widgets.borrow_mut().remove(&frame_id))
+            .unwrap_or(None)
+    });
+    if let Some(frame) = frame
         && frame.widget.parent().is_some()
     {
         frame.widget.unparent();
     }
-    INSETS.with(|insets| {
+    let _ = INSETS.try_with(|insets| {
         insets.borrow_mut().remove(&id);
     });
 
-    let Some(native) = WIDGETS.with(|widgets| widgets.borrow_mut().remove(&id)) else {
+    let Some(native) = WIDGETS
+        .try_with(|widgets| widgets.borrow_mut().remove(&id))
+        .unwrap_or(None)
+    else {
         return;
     };
     let widget = native.widget;
@@ -601,6 +621,132 @@ pub(crate) fn canvas_draw_text(
         let _ = cr.show_text(text);
         let _ = cr.restore();
     });
+}
+
+/// Builds (or rebuilds) the window's menu bar. GTK4 windows hold
+/// a single child, so the menubar and the fixed container share a
+/// vertical box; rebuilding is v1's update mechanism (walk updates
+/// items in place).
+pub(crate) fn set_menu(id: NativeId, nodes: &[MenuNode]) -> Result<()> {
+    let window = widget(id)
+        .and_then(|widget| {
+            widget
+                .downcast::<gtk4::Window>()
+                .map_err(|_| Error::Invalid("set_menu on a non-window".into()))
+        })?;
+
+    // The content is the fixed container: either the window's
+    // direct child (first build) or the last child of our box
+    // (a rebuild).
+    let content = match window.child() {
+        Some(child) if child.is::<gtk4::Box>() => MENU_BOXES
+            .with(|boxes| boxes.borrow().get(&id).cloned())
+            .and_then(|root| root.last_child())
+            .or_else(|| child.last_child()),
+        Some(child) => Some(child),
+        None => None,
+    }
+    .ok_or_else(|| Error::Invalid("set_menu before the window has content".into()))?;
+
+    // Take the content out of its current parent (the previous
+    // box, or the window itself on the first build) before
+    // re-appending: GTK refuses to append a widget that already
+    // has a parent — and on a rebuild the old box would otherwise
+    // keep it, corrupting every later rebuild.
+    if content.parent().is_some() {
+        content.unparent();
+    }
+
+    let group = gio::SimpleActionGroup::new();
+    let menubar = build_menubar(nodes, &group);
+    window.insert_action_group("m", Some(&group));
+    let root = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
+    root.append(&menubar);
+    root.append(&content);
+    window.set_child(Some(&root));
+    MENU_BOXES.with(|boxes| boxes.borrow_mut().insert(id, root));
+    Ok(())
+}
+
+/// GTK4 has no classic menu bar: each top-level menu becomes a
+/// `MenuButton` over a `PopoverMenu`, all sharing one action group
+/// registered on the window.
+fn build_menubar(nodes: &[MenuNode], group: &gio::SimpleActionGroup) -> gtk4::Box {
+    let bar = gtk4::Box::new(gtk4::Orientation::Horizontal, 0);
+    for node in nodes {
+        if let MenuNode::Submenu { title, children } = node {
+            let model = build_menu_model(children, group);
+            let button = gtk4::MenuButton::new();
+            button.set_label(title);
+            let popover = gtk4::PopoverMenu::from_model(Some(&model));
+            button.set_popover(Some(&popover));
+            bar.append(&button);
+        }
+    }
+    bar
+}
+
+/// Builds the `gio::Menu` model: one action per item, registered
+/// under the window's `m` action group, with separators as
+/// section breaks (GMenu's separator mechanism) and hidden items
+/// simply left out — the rebuild brings them back.
+fn build_menu_model(nodes: &[MenuNode], group: &gio::SimpleActionGroup) -> gio::Menu {
+    use gtk4::glib::variant::ToVariant;
+
+    let menu = gio::Menu::new();
+    let section = gio::Menu::new();
+    let mut count = 0;
+    let flush = |menu: &gio::Menu, section: &gio::Menu, count: &mut i32| {
+        if *count > 0 {
+            menu.append_section(None, section);
+            *count = 0;
+        }
+    };
+
+    for node in nodes {
+        match node {
+            MenuNode::Item {
+                id,
+                text,
+                enabled,
+                checked,
+                checkable,
+                visible,
+            } => {
+                if !visible {
+                    continue;
+                }
+                let id = *id;
+                let action_name = format!("a{id}");
+                let action = if *checkable {
+                    gio::SimpleAction::new_stateful(
+                        &action_name,
+                        None,
+                        &checked.to_variant(),
+                    )
+                } else {
+                    gio::SimpleAction::new(&action_name, None)
+                };
+                action.set_enabled(*enabled);
+                action.connect_activate(move |_, _| {
+                    crate::menu::action_triggered(id);
+                });
+                group.add_action(&action);
+                section.append(Some(text), Some(&format!("m.{action_name}")));
+                count += 1;
+            }
+            MenuNode::Submenu { title, children } => {
+                let submenu = build_menu_model(children, group);
+                section.append_submenu(Some(title), &submenu);
+                count += 1;
+            }
+            MenuNode::Separator => {
+                flush(&menu, &section, &mut count);
+            }
+        }
+    }
+    flush(&menu, &section, &mut count);
+    menu
 }
 
 pub(crate) fn radio_group(id: NativeId, previous: Option<NativeId>) {

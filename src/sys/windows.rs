@@ -42,6 +42,7 @@ use crate::geometry::{
     size_from_96dpi,
 };
 use crate::layout::Orientation;
+use crate::menu::MenuNode;
 use crate::Color;
 
 /// `TBM_GETPOS`, which windows-rs does not generate: track bar
@@ -369,6 +370,9 @@ fn dispatch_form(core: &Rc<Core>, msg: u32, wp: usize, lp: isize) -> Option<isiz
             // a subclass, this achieves the same without one.
             let low = (wp as u32) & 0xffff;
             let high = ((wp as u32) >> 16) & 0xffff;
+            if lp == 0 && high == 0 && crate::menu::action_triggered(low as NativeId) {
+                return Some(0);
+            }
             if lp == 0 && high == 0 && low == IDOK.0 as u32 {
                 let focus = unsafe { GetFocus() };
                 if let Some(focused) = lookup(focus.0 as NativeId)
@@ -598,10 +602,13 @@ pub(crate) fn create_widget(
 }
 
 pub(crate) fn destroy(id: NativeId) {
-    FRAMES.with(|frames| {
+    // try_with: a Core can drop during thread-local teardown (menu
+    // action closures keep widget handles alive until their own
+    // thread locals die).
+    let _ = FRAMES.try_with(|frames| {
         frames.borrow_mut().remove(&id);
     });
-    INSETS.with(|insets| {
+    let _ = INSETS.try_with(|insets| {
         insets.borrow_mut().remove(&id);
     });
     let hwnd = HWND(id as _);
@@ -903,6 +910,77 @@ pub(crate) fn height_for_width(id: NativeId, width: i32) -> i32 {
         let text_height = rect.bottom - rect.top;
         (text_height + chrome.height).max(dialog_base_units_to_pixels(id, Size::new(20, 12)).height)
     }
+}
+
+thread_local! {
+    /// Window id → its menu bar handle, so a rebuild can destroy
+    /// the old bar first.
+    static MENU_BARS: RefCell<HashMap<NativeId, HMENU>> = RefCell::new(HashMap::new());
+}
+
+/// Builds (or rebuilds) the window's native menu bar from the
+/// portable description. Rebuilding is v1's update mechanism: an
+/// action change re-enters here with fresh state (walk updates
+/// items in place).
+pub(crate) fn set_menu(id: NativeId, nodes: &[MenuNode]) -> Result<()> {
+    unsafe {
+        let hwnd = HWND(id as _);
+        if let Some(old) = MENU_BARS.with(|bars| bars.borrow().get(&id).copied()) {
+            let _ = DestroyMenu(old);
+        }
+        let bar = CreateMenu().map_err(|e| Error::Platform(format!("CreateMenu: {e}")))?;
+        build_menu(bar, nodes)?;
+        SetMenu(hwnd, Some(bar)).map_err(|e| Error::Platform(format!("SetMenu: {e}")))?;
+        let _ = DrawMenuBar(hwnd);
+        MENU_BARS.with(|bars| bars.borrow_mut().insert(id, bar));
+        Ok(())
+    }
+}
+
+// Edition 2024 would want an unsafe block around every call in
+// this leaf helper; the whole body is menu API calls.
+#[allow(unsafe_op_in_unsafe_fn)]
+unsafe fn build_menu(menu: HMENU, nodes: &[MenuNode]) -> Result<()> {
+    for node in nodes {
+        match node {
+            MenuNode::Item {
+                id,
+                text,
+                enabled,
+                checked,
+                visible,
+                ..
+            } => {
+                // Hidden items are simply not inserted; the rebuild
+                // brings them back when they become visible.
+                if !*visible {
+                    continue;
+                }
+                let mut flags = MF_STRING;
+                if !*enabled {
+                    flags |= MF_GRAYED | MF_DISABLED;
+                }
+                if *checked {
+                    flags |= MF_CHECKED;
+                }
+                let wide: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
+                AppendMenuW(menu, flags, *id as usize, PCWSTR(wide.as_ptr()))
+                    .map_err(|e| Error::Platform(format!("AppendMenu: {e}")))?;
+            }
+            MenuNode::Submenu { title, children } => {
+                let sub = CreatePopupMenu().map_err(|e| Error::Platform(format!("CreatePopupMenu: {e}")))?;
+                build_menu(sub, children)?;
+                let wide: Vec<u16> = title.encode_utf16().chain(std::iter::once(0)).collect();
+                AppendMenuW(menu, MF_POPUP, sub.0 as usize, PCWSTR(wide.as_ptr()))
+                    .map_err(|e| Error::Platform(format!("AppendMenu: {e}")))?;
+            }
+            MenuNode::Separator => {
+                AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null())
+                    .map_err(|e| Error::Platform(format!("AppendMenu: {e}")))?;
+            }
+        }
+    }
+    Ok(())
 }
 
 pub(crate) fn radio_group(id: NativeId, previous: Option<NativeId>) {

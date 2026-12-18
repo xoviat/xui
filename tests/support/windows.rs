@@ -9,14 +9,15 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
-use windows::core::BOOL;
+use windows::core::{BOOL, PWSTR};
 use windows::Win32::Foundation::RECT;
 use windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled;
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumChildWindows, EnumWindows, GetClassNameW, GetParent, GetWindowLongW,
-    GetWindowTextLengthW, GetWindowTextW, GetWindowRect, IsWindowVisible, SendMessageW,
-    SetWindowPos, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER, WM_CLOSE, WM_GETTEXT,
-    WM_GETTEXTLENGTH, WM_SETTEXT, GWL_STYLE,
+    EnumChildWindows, EnumWindows, GetClassNameW, GetMenu, GetMenuItemCount,
+    GetMenuItemInfoW, GetMenuState, GetParent, GetWindowLongW, GetWindowTextLengthW,
+    GetWindowTextW, GetWindowRect, HMENU, IsWindowVisible, MENUITEMINFOW, MF_BYCOMMAND,
+    MIIM_ID, MIIM_STRING, MIIM_SUBMENU, SendMessageW, SetWindowPos, SWP_NOACTIVATE,
+    SWP_NOMOVE, SWP_NOZORDER, WM_CLOSE, WM_GETTEXT, WM_GETTEXTLENGTH, WM_SETTEXT, GWL_STYLE,
 };
 
 /// Press and release a button control as a mouse would.
@@ -300,6 +301,30 @@ impl Window {
         }
     }
 
+    /// The command id of the menu item with the given text,
+    /// searching submenus (for driving menu commands in tests).
+    pub fn menu_item_id(&self, text: &str) -> Option<u32> {
+        unsafe {
+            let menu = GetMenu(self.0);
+            if menu.is_invalid() {
+                return None;
+            }
+            find_menu_item(menu, text)
+        }
+    }
+
+    /// The menu state flags of a command (`MF_GRAYED`,
+    /// `MF_CHECKED`, ...), searched through submenus.
+    pub fn menu_item_state(&self, id: u32) -> u32 {
+        unsafe {
+            let menu = GetMenu(self.0);
+            if menu.is_invalid() {
+                return 0;
+            }
+            GetMenuState(menu, id, MF_BYCOMMAND)
+        }
+    }
+
     /// Resizes the window without moving it (`SetWindowPos` with
     /// outer width/height). The message round-trip is synchronous,
     /// so a repaint triggered by the resize has run when this
@@ -351,6 +376,36 @@ impl Window {
     /// message loop.
     pub fn close(&self) {
         self.send(WM_CLOSE, 0, 0);
+    }
+}
+
+/// Finds a menu item's command id by text, recursing into
+/// submenus.
+fn find_menu_item(menu: HMENU, text: &str) -> Option<u32> {
+    unsafe {
+        let count = GetMenuItemCount(Some(menu));
+        for index in 0..count {
+            let mut buffer = [0u16; 256];
+            let mut info = MENUITEMINFOW {
+                cbSize: std::mem::size_of::<MENUITEMINFOW>() as u32,
+                fMask: MIIM_ID | MIIM_STRING | MIIM_SUBMENU,
+                dwTypeData: PWSTR(buffer.as_mut_ptr()),
+                cch: buffer.len() as u32 - 1,
+                ..Default::default()
+            };
+            GetMenuItemInfoW(menu, index as u32, true, &mut info).ok()?;
+            if !info.hSubMenu.is_invalid() {
+                if let Some(id) = find_menu_item(info.hSubMenu, text) {
+                    return Some(id);
+                }
+            } else {
+                let len = buffer.iter().position(|&c| c == 0).unwrap_or(0);
+                if String::from_utf16_lossy(&buffer[..len]) == text {
+                    return Some(info.wID);
+                }
+            }
+        }
+        None
     }
 }
 
