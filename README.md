@@ -19,7 +19,9 @@ Three backends work end to end on CI (Windows, Linux, macOS):
   `LineEdit`, `TextEdit` (multiline, with compact height-for-width
   sizing), `LogView` (walk's read-only log pane, with a
   thread-safe output handle for filling it from other threads),
-  `LinkLabel` (walk's link markup, activation events),
+  `LinkLabel` (walk's link markup, activation events), `Icon`
+  (from images or files, applied with `MainWindow::set_icon` —
+  Windows renders it; GTK4/macOS have no per-window icon API),
   `CheckBox`, `RadioButton` (with walk's group
   semantics), `ProgressBar`, `Slider` (horizontal and vertical),
   `ListBox` (string items, selection and activation), `ImageView`
@@ -142,7 +144,7 @@ alignment) and stretch factors.
 | `LinkLabel` | text | text_changed, link_activated | current_link | ✓ | ✓ | gated |
 | `ListBox` | current_index, items | current_index_changed, item_activated | — | ✓ | ✓ | gated |
 | `LogView` | — | — | append_text, output, text | ✓ | ✓ | gated |
-| `MainWindow` | client_size, menu, size, title | — | build, child, children, layout, run | ✓ | ✓ | ✓ |
+| `MainWindow` | client_size, icon, menu, size, title | — | build, child, children, layout, run | ✓ | ✓ | ✓ |
 | `ProgressBar` | range, value | — | max_value, min_value | ✓ | ✓ | gated |
 | `PushButton` | text | clicked | — | ✓ | ✓ | ✓ |
 | `RadioButton` | checked, text | checked_changed, clicked | group | ✓ | ✓ | gated |
@@ -186,6 +188,8 @@ platform yet (walk's per-platform porting order).
 | `tests/drawing_linux.rs` | — | ✓ | — | every primitive runs in the paint callback and an explicit invalidate repaints; pixel reads are a Windows-only stage limit |
 | `tests/tabs_toolbar_windows.rs` | ✓ | — | — | native tab inserts, page show/hide, a user switch delivered as TCN_SELCHANGE through the wrapper (walk's two-window shape), and a toolbar click's WM_COMMAND firing the shared action |
 | `tests/tabs_toolbar_linux.rs` | — | ✓ | — | portable contracts: page bookkeeping, exactly-once current-page events, bounds-checked errors, toolbar item lists. Driving a notebook switch is a Windows-only stage limit |
+| `tests/imageicon_windows.rs` | ✓ | — | — | an icon built from pixels reaches the window: WM_GETICON returns it and GetIconInfo reports its 16x16 dimensions |
+| `tests/imageicon_linux.rs` | — | ✓ | — | icons are portable data: image/file loading round-trips and set_icon is the documented no-op |
 
 The cross-backend scenario (one nested tree, the same visibility,
 enablement and event checks) lives in `tests/support/scenario.rs`

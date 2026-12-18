@@ -30,7 +30,7 @@ Status of every walk example:
 | `externalwidgets` | blocked | widget subclassing from user code |
 | `filebrowser` | blocked | `Splitter`, `TableView`, `TreeView`, `WebView` |
 | `gradientcomposite` | blocked | gradient brushes, `Grid` layout, data binding |
-| `imageicon` | blocked | icons |
+| `imageicon` | **ported** (`imageicon.rs`) | — (adapted: `set_icon` applies on Windows only — GTK4 and macOS have no per-window icon API; walk's explicit icon disposal is unnecessary for pixel-data icons) |
 | `imageview` | **ported** (`imageview.rs`) | — (adapted: row boxes instead of `Grid{Columns: 2}`) |
 | `imageviewer` | **ported** (`imageviewer.rs`) | — (adapted: no icons on the Open items yet, the toolbar sits first in the window's box instead of walk's docked edge, and a page whose image fails to load stays in place) |
 | `linklabel` | **ported** (`linklabel.rs`) | — (adapted: activation reports through `current_link()` rather than a handler argument; prints to stdout instead of `log` — Rust's `log` needs a registered logger; per-link `Enabled`/`Visited` states not ported) |

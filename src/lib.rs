@@ -73,6 +73,7 @@ mod dialog;
 mod error;
 mod event;
 mod geometry;
+mod icon;
 mod layout;
 mod menu;
 mod sys;
@@ -86,6 +87,7 @@ pub use color::Color;
 pub use core::{Container, RadioButtonGroup, Widget};
 pub use error::{Error, Result};
 pub use event::{Event, Subscription};
+pub use icon::Icon;
 pub use geometry::{
     int_from_96dpi, int_to_96dpi, margins_from_96dpi, size_from_96dpi, size_to_96dpi,
     Alignment1D, Alignment2D, Margins, Point, Rectangle, Size,

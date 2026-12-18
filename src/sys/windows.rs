@@ -1376,6 +1376,101 @@ pub(crate) fn toolbar_set_items(id: NativeId, items: &[crate::menu::MenuNode]) -
     Ok(())
 }
 
+// The icon copy each window holds (WM_SETICON retains the handle
+// we pass; the previous one is destroyed only once replaced —
+// walk's window does the same bookkeeping around `SetIcon`).
+thread_local! {
+    static WINDOW_ICONS: RefCell<HashMap<NativeId, HICON>> = RefCell::new(HashMap::new());
+}
+
+/// Builds a classic Win32 icon from straight-alpha RGBA pixels:
+/// a premultiplied top-down color DIB plus an all-opaque mask
+/// (walk's `createAlphaCursorOrIconFromImage` path).
+fn create_icon(pixels: &image::RgbaImage) -> Option<HICON> {
+    use windows::Win32::Graphics::Gdi::{
+        CreateBitmap, CreateDIBSection, BI_RGB, BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS,
+        DeleteObject, HBITMAP, HGDIOBJ,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::{CreateIconIndirect, ICONINFO};
+    let (width, height) = (pixels.width() as i32, pixels.height() as i32);
+    let mut color_bits: *mut c_void = std::ptr::null_mut();
+    let color_info = BITMAPINFO {
+        bmiHeader: BITMAPINFOHEADER {
+            biSize: size_of::<BITMAPINFOHEADER>() as u32,
+            biWidth: width,
+            biHeight: -height,
+            biPlanes: 1,
+            biBitCount: 32,
+            biCompression: BI_RGB.0,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    unsafe {
+        let color = CreateDIBSection(
+            None,
+            &color_info,
+            DIB_RGB_COLORS,
+            &mut color_bits,
+            None,
+            0,
+        )
+        .ok()?;
+        let buffer = std::slice::from_raw_parts_mut(
+            color_bits as *mut u8,
+            (width * height * 4) as usize,
+        );
+        for (source, target) in pixels.pixels().zip(buffer.as_chunks_mut::<4>().0) {
+            let alpha = u16::from(source[3]);
+            target[0] = (u16::from(source[2]) * alpha / 255) as u8;
+            target[1] = (u16::from(source[1]) * alpha / 255) as u8;
+            target[2] = (u16::from(source[0]) * alpha / 255) as u8;
+            target[3] = source[3];
+        }
+        // A zeroed mask: every pixel opaque (the color bitmap's
+        // alpha decides, as on modern Windows).
+        let mask_stride = ((width + 31) / 32) * 4;
+        let zeros = vec![0u8; (mask_stride * height) as usize];
+        let mask = CreateBitmap(width, height, 1, 1, Some(zeros.as_ptr() as *const c_void));
+        let info = ICONINFO {
+            fIcon: windows::core::BOOL(1),
+            xHotspot: 0,
+            yHotspot: 0,
+            hbmMask: mask,
+            hbmColor: HBITMAP(color.0),
+        };
+        let icon = CreateIconIndirect(&info).ok();
+        let _ = DeleteObject(HGDIOBJ(mask.0));
+        let _ = DeleteObject(HGDIOBJ(color.0));
+        icon
+    }
+}
+
+pub(crate) fn window_set_icon(window: NativeId, pixels: &image::RgbaImage) {
+    use windows::Win32::UI::WindowsAndMessaging::{ICON_BIG, ICON_SMALL, WM_SETICON};
+    let Some(icon) = create_icon(pixels) else {
+        return;
+    };
+    unsafe {
+        let hwnd = HWND(window as *mut c_void);
+        for which in [ICON_BIG, ICON_SMALL] {
+            let _ = SendMessageW(
+                hwnd,
+                WM_SETICON,
+                Some(WPARAM(which as usize)),
+                Some(LPARAM(icon.0 as isize)),
+            );
+        }
+    }
+    if let Some(previous) = WINDOW_ICONS.with(|icons| icons.borrow_mut().insert(window, icon)) {
+        // Only our own previous copy — never the class default the
+        // first call returns.
+        unsafe {
+            let _ = DestroyIcon(previous);
+        }
+    }
+}
+
 /// A GDI+ ARGB color from ours: 0xAARRGGBB, the opposite channel
 /// order from GDI's COLORREF.
 fn gdiplus_color(color: Color) -> u32 {

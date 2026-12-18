@@ -741,6 +741,10 @@ pub(crate) fn toolbar_set_items(_id: NativeId, _items: &[crate::menu::MenuNode])
     Err(Error::Unsupported("toolbar_set_items"))
 }
 
+/// macOS windows show the application icon (set in the app bundle,
+/// not per window) — no per-window icon API to mirror.
+pub(crate) fn window_set_icon(_window: NativeId, _pixels: &image::RgbaImage) {}
+
 pub(crate) fn statusbar_set_items(
     _id: NativeId,
     items: &[crate::sys::StatusItemSpec],

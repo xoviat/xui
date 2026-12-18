@@ -48,6 +48,17 @@ impl MainWindow {
         sys::set_title(self.0.id, title)
     }
 
+    /// Sets the window's icon (walk's `MainWindow.Icon`), built
+    /// from the icon's pixels. Windows applies it to the title
+    /// bar, the taskbar and Alt-Tab; GTK4 does not let
+    /// applications set window icons from pixels (the desktop
+    /// picks one from the launcher entry) and macOS shows the
+    /// application icon — both are no-ops, as walk's per-OS story
+    /// differs there too.
+    pub fn set_icon(&self, icon: &crate::Icon) {
+        crate::sys::window_set_icon(self.0.id, &icon.pixels);
+    }
+
     /// Installs the menu bar across the top of the window. Action
     /// changes after this call rebuild the bar so they show up.
     /// Not supported on macOS yet (the menu gate).

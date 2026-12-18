@@ -1149,6 +1149,12 @@ fn draw_wrapped(cr: &gtk4::cairo::Context, text: &str, rect: Rectangle, alignmen
 /// a single child, so the menubar and the fixed container share a
 /// vertical box; rebuilding is v1's update mechanism (walk updates
 /// items in place).
+/// GTK4 has no API for setting a window icon from pixels — the
+/// desktop derives the window/launcher icon from the startup
+/// application ID instead (walk's GTK story has no equivalent of
+/// `SetIcon` either). No-op by design.
+pub(crate) fn window_set_icon(_window: NativeId, _pixels: &image::RgbaImage) {}
+
 /// Adds a page to a tab widget (walk's TabPage registration):
 /// GTK's notebook takes the widget itself plus the title.
 pub(crate) fn tabwidget_add(tab: NativeId, page: NativeId, title: &str) -> Result<()> {
