@@ -1,7 +1,7 @@
 //! Win32 implementation of the platform layer.
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ffi::c_void;
 use std::iter;
 use std::rc::Rc;
@@ -26,7 +26,13 @@ use windows::Win32::UI::Controls::{
     BCM_GETIDEALSIZE, BST_CHECKED, BST_UNCHECKED, EM_SETREADONLY, ICC_BAR_CLASSES,
     ICC_LINK_CLASS, ICC_LISTVIEW_CLASSES, ICC_PROGRESS_CLASS, ICC_TAB_CLASSES,
     ICC_TREEVIEW_CLASSES, INITCOMMONCONTROLSEX, InitCommonControlsEx, LM_GETIDEALSIZE,
-    NMLINK, NM_CLICK, NMHDR, NM_RETURN, NMMOUSE, PBM_GETPOS, PBM_GETRANGE,
+    LVCFMT_CENTER, LVCFMT_LEFT, LVCFMT_RIGHT, LVCF_TEXT, LVCF_WIDTH, LVCF_FMT, LVCOLUMNW,
+    LVIF_STATE, LVIF_TEXT, LVIS_SELECTED, LVITEMW, LVM_DELETEALLITEMS, LVM_DELETECOLUMN, LVM_GETNEXTITEM,
+    LVM_INSERTCOLUMNW, LVM_INSERTITEMW, LVM_SETITEMSTATE, LVM_SETITEMTEXTW,
+    LVM_SETEXTENDEDLISTVIEWSTYLE, LVN_ITEMCHANGED, LVNI_SELECTED, LVS_EX_CHECKBOXES,
+    LVS_EX_DOUBLEBUFFER, LVS_EX_FULLROWSELECT, LVS_EX_HEADERDRAGDROP, LVS_EX_LABELTIP,
+    LVS_REPORT, LVS_SHOWSELALWAYS, LVS_SINGLESEL, NMLINK, NM_CLICK, NMHDR, NM_RETURN,
+    NMMOUSE, NMLISTVIEW, PBM_GETPOS, PBM_GETRANGE,
     PBM_SETPOS, PBM_SETRANGE32, SBARS_SIZEGRIP, SBARS_TOOLTIPS, SB_SETPARTS, SB_SETTEXT,
     SB_SETTIPTEXTW, TB_AUTOSIZE, TB_ADDBUTTONSW, TB_BUTTONSTRUCTSIZE, TB_DELETEBUTTON,
     TB_ENDTRACK, TB_GETBUTTONSIZE, TB_BUTTONCOUNT, TB_THUMBPOSITION,
@@ -122,6 +128,11 @@ struct BitmapEntry {
 thread_local! {
     static NUMBERS: RefCell<HashMap<NativeId, (NativeId, NativeId)>> = RefCell::new(HashMap::new());
     static NUMBER_CHILD: RefCell<HashMap<NativeId, NativeId>> = RefCell::new(HashMap::new());
+    /// Table views whose selection is being set programmatically:
+    /// the LVN_ITEMCHANGED storm of a multi-row set is swallowed
+    /// and the portable side publishes once (SETTING_TEXT
+    /// pattern).
+    static SETTING_TABLE: RefCell<HashSet<NativeId>> = RefCell::new(HashSet::new());
 }
 
 // Tab widgets: the wrapper id -> the inner SysTabControl32 (walk's
@@ -561,6 +572,7 @@ fn dispatch_form(core: &Rc<Core>, msg: u32, wp: usize, lp: isize) -> Option<isiz
                 || hdr.code == NM_RETURN
                 || hdr.code == TCN_SELCHANGE
                 || hdr.code == UDN_DELTAPOS
+                || hdr.code == LVN_ITEMCHANGED
             {
                 // The sending control: its identifier where it has
                 // one, else its window (toolbars and the inner tab
@@ -623,6 +635,26 @@ fn dispatch_form(core: &Rc<Core>, msg: u32, wp: usize, lp: isize) -> Option<isiz
                         if next != target.number_value.get() {
                             let _ = number_set_value(target.id, next);
                             edit.commit(next);
+                        }
+                        return Some(0);
+                    }
+                    // The table selection changed (walk's
+                    // TableView.WndProc on LVN_ITEMCHANGED): only
+                    // state changes that SELECT a row publish — a
+                    // move deselects and selects, so this stays
+                    // once per new selection (walk publishes on
+                    // both, its handler re-reads the same state).
+                    Kind::TableView if hdr.code == LVN_ITEMCHANGED => {
+                        let setting = SETTING_TABLE
+                            .try_with(|setting| setting.borrow().contains(&target.id))
+                            .unwrap_or(false);
+                        let view = unsafe { &*(lp as *const NMLISTVIEW) };
+                        let selected_bit = LVIS_SELECTED.0;
+                        if !setting
+                            && view.uChanged.contains(LVIF_STATE)
+                            && (view.uNewState & selected_bit) != 0
+                        {
+                            target.raise_table_selection_changed();
                         }
                         return Some(0);
                     }
@@ -711,6 +743,19 @@ pub(crate) fn create_widget(
             Kind::MainWindow => (MAIN_WINDOW_CLASS, WS_OVERLAPPEDWINDOW, WS_EX_CONTROLPARENT),
             Kind::Composite => (COMPOSITE_CLASS, WS_CHILD | WS_VISIBLE, WS_EX_CONTROLPARENT),
             Kind::Label => (w!("STATIC"), WS_CHILD | WS_VISIBLE, Default::default()),
+            // walk's TableView: the system list view in report
+            // mode (walk registers its own window class around
+            // one and uses LVS_OWNERDATA virtualization; v1 adds
+            // rows directly — see tableview.rs's module docs).
+            Kind::TableView => (
+                w!("SysListView32"),
+                WINDOW_STYLE(
+                    WS_CHILD.0 | WS_VISIBLE.0 | WS_TABSTOP.0 | WS_BORDER.0
+                        | LVS_REPORT
+                        | LVS_SHOWSELALWAYS,
+                ),
+                WS_EX_CONTROLPARENT,
+            ),
             // walk's LinkLabel: the SysLink common control, whose
             // text carries the link markup.
             Kind::LinkLabel => (
@@ -1561,6 +1606,188 @@ pub(crate) fn toolbar_set_items(id: NativeId, items: &[crate::menu::MenuNode]) -
             );
         }
         let _ = SendMessageW(hwnd, TB_AUTOSIZE, None, None);
+    }
+    Ok(())
+}
+
+pub(crate) fn table_set_content(id: NativeId, spec: &crate::sys::TableContentSpec) -> Result<()> {
+    let hwnd = HWND(id as *mut c_void);
+    // Rebuilding rows can raise LVN_ITEMCHANGED for dropped
+    // selection; content changes are not selection changes.
+    SETTING_TABLE.with(|setting| setting.borrow_mut().insert(id));
+    let result = table_set_content_inner(id, hwnd, spec);
+    SETTING_TABLE.with(|setting| setting.borrow_mut().remove(&id));
+    result
+}
+
+fn table_set_content_inner(
+    id: NativeId,
+    hwnd: HWND,
+    spec: &crate::sys::TableContentSpec,
+) -> Result<()> {
+    use crate::geometry::HAlign;
+    unsafe {
+        // walk's extended style set (its config reduces to these),
+        // plus header reordering and checkboxes from the spec.
+        let mut extended = LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER | LVS_EX_LABELTIP;
+        if spec.columns_orderable {
+            extended |= LVS_EX_HEADERDRAGDROP;
+        }
+        if spec.check_boxes {
+            extended |= LVS_EX_CHECKBOXES;
+        }
+        let _ = SendMessageW(
+            hwnd,
+            LVM_SETEXTENDEDLISTVIEWSTYLE,
+            Some(WPARAM(0)),
+            Some(LPARAM(extended as isize)),
+        );
+
+        // Single vs multi selection lives in the window style
+        // (walk's MultiSelection config).
+        let style = GetWindowLongW(hwnd, GWL_STYLE) as u32;
+        let wanted = if spec.multi_selection {
+            style & !LVS_SINGLESEL
+        } else {
+            style | LVS_SINGLESEL
+        };
+        if wanted != style {
+            SetWindowLongW(hwnd, GWL_STYLE, wanted as i32);
+        }
+
+        // Columns from scratch (walk clears its column list on
+        // updates); a bounded loop so a control that keeps
+        // answering cannot spin.
+        for _ in 0..1024 {
+            if SendMessageW(hwnd, LVM_DELETECOLUMN, Some(WPARAM(0)), None).0 == 0 {
+                break;
+            }
+        }
+        let _ = SendMessageW(hwnd, LVM_DELETEALLITEMS, None, None);
+        let dpi = dpi(id);
+        for (index, column) in spec.columns.iter().enumerate() {
+            let fmt = match column.halign {
+                HAlign::Near => LVCFMT_LEFT,
+                HAlign::Center => LVCFMT_CENTER,
+                HAlign::Far => LVCFMT_RIGHT,
+            };
+            let mut text: Vec<u16> = column.title.encode_utf16().chain(std::iter::once(0)).collect();
+            let column_data = LVCOLUMNW {
+                mask: LVCF_TEXT | LVCF_WIDTH | LVCF_FMT,
+                fmt,
+                cx: int_from_96dpi(column.width96, dpi),
+                pszText: windows::core::PWSTR(text.as_mut_ptr()),
+                iSubItem: index as i32,
+                ..Default::default()
+            };
+            let _ = SendMessageW(
+                hwnd,
+                LVM_INSERTCOLUMNW,
+                Some(WPARAM(index)),
+                Some(LPARAM(&column_data as *const LVCOLUMNW as isize)),
+            );
+        }
+
+        // Rows: one insert per row, one set-text per further cell
+        // (walk drives virtual rows through its model callbacks).
+        for (row, cells) in spec.rows.iter().enumerate() {
+            let first = cells.first().map(String::as_str).unwrap_or_default();
+            let mut text: Vec<u16> = first.encode_utf16().chain(std::iter::once(0)).collect();
+            let item = LVITEMW {
+                mask: LVIF_TEXT,
+                iItem: row as i32,
+                iSubItem: 0,
+                pszText: windows::core::PWSTR(text.as_mut_ptr()),
+                ..Default::default()
+            };
+            let _ = SendMessageW(
+                hwnd,
+                LVM_INSERTITEMW,
+                None,
+                Some(LPARAM(&item as *const LVITEMW as isize)),
+            );
+            for (column, cell) in cells.iter().enumerate().skip(1) {
+                let mut text: Vec<u16> = cell.encode_utf16().chain(std::iter::once(0)).collect();
+                let item = LVITEMW {
+                    mask: LVIF_TEXT,
+                    iItem: row as i32,
+                    iSubItem: column as i32,
+                    pszText: windows::core::PWSTR(text.as_mut_ptr()),
+                    ..Default::default()
+                };
+                let _ = SendMessageW(
+                    hwnd,
+                    LVM_SETITEMTEXTW,
+                    Some(WPARAM(row)),
+                    Some(LPARAM(&item as *const LVITEMW as isize)),
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn table_selected(id: NativeId) -> Vec<usize> {
+    let hwnd = HWND(id as *mut c_void);
+    let mut indexes = Vec::new();
+    let mut current = -1isize;
+    loop {
+        let next = unsafe {
+            SendMessageW(
+                hwnd,
+                LVM_GETNEXTITEM,
+                Some(WPARAM(current as usize)),
+                Some(LPARAM(LVNI_SELECTED as isize)),
+            )
+            .0
+        };
+        if next < 0 {
+            break;
+        }
+        indexes.push(next as usize);
+        current = next;
+    }
+    indexes
+}
+
+pub(crate) fn table_set_selection(id: NativeId, indexes: &[usize]) -> Result<()> {
+    let hwnd = HWND(id as *mut c_void);
+    // The notifications of a programmatic set are swallowed; the
+    // portable side publishes once after (walk publishes from each
+    // LVN — its handler re-reads the same final state, so the
+    // once-per-change contract xui documents is the same result).
+    SETTING_TABLE.with(|setting| setting.borrow_mut().insert(id));
+    unsafe {
+        // Walk's SetSelectedIndexes replaces the selection: clear
+        // everything first (-1 addresses all rows), then select
+        // the wanted ones. The LVN_ITEMCHANGED notifications that
+        // follow publish the portable event, as walk's do.
+        let mut item = LVITEMW {
+            mask: LVIF_STATE,
+            stateMask: LVIS_SELECTED,
+            ..Default::default()
+        };
+        item.state = std::mem::zeroed();
+        let _ = SendMessageW(
+            hwnd,
+            LVM_SETITEMSTATE,
+            Some(WPARAM(usize::MAX)),
+            Some(LPARAM(&item as *const LVITEMW as isize)),
+        );
+        item.state = LVIS_SELECTED;
+        for index in indexes {
+            item.iItem = *index as i32;
+            let _ = SendMessageW(
+                hwnd,
+                LVM_SETITEMSTATE,
+                Some(WPARAM(*index)),
+                Some(LPARAM(&item as *const LVITEMW as isize)),
+            );
+        }
+    }
+    SETTING_TABLE.with(|setting| setting.borrow_mut().remove(&id));
+    if let Some(core) = lookup(id) {
+        core.raise_table_selection_changed();
     }
     Ok(())
 }
@@ -2942,8 +3169,9 @@ pub(crate) fn measure(core: &Core) -> Measure {
         }
         // walk's greedyLayoutItem: min 50x50, ideal 100x100 in
         // 1/96" units — the custom widget's box, and walk's
-        // `NewGreedyLayoutItem` for its LogView.
-        Kind::CustomWidget | Kind::LogView => {
+        // `NewGreedyLayoutItem` for its LogView and TableView
+        // (walk returns that item straight from tableview.go).
+        Kind::CustomWidget | Kind::LogView | Kind::TableView => {
             let dpi = dpi(core.id) as i32;
             Measure {
                 min: Size::new(mul_div(50, dpi, 96), mul_div(50, dpi, 96)),

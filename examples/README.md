@@ -12,7 +12,7 @@ Two substitution rules apply:
 * Where an example needs *functionality* covered by a widely used
   cross-platform crate, the example may use that crate directly —
   as a **dev-dependency only**: the xui library itself must not
-  depend on it. (`clipboard` uses `arboard`, `logview` uses `log` this way.)
+  depend on it. (`clipboard` uses `arboard`, `logview` uses `log`, and `tableview` uses `jiff` — for Go's builtin `time` — this way.)
 * Where walk uses Go's builtin `image` package, the Rust
   equivalent is the `image` crate — that one *is* a library
   dependency, because it plays the role of a standard library.
@@ -41,10 +41,10 @@ Status of every walk example:
 | `multiplepages` | **ported** (`multiplepages.rs`) | — (adapted: the machinery composes a MainWindow instead of Go-embedding one, the vertical nav bar is not wrapped in a `ScrollView`, toolbar buttons are text-only until icons reach bars, and the title update runs inline where walk publishes an event) |
 | `notifyicon` | blocked | tray icons |
 | `progressindicator` | blocked | `Dialog`, fonts |
-| `settings` | blocked | settings/ini file API |
+| `settings` | blocked | the settings/ini persistence API (its `TableView` now exists) |
 | `slider` | **ported** (`slider.rs`) | — (adapted: cells placed directly through `GridLayout::place_next` — the same row-major flow walk's declarative builder computes; the button prints to stdout instead of Go's `log`) |
 | `statusbar` | **ported** (`statusbar.rs`) | — (adapted: no icons yet — the clicked item toggles its text only and the icon-only item is left out; the bar is the last box child instead of walk's docked window edge) |
-| `tableview` | blocked | `TableView`, cell styles |
+| `tableview` | **ported** (`tableview.rs`) | — (adapted: no StyleCell/alternating backgrounds — cell-level custom draw is not ported; no sorting; timestamps via `jiff`, Go's `time` stand-in) |
 | `webview` | blocked | `WebView` |
 | `webview_events` | blocked | `WebView` |
 

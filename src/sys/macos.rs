@@ -721,6 +721,21 @@ pub(crate) fn show_file_dialog(
 /// The parts of a status bar. StatusBar is gated on macOS, so
 /// nothing applies there; the entry completes the seam (the live
 /// backends read the specs' fields).
+/// TableView is gated with the other widgets on macOS.
+pub(crate) fn table_set_content(_id: NativeId, _spec: &crate::sys::TableContentSpec) -> Result<()> {
+    Err(Error::Unsupported("table_set_content"))
+}
+
+pub(crate) fn table_selected(_id: NativeId) -> Vec<usize> {
+    // TableView construction fails first; the getter exists so
+    // the portable API completes the seam.
+    Vec::new()
+}
+
+pub(crate) fn table_set_selection(_id: NativeId, _indexes: &[usize]) -> Result<()> {
+    Err(Error::Unsupported("table_set_selection"))
+}
+
 /// Tab widgets are gated with the other containers on macOS.
 pub(crate) fn tabwidget_add(_tab: NativeId, _page: NativeId, _title: &str) -> Result<()> {
     Err(Error::Unsupported("tabwidget_add"))

@@ -746,6 +746,14 @@ fn leaf_layout_flags(core: &Core) -> LayoutFlags {
         // walk's spacers: Shrinkable+Growable on the other axis
         // and Greedy on their own (NewHSpacer/NewVSpacer flags);
         // which one it is came from creation's orientation.
+        // walk's table view: NewGreedyLayoutItem (the example's
+        // table fills its window).
+        Kind::TableView => LayoutFlags::SHRINKABLE_HORZ
+            | LayoutFlags::SHRINKABLE_VERT
+            | LayoutFlags::GROWABLE_HORZ
+            | LayoutFlags::GROWABLE_VERT
+            | LayoutFlags::GREEDY_HORZ
+            | LayoutFlags::GREEDY_VERT,
         Kind::Spacer => {
             if core.orientation.get() == Orientation::Vertical {
                 LayoutFlags::SHRINKABLE_HORZ

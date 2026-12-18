@@ -24,6 +24,36 @@ pub struct Measure {
     pub ideal: Size,
 }
 
+/// One table column as the backends apply it (built portably from
+/// the public column).
+// The live backends read these fields; macOS gates TableView, so
+// the read-never lint is suppressed there rather than the type
+// splitting per platform.
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+#[derive(Clone, Debug)]
+pub struct TableColumnSpec {
+    pub title: String,
+    pub width96: i32,
+    pub halign: HAlign,
+}
+
+/// Everything a table view shows, as one trip across the seam
+/// (walk rebuilds too — its SetModel/column updates land together
+/// here).
+// The live backends read these fields; macOS gates TableView, so
+// the read-never lint is suppressed there rather than the type
+// splitting per platform.
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+#[derive(Debug)]
+pub struct TableContentSpec {
+    pub columns: Vec<TableColumnSpec>,
+    pub check_boxes: bool,
+    pub multi_selection: bool,
+    pub columns_orderable: bool,
+    /// Display strings per row, already formatted by the model.
+    pub rows: Vec<Vec<String>>,
+}
+
 /// One status bar item as the backends apply it (built portably
 /// from the item state, with the alignment tabs already parsed).
 ///

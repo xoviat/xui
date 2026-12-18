@@ -31,6 +31,7 @@ pub enum Kind {
     LogView,
     LinkLabel,
     ListBox,
+    TableView,
     ProgressBar,
     Slider,
     NumberEdit,
@@ -170,6 +171,12 @@ pub struct Core {
     /// The tab widget's current page changed (walk's
     /// `CurrentIndexChanged` on TabWidget).
     pub(crate) current_page_changed: Event,
+    /// The columns, model and style flags a table view shows
+    /// (walk keeps them on the view itself).
+    pub(crate) table: RefCell<crate::tableview::TableState>,
+    /// The table selection changed (walk's
+    /// `SelectedIndexesChanged`).
+    pub(crate) table_selection_changed: Event,
     /// Files were dropped on the window (walk's `DropFiles`).
     pub(crate) drop_files: Event,
     /// The number edit's value and range (walk's
@@ -223,6 +230,8 @@ impl Core {
             link_activated: Event::new(),
             tool_items: RefCell::new(Vec::new()),
             current_page_changed: Event::new(),
+            table: RefCell::new(crate::tableview::TableState::default()),
+            table_selection_changed: Event::new(),
             drop_files: Event::new(),
             current_drop_files: RefCell::new(Vec::new()),
             number_value: Cell::new(0.0),
@@ -294,6 +303,13 @@ impl Core {
         self.current_page_changed.publish();
     }
 
+    /// Only the backends with a table view raise this one; macOS
+    /// gates TableView.
+    #[cfg(any(target_os = "windows", target_os = "linux"))]
+    pub(crate) fn raise_table_selection_changed(&self) {
+        self.table_selection_changed.publish();
+    }
+
     /// Only the backends with drop support raise this one; macOS
     /// gates drops (see `sys::enable_drops`).
     #[cfg(any(target_os = "windows", target_os = "linux"))]
@@ -362,6 +378,8 @@ impl Core {
             link_activated: Event::new(),
             tool_items: RefCell::new(Vec::new()),
             current_page_changed: Event::new(),
+            table: RefCell::new(crate::tableview::TableState::default()),
+            table_selection_changed: Event::new(),
             drop_files: Event::new(),
             current_drop_files: RefCell::new(Vec::new()),
             number_value: Cell::new(0.0),

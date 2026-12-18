@@ -68,6 +68,15 @@ thread_local! {
     /// List box id (its scrolled window) → the list inside.
     static LIST_BOXES: RefCell<HashMap<NativeId, gtk4::ListBox>> = RefCell::new(HashMap::new());
 
+    /// Table views' built columns (a rebuild removes them first).
+    static TABLE_COLUMNS: RefCell<HashMap<NativeId, Vec<TreeViewColumn>>> =
+        RefCell::new(HashMap::new());
+
+    /// Table views whose selection is being set programmatically
+    /// right now: the tree selection signal is swallowed and the
+    /// portable side publishes once (SETTING_TEXT pattern).
+    static SETTING_TABLE: RefCell<HashSet<NativeId>> = RefCell::new(HashSet::new());
+
     /// Tab widgets whose select is programmatic right now: the
     /// notebook's switch-page is swallowed and the portable side
     /// applies the state itself (exactly-once, like SETTING_TEXT).
@@ -146,6 +155,22 @@ thread_local! {
         RefCell::new(HashMap::new());
 }
 
+// TreeView & friends are soft-deprecated since GTK 4.10; they
+// remain the only flat-list API that does not need a custom GObject
+// list model (v1's choice — see src/tableview.rs). Aliasing them
+// once under `allow` keeps the table code from re-triggering the
+// lint at every use.
+#[allow(deprecated)]
+type TreeView = gtk4::TreeView;
+#[allow(deprecated)]
+type TreeViewColumn = gtk4::TreeViewColumn;
+#[allow(deprecated)]
+type ListStore = gtk4::ListStore;
+#[allow(deprecated)]
+type CellRendererToggle = gtk4::CellRendererToggle;
+#[allow(deprecated)]
+type CellRendererText = gtk4::CellRendererText;
+
 fn next_id() -> NativeId {
     NEXT_ID.with(|next| {
         let id = next.get();
@@ -154,6 +179,9 @@ fn next_id() -> NativeId {
     })
 }
 
+// The TableView arm builds the soft-deprecated tree view (see
+// the aliases at the bottom); nothing else here is deprecated.
+#[allow(deprecated)]
 pub(crate) fn create_widget(
     kind: Kind,
     parent: Option<NativeId>,
@@ -374,6 +402,24 @@ pub(crate) fn create_widget(
         // walk's Spacer: an empty child (its size comes from the
         // portable flags; walk registers its own spacer class).
         Kind::Spacer => (Fixed::new().upcast(), None, None),
+        // walk's TableView: a tree view showing a flat list (GTK4
+        // has no list view widget; TreeView+ListStore is the
+        // equivalent — the example's rows behave as walk's do).
+        Kind::TableView => {
+            let view = TreeView::new();
+            let _ = view.selection().connect_changed(move |_| {
+                if SETTING_TABLE
+                    .try_with(|setting| setting.borrow().contains(&id))
+                    .unwrap_or(false)
+                {
+                    return;
+                }
+                if let Some(core) = lookup(id) {
+                    core.raise_table_selection_changed();
+                }
+            });
+            (view.upcast(), None, None)
+        }
         Kind::GroupBox => (Fixed::new().upcast(), None, None),
         // GTK has no status bar control (walk's
         // msctls_statusbar32): a plain box whose children the
@@ -1206,6 +1252,155 @@ pub(crate) fn enable_drops(id: NativeId) {
         true
     });
     window.add_controller(target);
+}
+
+// The tree-view API is soft-deprecated (see the aliases); the
+// allow covers its methods too — nothing else here is deprecated.
+#[allow(deprecated)]
+pub(crate) fn table_set_content(id: NativeId, spec: &crate::sys::TableContentSpec) -> Result<()> {
+    use crate::geometry::HAlign;
+    use gtk4::glib::prelude::ToValue;
+    use gtk4::glib::types::StaticType;
+    let Ok(view_widget) = widget(id) else {
+        return Err(Error::Invalid("table view is gone".into()));
+    };
+    let Ok(view) = view_widget.downcast::<TreeView>() else {
+        return Err(Error::Invalid("not a table view".into()));
+    };
+
+    // Columns from scratch (walk rebuilds its column list too).
+    let old_columns = TABLE_COLUMNS.with(|columns| columns.borrow_mut().remove(&id));
+    for column in old_columns.into_iter().flatten() {
+        view.remove_column(&column);
+    }
+
+    let mut types: Vec<gtk4::glib::Type> = spec
+        .columns
+        .iter()
+        .map(|_| String::static_type())
+        .collect();
+    if spec.check_boxes {
+        types.push(bool::static_type());
+    }
+    let store = ListStore::new(&types);
+    let checkbox_column = spec.columns.len() as u32;
+
+    for cells in &spec.rows {
+        let iter = store.append();
+        for (index, cell) in cells.iter().enumerate() {
+            store.set_value(&iter, index as u32, &cell.to_value());
+        }
+        if spec.check_boxes {
+            store.set_value(&iter, checkbox_column, &false.to_value());
+        }
+    }
+
+    if spec.check_boxes {
+        // Walk's CheckBoxes are view state (its example reads the
+        // model, but the toggle itself lives in the control); the
+        // toggle column writes the row's boolean back.
+        let toggle = CellRendererToggle::new();
+        let store_for_toggle = store.clone();
+        let _ = toggle.connect_toggled(move |_, path| {
+            if let Some(iter) = store_for_toggle.iter(&path) {
+                let current: bool = store_for_toggle
+                    .get_value(&iter, checkbox_column as i32)
+                    .get()
+                    .unwrap_or(false);
+                store_for_toggle.set_value(&iter, checkbox_column, &(!current).to_value());
+            }
+        });
+        let toggle_column = TreeViewColumn::new();
+        toggle_column.pack_start(&toggle, true);
+        toggle_column.add_attribute(&toggle, "active", checkbox_column as i32);
+        view.append_column(&toggle_column);
+        TABLE_COLUMNS.with(|columns| {
+            columns
+                .borrow_mut()
+                .entry(id)
+                .or_default()
+                .push(toggle_column)
+        });
+    }
+
+    let mut built = Vec::new();
+    for (index, column) in spec.columns.iter().enumerate() {
+        let renderer = CellRendererText::new();
+        let widget = TreeViewColumn::new();
+        widget.set_title(&column.title);
+        widget.set_min_width(column.width96);
+        widget.set_resizable(true);
+        // walk's ColumnsOrderable maps to the tree view's header
+        // reordering.
+        widget.set_reorderable(spec.columns_orderable);
+        widget.set_alignment(match column.halign {
+            HAlign::Near => 0.0,
+            HAlign::Center => 0.5,
+            HAlign::Far => 1.0,
+        });
+        widget.pack_start(&renderer, true);
+        widget.add_attribute(&renderer, "text", index as i32);
+        view.insert_column(&widget, -1);
+        built.push(widget);
+    }
+    TABLE_COLUMNS.with(|columns| {
+        columns.borrow_mut().insert(id, built);
+    });
+
+    // Replacing the model re-emits the selection signal; content
+    // changes are not selection changes.
+    SETTING_TABLE.with(|setting| setting.borrow_mut().insert(id));
+    view.set_model(Some(&store));
+    view.set_headers_clickable(true);
+    view.selection().set_mode(if spec.multi_selection {
+        gtk4::SelectionMode::Multiple
+    } else {
+        gtk4::SelectionMode::Browse
+    });
+    SETTING_TABLE.with(|setting| setting.borrow_mut().remove(&id));
+    Ok(())
+}
+
+#[allow(deprecated)]
+pub(crate) fn table_selected(id: NativeId) -> Vec<usize> {
+    let Ok(view_widget) = widget(id) else {
+        return Vec::new();
+    };
+    let Ok(view) = view_widget.downcast::<TreeView>() else {
+        return Vec::new();
+    };
+    let (paths, _model) = view.selection().selected_rows();
+    let mut indexes: Vec<usize> = paths
+        .iter()
+        .filter_map(|path| path.indices().first().copied())
+        .map(|index| index as usize)
+        .collect();
+    indexes.sort_unstable();
+    indexes
+}
+
+/// Walk's SetSelectedIndexes replaces the selection; the tree's
+/// changed signal is swallowed while we do (it would fire per
+/// call) and the portable side publishes once after.
+#[allow(deprecated)]
+pub(crate) fn table_set_selection(id: NativeId, indexes: &[usize]) -> Result<()> {
+    let Ok(view_widget) = widget(id) else {
+        return Err(Error::Invalid("table view is gone".into()));
+    };
+    let Ok(view) = view_widget.downcast::<TreeView>() else {
+        return Err(Error::Invalid("not a table view".into()));
+    };
+    SETTING_TABLE.with(|setting| setting.borrow_mut().insert(id));
+    let selection = view.selection();
+    selection.unselect_all();
+    for index in indexes {
+        selection.select_path(&gtk4::TreePath::from_indices(&[*index as i32]));
+    }
+    SETTING_TABLE.with(|setting| setting.borrow_mut().remove(&id));
+    if let Some(core) = lookup(id) {
+        core.raise_table_selection_changed();
+    }
+    Ok(())
 }
 
 /// The spin button shows the value (walk's setTextFromValue);
@@ -2160,8 +2355,9 @@ pub(crate) fn measure(core: &Core) -> Measure {
     // 1/96" units (GTK reports DPI 96, so pixels equal units).
     // walk's greedyLayoutItem sizes (min 50x50, ideal 100x100 in
     // 1/96" units, GTK reports DPI 96): the custom widget's box,
-    // and walk's `NewGreedyLayoutItem` for its LogView.
-    if matches!(core.kind, Kind::CustomWidget | Kind::LogView) {
+    // and walk's `NewGreedyLayoutItem` for its LogView and
+    // TableView.
+    if matches!(core.kind, Kind::CustomWidget | Kind::LogView | Kind::TableView) {
         if let Ok(widget) = widget(core.id) {
             widget.set_size_request(-1, -1);
         }

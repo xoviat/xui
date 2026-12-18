@@ -78,6 +78,7 @@ mod icon;
 mod layout;
 mod menu;
 mod sys;
+mod tableview;
 mod widgets;
 
 pub use accessibility::{AccLiveSetting, AccRole, AccState};
@@ -100,6 +101,7 @@ pub use dialog::{
     IDNO, IDOK, IDRETRY, IDTRY, IDYES,
 };
 pub use menu::{Action, Menu, MenuBar, MenuNode};
+pub use tableview::{TableModel, TableView, TableViewColumn};
 pub use widgets::{
     CheckBox, Composite, CustomWidget, GroupBox, HSpacer, ImageView, ImageViewMode, Label, LineEdit,
     LinkLabel, LinkLabelLink, ListBox, LogOutput, LogView, MainWindow, NumberEdit,

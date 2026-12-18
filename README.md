@@ -24,7 +24,9 @@ Three backends work end to end on CI (Windows, Linux, macOS):
   Windows renders it; GTK4/macOS have no per-window icon API),
   `NumberEdit` (value, range,
   increment), `GridLayout` (cells, spans, walk's flow),
-  `HSpacer`/`VSpacer`, `CheckBox`, `RadioButton` (with walk's group
+  `HSpacer`/`VSpacer`, `TableView` (columns, rows, checkboxes,
+  multi-selection through a `TableModel`), `CheckBox`,
+  `RadioButton` (with walk's group
   semantics), `ProgressBar`, `Slider` (horizontal and vertical),
   `ListBox` (string items, selection and activation), `ImageView`
   (six modes, file images, background color), `StatusBar` (items,
@@ -138,6 +140,7 @@ alignment) and stretch factors.
 | `Action` | checkable, checked, enabled, text, visible | triggered | — | ✓ | ✓ | gated (`set_menu`) |
 | `Menu` | — | — | action, separator, submenu | ✓ | ✓ | gated (`set_menu`) |
 | `MenuBar` | — | — | menu | ✓ | ✓ | gated (`set_menu`) |
+| `TableView` | check_boxes, columns_orderable, model, multi_selection, selected_indexes | selection_changed | add_column, columns, refresh | ✓ | ✓ | gated |
 | `CheckBox` | checked, text | checked_changed, clicked | — | ✓ | ✓ | gated |
 | `Composite` | — | — | child, children, layout | ✓ | ✓ | ✓ |
 | `CustomWidget` | invalidates_on_resize, paint_mode | — | invalidate | ✓ | ✓ | gated |
@@ -205,6 +208,8 @@ platform yet (walk's per-platform porting order).
 | `tests/gridlayout_linux.rs` | — | ✓ | — | portable contracts: flow cells, range bookkeeping, foreign-child and zero-span errors, re-placement. Geometry is a Windows-only stage limit |
 | `tests/multiplepages_windows.rs` | ✓ | — | — | the multiplepages pieces: vertical toolbar styles (CCS_VERT) with its buttons, and remove_child taking a page out of the container until its native window dies |
 | `tests/multiplepages_linux.rs` | — | ✓ | — | portable contracts: page container bookkeeping through remove + re-create, vertical toolbar action list. Native styles are a Windows-only stage limit |
+| `tests/tableview_windows.rs` | ✓ | — | — | rows and columns through the native list view (cell text, header count, checkbox style), and the exactly-once selection event driven through a button click |
+| `tests/tableview_linux.rs` | — | ✓ | — | portable contracts: columns, refresh with and without a model, selection round-trips with once-per-set events. Native rendering is a Windows-only stage limit |
 
 The cross-backend scenario (one nested tree, the same visibility,
 enablement and event checks) lives in `tests/support/scenario.rs`
