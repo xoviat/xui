@@ -297,10 +297,13 @@ impl Api {
             // A TabPage is a Composite with a title (it is created
             // under its TabWidget), so its platform columns follow
             // the composite's.
-            let kind = if name == "TabPage" {
-                "Kind::Composite".to_string()
-            } else {
-                format!("Kind::{name}")
+            let kind = match name {
+                // A TabPage is a Composite with a title...
+                "TabPage" => "Kind::Composite".to_string(),
+                // HSpacer/VSpacer are one widget (walk's two
+                // constructors) distinguished by orientation.
+                "HSpacer" | "VSpacer" => "Kind::Spacer".to_string(),
+                _ => format!("Kind::{name}"),
             };
             let windows = self
                 .created

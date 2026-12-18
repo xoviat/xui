@@ -73,6 +73,7 @@ mod dialog;
 mod error;
 mod event;
 mod geometry;
+mod gridlayout;
 mod icon;
 mod layout;
 mod menu;
@@ -87,6 +88,7 @@ pub use color::Color;
 pub use core::{Container, RadioButtonGroup, Widget};
 pub use error::{Error, Result};
 pub use event::{Event, Subscription};
+pub use gridlayout::GridLayout;
 pub use icon::Icon;
 pub use geometry::{
     int_from_96dpi, int_to_96dpi, margins_from_96dpi, size_from_96dpi, size_to_96dpi,
@@ -99,9 +101,9 @@ pub use dialog::{
 };
 pub use menu::{Action, Menu, MenuBar, MenuNode};
 pub use widgets::{
-    CheckBox, Composite, CustomWidget, GroupBox, ImageView, ImageViewMode, Label, LineEdit,
+    CheckBox, Composite, CustomWidget, GroupBox, HSpacer, ImageView, ImageViewMode, Label, LineEdit,
     LinkLabel, LinkLabelLink, ListBox, LogOutput, LogView, MainWindow, NumberEdit,
     ProgressBar, PushButton,
     RadioButton, Slider, StatusBar, StatusBarItem, StatusBarItems, TabPage, TabWidget, TextEdit,
-    ToolBar,
+    ToolBar, VSpacer,
 };

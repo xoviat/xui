@@ -56,6 +56,12 @@ impl LayoutFlags {
         Self(self.0 | other.0)
     }
 
+    /// The flags without `other` (walk clears single bits when a
+    /// child caps its own greedy size).
+    pub fn without(self, other: Self) -> Self {
+        Self(self.0 & !other.0)
+    }
+
     pub fn is_empty(self) -> bool {
         self.0 == 0
     }
@@ -317,7 +323,7 @@ pub(crate) fn start_layout(form: &Rc<Core>) {
         return;
     }
 
-    if form.layout.borrow().is_none() {
+    if form.layout.borrow().is_none() && form.grid.borrow().is_none() {
         // Without a layout the children keep the bounds the program
         // gave them.
         form.in_layout.set(false);
@@ -327,7 +333,14 @@ pub(crate) fn start_layout(form: &Rc<Core>) {
     let mut ctx = LayoutCtx::new(sys::dpi(form.id));
     let mut client = sys::client_size(form.id);
 
-    let min = box_min_size_for_size(form, client, &mut ctx);
+    let min = if form.has_grid() {
+        let grid = form.grid.borrow().clone();
+        grid.map_or(Size::new(0, 0), |grid| {
+            crate::gridlayout::grid_min_size_for_size(form, &grid, client, &mut ctx)
+        })
+    } else {
+        box_min_size_for_size(form, client, &mut ctx)
+    };
     if client.width < min.width || client.height < min.height {
         let new_client = Size::new(client.width.max(min.width), client.height.max(min.height));
         let outer = sys::outer_size_from_client(form.id, new_client);
@@ -339,6 +352,8 @@ pub(crate) fn start_layout(form: &Rc<Core>) {
 
     if let Some(layout) = form.layout.borrow().clone() {
         layout_container(form, &layout, client, &mut ctx);
+    } else if let Some(grid) = form.grid.borrow().clone() {
+        crate::gridlayout::layout_grid_container(form, &grid, client, &mut ctx);
     }
 
     form.in_layout.set(false);
@@ -378,17 +393,26 @@ fn layout_container(container: &Rc<Core>, layout: &Rc<BoxLayout>, size: Size, ct
     for (item, rect) in items.iter().zip(results) {
         let child = &item.core;
         apply_bounds(child, rect);
-        // Walk recurses into every container in the results, even when
-        // its own bounds did not change: a grandchild may have changed.
-        if child.kind.is_container()
-            && let Some(child_layout) = child.layout.borrow().clone()
-        {
-            layout_container(child, &child_layout, rect.size(), ctx);
-        }
+        layout_child_recursively(child, rect.size(), ctx);
     }
 }
 
-fn int_from_96dpi(value: i32, dpi: u32) -> i32 {
+/// Walk recurses into every laid-out container, even when its own
+/// bounds did not change: a grandchild may have changed. Both
+/// layout kinds recurse here (the box pass and the grid solver
+/// share it).
+pub(crate) fn layout_child_recursively(child: &Rc<Core>, size: Size, ctx: &mut LayoutCtx) {
+    if !child.kind.is_container() {
+        return;
+    }
+    if let Some(child_layout) = child.layout.borrow().clone() {
+        layout_container(child, &child_layout, size, ctx);
+    } else if let Some(child_grid) = child.grid.borrow().clone() {
+        crate::gridlayout::layout_grid_container(child, &child_grid, size, ctx);
+    }
+}
+
+pub(crate) fn int_from_96dpi(value: i32, dpi: u32) -> i32 {
     crate::geometry::int_from_96dpi(value, dpi)
 }
 
@@ -396,11 +420,13 @@ fn int_from_96dpi(value: i32, dpi: u32) -> i32 {
 /// returns a nil layout item for a container without a layout, and nil
 /// items are excluded everywhere.
 fn is_layout_participant(core: &Rc<Core>) -> bool {
-    !(core.kind.is_container() && core.layout.borrow().is_none())
+    !(core.kind.is_container()
+        && core.layout.borrow().is_none()
+        && core.grid.borrow().is_none())
 }
 
 /// Port of walk's `shouldLayoutItem`.
-fn should_layout_item(core: &Rc<Core>) -> bool {
+pub(crate) fn should_layout_item(core: &Rc<Core>) -> bool {
     core.visible.get() || core.always_consume_space.get()
 }
 
@@ -445,8 +471,15 @@ fn build_items(container: &Rc<Core>, layout: &Rc<BoxLayout>, ctx: &mut LayoutCtx
 
 /// The ideal (preferred) size of a widget, port of walk's `IdealSizer`
 /// as used by `boxLayoutItems`. Containers prefer their minimum size.
-fn item_ideal_size(core: &Rc<Core>, ctx: &mut LayoutCtx) -> Size {
-    if core.has_layout() {
+pub(crate) fn item_ideal_size(core: &Rc<Core>, ctx: &mut LayoutCtx) -> Size {
+    if core.has_grid() {
+        // walk's gridLayoutItem: IdealSize is MinSize.
+        let client = core.geometry.borrow().client_size;
+        let grid = core.grid.borrow().clone();
+        grid.map_or(Size::new(0, 0), |grid| {
+            crate::gridlayout::grid_min_size_for_size(core, &grid, client, ctx)
+        })
+    } else if core.has_layout() {
         let client = core.geometry.borrow().client_size;
         box_min_size_for_size(core, client, ctx)
     } else {
@@ -458,12 +491,18 @@ fn item_ideal_size(core: &Rc<Core>, ctx: &mut LayoutCtx) -> Size {
 /// its user-set minimum, clamped by its user-set maximum. Cached per
 /// pass, as walk caches it in `LayoutContext`. Port of walk's
 /// `minSizeEffective`.
-fn item_min_effective(core: &Rc<Core>, ctx: &mut LayoutCtx) -> Size {
+pub(crate) fn item_min_effective(core: &Rc<Core>, ctx: &mut LayoutCtx) -> Size {
     if let Some(&cached) = ctx.min_cache.get(&core.id) {
         return cached;
     }
 
-    let base = if core.has_layout() {
+    let base = if core.has_grid() {
+        let client = core.geometry.borrow().client_size;
+        let grid = core.grid.borrow().clone();
+        grid.map_or(Size::new(0, 0), |grid| {
+            crate::gridlayout::grid_min_size_for_size(core, &grid, client, ctx)
+        })
+    } else if core.has_layout() {
         let client = core.geometry.borrow().client_size;
         box_min_size_for_size(core, client, ctx)
     } else {
@@ -562,12 +601,51 @@ pub(crate) fn box_min_size_for_size(container: &Rc<Core>, size: Size, ctx: &mut 
 /// The layout flags of a widget: for a container the union of its
 /// children's flags, for a leaf a per-kind constant. Port of walk's
 /// `LayoutFlags` implementations.
-fn flags_of(core: &Rc<Core>) -> LayoutFlags {
-    if core.has_layout() {
+pub(crate) fn flags_of(core: &Rc<Core>) -> LayoutFlags {
+    if core.has_grid() {
+        grid_flags(core)
+    } else if core.has_layout() {
         box_layout_flags(core)
     } else {
         leaf_layout_flags(core)
     }
+}
+
+/// Port of walk's `gridLayoutItem.LayoutFlags`: the union of the
+/// placed children's flags (greedy stripped where the child caps
+/// its own size), or walk's empty-grid four when nothing is
+/// placed.
+fn grid_flags(container: &Rc<Core>) -> LayoutFlags {
+    let Some(grid) = container.grid.borrow().clone() else {
+        return LayoutFlags::NONE;
+    };
+    grid.with_cells(|data| {
+        if data.entries.is_empty() {
+            return LayoutFlags::SHRINKABLE_HORZ
+                | LayoutFlags::SHRINKABLE_VERT
+                | LayoutFlags::GROWABLE_HORZ
+                | LayoutFlags::GROWABLE_VERT;
+        }
+        let mut flags = LayoutFlags::NONE;
+        for id in data.entries.keys() {
+            let Some(child) = crate::sys::lookup(*id) else {
+                continue;
+            };
+            if !should_layout_item(&child) {
+                continue;
+            }
+            let mut child_flags = flags_of(&child);
+            let geometry = *child.geometry.borrow();
+            if child_flags.contains(LayoutFlags::GREEDY_HORZ) && geometry.max_size.width > 0 {
+                child_flags = child_flags.without(LayoutFlags::GREEDY_HORZ);
+            }
+            if child_flags.contains(LayoutFlags::GREEDY_VERT) && geometry.max_size.height > 0 {
+                child_flags = child_flags.without(LayoutFlags::GREEDY_VERT);
+            }
+            flags |= child_flags;
+        }
+        flags
+    })
 }
 
 /// Port of walk's `boxLayoutFlags`.
@@ -665,6 +743,22 @@ fn leaf_layout_flags(core: &Core) -> LayoutFlags {
         // walk's numberEditLayoutItem: flags zero (its sizes come
         // from measure).
         Kind::NumberEdit => LayoutFlags::NONE,
+        // walk's spacers: Shrinkable+Growable on the other axis
+        // and Greedy on their own (NewHSpacer/NewVSpacer flags);
+        // which one it is came from creation's orientation.
+        Kind::Spacer => {
+            if core.orientation.get() == Orientation::Vertical {
+                LayoutFlags::SHRINKABLE_HORZ
+                    | LayoutFlags::SHRINKABLE_VERT
+                    | LayoutFlags::GROWABLE_VERT
+                    | LayoutFlags::GREEDY_VERT
+            } else {
+                LayoutFlags::SHRINKABLE_HORZ
+                    | LayoutFlags::SHRINKABLE_VERT
+                    | LayoutFlags::GROWABLE_HORZ
+                    | LayoutFlags::GREEDY_HORZ
+            }
+        }
         // walk's statusBarLayoutItem: flags zero — the bar is
         // sized as a plain box child (walk docks it to the window
         // instead; see widgets::statusbar).

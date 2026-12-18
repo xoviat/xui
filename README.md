@@ -23,7 +23,8 @@ Three backends work end to end on CI (Windows, Linux, macOS):
   (from images or files, applied with `MainWindow::set_icon` —
   Windows renders it; GTK4/macOS have no per-window icon API),
   `NumberEdit` (value, range,
-  increment), `CheckBox`, `RadioButton` (with walk's group
+  increment), `GridLayout` (cells, spans, walk's flow),
+  `HSpacer`/`VSpacer`, `CheckBox`, `RadioButton` (with walk's group
   semantics), `ProgressBar`, `Slider` (horizontal and vertical),
   `ListBox` (string items, selection and activation), `ImageView`
   (six modes, file images, background color), `StatusBar` (items,
@@ -140,6 +141,7 @@ alignment) and stretch factors.
 | `Composite` | — | — | child, children, layout | ✓ | ✓ | ✓ |
 | `CustomWidget` | invalidates_on_resize, paint_mode | — | invalidate | ✓ | ✓ | gated |
 | `GroupBox` | title | — | child, children, layout | ✓ | ✓ | gated |
+| `HSpacer` | — | — | — | ✓ | ✓ | gated |
 | `ImageView` | background, image, margin, mode | image_changed, margin_changed | clear_image, image_path, invalidate | ✓ | ✓ | gated |
 | `Label` | text | text_changed | — | ✓ | ✓ | ✓ |
 | `LineEdit` | read_only, text | text_changed | — | ✓ | ✓ | gated |
@@ -157,6 +159,7 @@ alignment) and stretch factors.
 | `TabWidget` | current_index | current_page_changed | add_page, page, page_count | ✓ | ✓ | gated |
 | `TextEdit` | compact_height, read_only, text | text_changed | append_text | ✓ | ✓ | gated |
 | `ToolBar` | — | — | add_action, add_separator, item_count | ✓ | ✓ | gated |
+| `VSpacer` | — | — | — | ✓ | ✓ | gated |
 <!-- apidump:end -->
 
 "Gated" means construction returns `Error::Unsupported` on that
@@ -197,6 +200,8 @@ platform yet (walk's per-platform porting order).
 | `tests/dropfiles_linux.rs` | — | ✓ | — | the portable half: the handler attaches and the payload accessor stays clean. Delivering a drop is a Windows-only stage limit |
 | `tests/numberedit_windows.rs` | ✓ | — | — | walk's value/range/clamp contracts, the user EN_CHANGE commit through the child map, and a fabricated UDN_DELTAPOS stepping the value |
 | `tests/numberedit_linux.rs` | — | ✓ | — | the portable contracts through the native spin button: exactly-once events, range clamping, increment |
+| `tests/gridlayout_windows.rs` | ✓ | — | — | walk's flow placement, same-row/same-column cell origins, span anchors, and the spacer's greedy push verified from real bounds |
+| `tests/gridlayout_linux.rs` | — | ✓ | — | portable contracts: flow cells, range bookkeeping, foreign-child and zero-span errors, re-placement. Geometry is a Windows-only stage limit |
 
 The cross-backend scenario (one nested tree, the same visibility,
 enablement and event checks) lives in `tests/support/scenario.rs`

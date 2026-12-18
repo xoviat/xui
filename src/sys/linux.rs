@@ -371,6 +371,9 @@ pub(crate) fn create_widget(
             });
             (area.upcast(), None, None)
         }
+        // walk's Spacer: an empty child (its size comes from the
+        // portable flags; walk registers its own spacer class).
+        Kind::Spacer => (Fixed::new().upcast(), None, None),
         Kind::GroupBox => (Fixed::new().upcast(), None, None),
         // GTK has no status bar control (walk's
         // msctls_statusbar32): a plain box whose children the

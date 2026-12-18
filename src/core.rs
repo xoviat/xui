@@ -41,6 +41,7 @@ pub enum Kind {
     ToolBar,
     GroupBox,
     Composite,
+    Spacer,
     MainWindow,
 }
 
@@ -85,6 +86,10 @@ pub struct Core {
     pub(crate) children: RefCell<Vec<Rc<Core>>>,
     /// Layout of a container.
     pub(crate) layout: RefCell<Option<Rc<BoxLayout>>>,
+    /// The grid layout of a container, when it uses one instead of
+    /// a box layout (walk keeps `Layout` polymorphic; xui's two
+    /// kinds sit side by side, mutually exclusive).
+    pub(crate) grid: RefCell<Option<Rc<crate::GridLayout>>>,
     pub(crate) geometry: RefCell<Geometry>,
     pub(crate) visible: Cell<bool>,
     pub(crate) enabled: Cell<bool>,
@@ -187,6 +192,7 @@ impl Core {
             parent: RefCell::new(Weak::new()),
             children: RefCell::new(Vec::new()),
             layout: RefCell::new(None),
+            grid: RefCell::new(None),
             geometry: RefCell::new(Geometry::default()),
             visible: Cell::new(visible),
             enabled: Cell::new(true),
@@ -227,10 +233,17 @@ impl Core {
     }
 
     /// Whether this core is a container that participates in its
-    /// parent's layout. A container without a layout is excluded, as in
-    /// walk: its children keep the bounds the program gave them.
+    /// parent's layout. A container without any layout is excluded,
+    /// as in walk: its children keep the bounds the program gave
+    /// them.
     pub(crate) fn has_layout(&self) -> bool {
-        self.kind.is_container() && self.layout.borrow().is_some()
+        self.kind.is_container()
+            && (self.layout.borrow().is_some() || self.grid.borrow().is_some())
+    }
+
+    /// Whether this container lays its children out as a grid.
+    pub(crate) fn has_grid(&self) -> bool {
+        self.kind.is_container() && self.grid.borrow().is_some()
     }
 
     pub(crate) fn raise_clicked(&self) {
@@ -318,6 +331,7 @@ impl Core {
             parent: RefCell::new(Weak::new()),
             children: RefCell::new(Vec::new()),
             layout: RefCell::new(None),
+            grid: RefCell::new(None),
             geometry: RefCell::new(Geometry::default()),
             visible: Cell::new(true),
             enabled: Cell::new(true),
@@ -671,6 +685,24 @@ pub trait Container: Widget {
         layout.set_container(self.core());
         *self.core().layout.borrow_mut() = Some(layout);
         self.request_layout();
+    }
+
+    /// Attaches a grid layout to this container (walk's
+    /// `SetLayout` with a `GridLayout`): configure the grid first,
+    /// then read it back with [`grid_layout`](Container::grid_layout)
+    /// to place children. The two layout kinds are exclusive, as
+    /// walk's single `Layout` slot makes them.
+    fn set_grid_layout(&self, grid: crate::GridLayout) {
+        let grid = Rc::new(grid);
+        grid.attach(self.core());
+        *self.core().grid.borrow_mut() = Some(grid);
+        *self.core().layout.borrow_mut() = None;
+        self.request_layout();
+    }
+
+    /// The grid layout of the container, if it uses one.
+    fn grid_layout(&self) -> Option<Rc<crate::GridLayout>> {
+        self.core().grid.borrow().clone()
     }
 
     /// Returns the layout of the container, if any.

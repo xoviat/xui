@@ -806,6 +806,14 @@ pub(crate) fn create_widget(
                 WS_CHILD | WS_VISIBLE,
                 WS_EX_CONTROLPARENT,
             ),
+            // walk's Spacer: an empty window (walk registers its
+            // own spacer class; a static is equivalent here — the
+            // layout gives it its size from the portable flags).
+            Kind::Spacer => (
+                w!("STATIC"),
+                WS_CHILD | WS_VISIBLE,
+                Default::default(),
+            ),
             // walk's NumberEdit: a wrapper hosting the
             // right-aligned number edit and its up/down buddy
             // (walk's numberEditWindowClass).
