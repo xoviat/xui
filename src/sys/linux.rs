@@ -68,6 +68,11 @@ thread_local! {
     /// List box id (its scrolled window) → the list inside.
     static LIST_BOXES: RefCell<HashMap<NativeId, gtk4::ListBox>> = RefCell::new(HashMap::new());
 
+    /// Tab widgets whose select is programmatic right now: the
+    /// notebook's switch-page is swallowed and the portable side
+    /// applies the state itself (exactly-once, like SETTING_TEXT).
+    static SETTING_TAB: RefCell<HashSet<NativeId>> = RefCell::new(HashSet::new());
+
     /// Link label id → its parsed (id, href) pairs in order.
     /// Pango's markup has no `id` attribute (set_text offers
     /// `title` instead), so activation recovers the id here —
@@ -376,6 +381,29 @@ pub(crate) fn create_widget(
             None,
             None,
         ),
+        // walk's TabWidget hosts an inner tab control; GTK has the
+        // notebook itself — pages are appended by tabwidget_add
+        // (a widget with a parent cannot join a notebook).
+        Kind::TabWidget => {
+            let notebook = gtk4::Notebook::new();
+            let _ = notebook.connect_switch_page(move |_notebook, _page, page_num| {
+                if SETTING_TAB.with(|setting| setting.borrow().contains(&id)) {
+                    return;
+                }
+                if let Some(tab) = lookup(id) {
+                    crate::widgets::apply_current(&tab, page_num as usize);
+                }
+            });
+            (notebook.upcast(), None, None)
+        }
+        // walk's toolbar: a flat row; GTK4 has no toolbar widget,
+        // so buttons and separators fill a box (like the status
+        // bar's parts).
+        Kind::ToolBar => (
+            gtk4::Box::new(gtk4::Orientation::Horizontal, 2).upcast(),
+            None,
+            None,
+        ),
     };
 
     if kind == Kind::GroupBox {
@@ -417,7 +445,15 @@ pub(crate) fn create_widget(
         });
     }
 
-    if let Some(parent_id) = parent {
+    // Pages for a tab widget are appended by tabwidget_add (the
+    // notebook requires a parentless widget); everything else is
+    // put in the parent's fixed container below.
+    let under_notebook = parent
+        .and_then(lookup)
+        .is_some_and(|parent| parent.kind == Kind::TabWidget);
+    if let Some(parent_id) = parent
+        && !under_notebook
+    {
         let parent_widget = widget(parent_id)?;
         // A form's children live in the form's fixed container.
         let container: gtk4::Widget = match parent_widget.clone().downcast::<Window>() {
@@ -1113,6 +1149,92 @@ fn draw_wrapped(cr: &gtk4::cairo::Context, text: &str, rect: Rectangle, alignmen
 /// a single child, so the menubar and the fixed container share a
 /// vertical box; rebuilding is v1's update mechanism (walk updates
 /// items in place).
+/// Adds a page to a tab widget (walk's TabPage registration):
+/// GTK's notebook takes the widget itself plus the title.
+pub(crate) fn tabwidget_add(tab: NativeId, page: NativeId, title: &str) -> Result<()> {
+    let Ok(notebook) = widget(tab).and_then(|widget| {
+        widget
+            .downcast::<gtk4::Notebook>()
+            .map_err(|_| Error::Invalid("not a tab widget".into()))
+    }) else {
+        return Err(Error::Invalid("tab widget without a notebook".into()));
+    };
+    let Ok(page) = widget(page).and_then(|widget| {
+        widget
+            .downcast::<gtk4::Widget>()
+            .map_err(|_| Error::Invalid("page widget gone".into()))
+    }) else {
+        return Err(Error::Invalid("page widget is gone".into()));
+    };
+    notebook.append_page(&page, Some(&gtk4::Label::new(Some(title))));
+    Ok(())
+}
+
+/// The native half of a page switch: select the tab (GTK owns the
+/// page visibility; the switch-page signal is suppressed while a
+/// programmatic select runs — the portable side applies the state
+/// itself, as walk does after `TCM_SETCURSEL`).
+pub(crate) fn tabwidget_select(tab: NativeId, index: usize, _pages: &[NativeId]) -> Result<()> {
+    let Ok(notebook) = widget(tab).and_then(|widget| {
+        widget
+            .downcast::<gtk4::Notebook>()
+            .map_err(|_| Error::Invalid("not a tab widget".into()))
+    }) else {
+        return Err(Error::Invalid("tab widget without a notebook".into()));
+    };
+    SETTING_TAB.with(|setting| setting.borrow_mut().insert(tab));
+    notebook.set_current_page(Some(index as u32));
+    SETTING_TAB.with(|setting| setting.borrow_mut().remove(&tab));
+    Ok(())
+}
+
+/// Win32 pages are plain siblings that need ShowWindow; the
+/// notebook selects and shows its current page itself.
+pub(crate) fn tabwidget_show_pages(_pages: &[NativeId], _current: usize) {}
+
+/// Rebuilds a toolbar's buttons from menu nodes: a row of buttons
+/// bound to the shared actions (clicks go through
+/// `action_triggered`, the menu's path) with separators between
+/// them — walk's toolbar items are menu items too.
+pub(crate) fn toolbar_set_items(id: NativeId, items: &[crate::menu::MenuNode]) -> Result<()> {
+    use crate::menu::MenuNode;
+    let Ok(bar) = widget(id).and_then(|widget| {
+        widget
+            .downcast::<gtk4::Box>()
+            .map_err(|_| Error::Invalid("not a tool bar".into()))
+    }) else {
+        return Err(Error::Invalid("tool bar widget is gone".into()));
+    };
+    while let Some(child) = bar.first_child() {
+        bar.remove(&child);
+    }
+    for item in items {
+        match item {
+            MenuNode::Item {
+                id: action_id,
+                text,
+                enabled,
+                ..
+            } => {
+                let button = gtk4::Button::with_label(&crate::sys::mnemonic_for_gtk(text));
+                button.set_sensitive(*enabled);
+                let action_id = *action_id;
+                button.connect_clicked(move |_| {
+                    let _ = crate::menu::action_triggered(action_id);
+                });
+                bar.append(&button);
+            }
+            MenuNode::Separator => {
+                bar.append(&gtk4::Separator::new(gtk4::Orientation::Vertical));
+            }
+            // Submenus are a menu concept; the toolbar skips them
+            // in v1 (walk shows a dropdown button).
+            MenuNode::Submenu { .. } => {}
+        }
+    }
+    Ok(())
+}
+
 /// The parts of a status bar: GTK has no native equivalent, so
 /// the box gets one label per item (alignment, tooltip, click
 /// gesture) with separators between them — walk's parts drawn by

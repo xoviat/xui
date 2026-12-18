@@ -666,6 +666,18 @@ fn leaf_layout_flags(core: &Core) -> LayoutFlags {
         // sized as a plain box child (walk docks it to the window
         // instead; see widgets::statusbar).
         Kind::StatusBar => LayoutFlags::NONE,
+        // walk unions the current page's flags into the tab
+        // widget's item; v1 is always greedy (pages are greedy
+        // boxes in practice, and the image viewer needs the
+        // remaining space). Toolbars: walk's flags are zero for
+        // the horizontal case.
+        Kind::TabWidget => LayoutFlags::SHRINKABLE_HORZ
+            | LayoutFlags::SHRINKABLE_VERT
+            | LayoutFlags::GROWABLE_HORZ
+            | LayoutFlags::GROWABLE_VERT
+            | LayoutFlags::GREEDY_HORZ
+            | LayoutFlags::GREEDY_VERT,
+        Kind::ToolBar => LayoutFlags::NONE,
     }
 }
 

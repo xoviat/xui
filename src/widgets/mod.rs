@@ -18,7 +18,9 @@ mod linklabel;
 mod logview;
 mod slider;
 mod statusbar;
+mod tabwidget;
 mod textedit;
+mod toolbar;
 
 pub use button::PushButton;
 pub use checkbox::CheckBox;
@@ -36,6 +38,8 @@ pub use slider::Slider;
 pub use logview::{LogOutput, LogView};
 pub use linklabel::{LinkLabel, LinkLabelLink};
 pub use statusbar::{StatusBar, StatusBarItem, StatusBarItems};
+pub use tabwidget::{TabPage, TabWidget};
+pub use toolbar::ToolBar;
 pub use textedit::TextEdit;
 
 // Called by the backends when a radio button is clicked. Only the
@@ -51,6 +55,10 @@ pub(crate) use imageview::{imageview_measure, ImageViewState};
 // Status bar items live on their bar's core; the backends raise
 // their clicks through it.
 pub(crate) use statusbar::ItemInner;
+// The backends call this after a user switches tabs (macOS gates
+// tab widgets, so the export would be unused there).
+#[cfg(any(target_os = "windows", target_os = "linux"))]
+pub(crate) use tabwidget::apply_current;
 
 use std::rc::Rc;
 

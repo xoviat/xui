@@ -36,6 +36,8 @@ pub enum Kind {
     CustomWidget,
     ImageView,
     StatusBar,
+    TabWidget,
+    ToolBar,
     GroupBox,
     Composite,
     MainWindow,
@@ -156,6 +158,12 @@ pub struct Core {
     pub(crate) link_text: RefCell<String>,
     /// A link label link was activated (walk's `LinkActivated`).
     pub(crate) link_activated: Event,
+    /// The buttons a tool bar shows (walk's toolbar items are menu
+    /// items; they carry the shared actions).
+    pub(crate) tool_items: RefCell<Vec<crate::menu::MenuNode>>,
+    /// The tab widget's current page changed (walk's
+    /// `CurrentIndexChanged` on TabWidget).
+    pub(crate) current_page_changed: Event,
 }
 
 impl Core {
@@ -194,6 +202,8 @@ impl Core {
             current_link: RefCell::new(None),
             link_text: RefCell::new(String::new()),
             link_activated: Event::new(),
+            tool_items: RefCell::new(Vec::new()),
+            current_page_changed: Event::new(),
         })
     }
 
@@ -244,6 +254,12 @@ impl Core {
     #[cfg(any(target_os = "windows", target_os = "linux"))]
     pub(crate) fn raise_link_activated(&self) {
         self.link_activated.publish();
+    }
+
+    /// Raised by the portable tab switch (both live backends call
+    /// into it, as does `set_current_index`).
+    pub(crate) fn raise_current_page_changed(&self) {
+        self.current_page_changed.publish();
     }
 
     /// Runs a CustomWidget's paint callback with `canvas` over
@@ -303,6 +319,8 @@ impl Core {
             current_link: RefCell::new(None),
             link_text: RefCell::new(String::new()),
             link_activated: Event::new(),
+            tool_items: RefCell::new(Vec::new()),
+            current_page_changed: Event::new(),
         }
     }
 }

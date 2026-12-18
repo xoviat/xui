@@ -721,6 +721,26 @@ pub(crate) fn show_file_dialog(
 /// The parts of a status bar. StatusBar is gated on macOS, so
 /// nothing applies there; the entry completes the seam (the live
 /// backends read the specs' fields).
+/// Tab widgets are gated with the other containers on macOS.
+pub(crate) fn tabwidget_add(_tab: NativeId, _page: NativeId, _title: &str) -> Result<()> {
+    Err(Error::Unsupported("tabwidget_add"))
+}
+
+pub(crate) fn tabwidget_select(
+    _tab: NativeId,
+    _index: usize,
+    _pages: &[NativeId],
+) -> Result<()> {
+    Err(Error::Unsupported("tabwidget_select"))
+}
+
+pub(crate) fn tabwidget_show_pages(_pages: &[NativeId], _current: usize) {}
+
+/// Toolbars are gated with the other widgets on macOS.
+pub(crate) fn toolbar_set_items(_id: NativeId, _items: &[crate::menu::MenuNode]) -> Result<()> {
+    Err(Error::Unsupported("toolbar_set_items"))
+}
+
 pub(crate) fn statusbar_set_items(
     _id: NativeId,
     items: &[crate::sys::StatusItemSpec],

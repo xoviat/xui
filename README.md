@@ -24,7 +24,8 @@ Three backends work end to end on CI (Windows, Linux, macOS):
   semantics), `ProgressBar`, `Slider` (horizontal and vertical),
   `ListBox` (string items, selection and activation), `ImageView`
   (six modes, file images, background color), `StatusBar` (items,
-  tooltips, clicks), `GroupBox` — see the [support matrix](#support-matrix) for
+  tooltips, clicks), `TabWidget`/`TabPage` (pages, switching),
+  `ToolBar` (buttons sharing the menu's actions), `GroupBox` — see the [support matrix](#support-matrix) for
   properties, events and the macOS gate.
 - **Canvas drawing**: fills and strokes, ellipses (solid and
   cross-hatched), lines plain and styled with width and dash,
@@ -147,7 +148,10 @@ alignment) and stretch factors.
 | `RadioButton` | checked, text | checked_changed, clicked | group | ✓ | ✓ | gated |
 | `Slider` | range, value | value_changed | max_value, min_value, with_orientation | ✓ | ✓ | gated |
 | `StatusBar` | text, tool_tip, width | clicked | add, at, clear, contains, insert, is_empty, items, len, remove, remove_at | ✓ | ✓ | gated |
+| `TabPage` | — | — | — | ✓ | ✓ | gated |
+| `TabWidget` | current_index | current_page_changed | add_page, page, page_count | ✓ | ✓ | gated |
 | `TextEdit` | compact_height, read_only, text | text_changed | append_text | ✓ | ✓ | gated |
+| `ToolBar` | — | — | add_action, add_separator, item_count | ✓ | ✓ | gated |
 <!-- apidump:end -->
 
 "Gated" means construction returns `Error::Unsupported` on that
@@ -180,6 +184,8 @@ platform yet (walk's per-platform porting order).
 | `tests/linklabel_linux.rs` | — | ✓ | — | walk-style markup stored and read back exactly (the Pango conversion's parser is unit-tested in the backend); driving an activation is a Windows-only stage limit |
 | `tests/drawing_windows.rs` | ✓ | — | — | every new primitive read back from the widget's pixels: background, solid ellipse, polyline band, blitted bitmap, pattern fill, and font ink (hatch and dash run without pixel expectations) |
 | `tests/drawing_linux.rs` | — | ✓ | — | every primitive runs in the paint callback and an explicit invalidate repaints; pixel reads are a Windows-only stage limit |
+| `tests/tabs_toolbar_windows.rs` | ✓ | — | — | native tab inserts, page show/hide, a user switch delivered as TCN_SELCHANGE through the wrapper (walk's two-window shape), and a toolbar click's WM_COMMAND firing the shared action |
+| `tests/tabs_toolbar_linux.rs` | — | ✓ | — | portable contracts: page bookkeeping, exactly-once current-page events, bounds-checked errors, toolbar item lists. Driving a notebook switch is a Windows-only stage limit |
 
 The cross-backend scenario (one nested tree, the same visibility,
 enablement and event checks) lives in `tests/support/scenario.rs`

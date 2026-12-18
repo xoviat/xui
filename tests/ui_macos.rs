@@ -205,6 +205,14 @@ mod macos {
             "Bitmap must stay gated on macOS"
         );
         assert!(
+            xui::TabWidget::new(&mw).is_err(),
+            "TabWidget must stay gated on macOS"
+        );
+        assert!(
+            xui::ToolBar::new(&mw).is_err(),
+            "ToolBar must stay gated on macOS"
+        );
+        assert!(
             msg_box("gate", "gate", MsgBoxStyle::OK).is_err(),
             "msg_box must stay gated on macOS"
         );

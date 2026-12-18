@@ -10,6 +10,7 @@ use std::sync::OnceLock;
 use windows::Win32::Foundation::{COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM};
 use windows::Win32::Graphics::Gdi::{
     BeginPaint, BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BitBlt, BS_HATCHED, COLOR_WINDOW,
+    ScreenToClient,
     COLOR_WINDOWTEXT, CreateBrushIndirect, CreateCompatibleBitmap, CreateCompatibleDC,
     CreateDIBSection, CreateFontIndirectW, CreatePen, CreateSolidBrush, DEFAULT_GUI_FONT,
     DeleteDC, DeleteObject, DIB_RGB_COLORS, DrawTextW, DT_BOTTOM, DT_CENTER, DT_LEFT,
@@ -27,8 +28,13 @@ use windows::Win32::UI::Controls::{
     ICC_TREEVIEW_CLASSES, INITCOMMONCONTROLSEX, InitCommonControlsEx, LM_GETIDEALSIZE,
     NMLINK, NM_CLICK, NMHDR, NM_RETURN, NMMOUSE, PBM_GETPOS, PBM_GETRANGE,
     PBM_SETPOS, PBM_SETRANGE32, SBARS_SIZEGRIP, SBARS_TOOLTIPS, SB_SETPARTS, SB_SETTEXT,
-    SB_SETTIPTEXTW, TB_ENDTRACK, TB_THUMBPOSITION, TBM_GETRANGEMAX, TBM_GETRANGEMIN,
-    TBM_SETPOS, TBM_SETRANGEMAX, TBM_SETRANGEMIN, TBS_TOOLTIPS, TBS_VERT,
+    SB_SETTIPTEXTW, TB_AUTOSIZE, TB_ADDBUTTONSW, TB_BUTTONSTRUCTSIZE, TB_DELETEBUTTON,
+    TB_ENDTRACK, TB_GETBUTTONSIZE, TB_BUTTONCOUNT, TB_THUMBPOSITION,
+    TBSTATE_ENABLED, BTNS_AUTOSIZE, BTNS_SHOWTEXT, BTNS_SEP, TBSTYLE_LIST, TBSTYLE_FLAT,
+    TBSTYLE_TOOLTIPS, TBSTYLE_WRAPABLE, CCS_NODIVIDER, TCN_SELCHANGE, TCIF_TEXT, TBBUTTON,
+    TCITEMW, TBM_GETRANGEMAX, TBM_GETRANGEMIN, TBM_SETPOS, TBM_SETRANGEMAX, TBM_SETRANGEMIN,
+    TBS_TOOLTIPS, TBS_VERT, TCM_ADJUSTRECT, TCM_GETCURSEL, TCM_GETITEMCOUNT,
+    TCM_INSERTITEMW, TCM_SETCURSEL,
 };
 use windows::Win32::System::Com::{
     CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx,
@@ -104,6 +110,17 @@ struct BitmapEntry {
     dc: HDC,
     previous: HGDIOBJ,
     size: crate::geometry::Size,
+}
+
+// Tab widgets: the wrapper id -> the inner SysTabControl32 (walk's
+// hWndTab, sys-internal chrome like the group box frame) and the
+// reverse for notifications (the inner control's id is 0, so
+// NMHDR.hwndFrom identifies it). The strip's natural height,
+// captured before set_bounds resizes it.
+thread_local! {
+    static TABS: RefCell<HashMap<NativeId, NativeId>> = RefCell::new(HashMap::new());
+    static TAB_OF: RefCell<HashMap<NativeId, NativeId>> = RefCell::new(HashMap::new());
+    static TAB_NATURAL: RefCell<HashMap<NativeId, i32>> = RefCell::new(HashMap::new());
 }
 
 /// A synthetic id for offscreen bitmaps (they have no native
@@ -433,16 +450,18 @@ fn dispatch(core: &Rc<Core>, msg: u32, wp: usize, lp: isize) -> Option<isize> {
         }
     }
 
-    if core.kind == Kind::MainWindow {
-        dispatch_form(core, msg, wp, lp)
-    } else {
-        None
-    }
+    // The form-style messages (WM_NOTIFY, the lp==0 WM_COMMAND
+    // path for menus and toolbar buttons, ...) belong to every
+    // window of ours — a toolbar or status bar inside a composite
+    // gets them there too. The arms that are genuinely form-only
+    // gate themselves on MainWindow (see dispatch_form).
+    dispatch_form(core, msg, wp, lp)
 }
 
 fn dispatch_form(core: &Rc<Core>, msg: u32, wp: usize, lp: isize) -> Option<isize> {
     match msg {
-        WM_WINDOWPOSCHANGED => {
+        // Only forms lay themselves out (walk's FormBase.WndProc).
+        WM_WINDOWPOSCHANGED if core.kind == Kind::MainWindow => {
             let pos = unsafe { &*(lp as *const WINDOWPOS) };
             if pos.flags.0 & SWP_SHOWWINDOW.0 != 0 {
                 crate::layout::start_layout(core);
@@ -473,9 +492,17 @@ fn dispatch_form(core: &Rc<Core>, msg: u32, wp: usize, lp: isize) -> Option<isiz
 
         WM_NOTIFY if lp != 0 => {
             let hdr = unsafe { &*(lp as *const NMHDR) };
-            if (hdr.code == NM_CLICK || hdr.code == NM_RETURN)
-                && let Some(target) = lookup(hdr.idFrom as NativeId)
-            {
+            if hdr.code == NM_CLICK || hdr.code == NM_RETURN || hdr.code == TCN_SELCHANGE {
+                // The sending control: its identifier where it has
+                // one, else its window (toolbars and the inner tab
+                // strip are created without ids), else the wrapper
+                // behind an inner tab strip.
+                let hwnd = hdr.hwndFrom.0 as NativeId;
+                let source = lookup(hdr.idFrom as NativeId).or_else(|| lookup(hwnd)).or_else(|| {
+                    TAB_OF.with(|tabs| tabs.borrow().get(&hwnd).copied())
+                        .and_then(lookup)
+                });
+                if let Some(target) = source {
                 match target.kind {
                     // A status bar item was clicked (walk's
                     // StatusBar.WndProc on NM_CLICK): `NMMOUSE`
@@ -502,7 +529,20 @@ fn dispatch_form(core: &Rc<Core>, msg: u32, wp: usize, lp: isize) -> Option<isiz
                         target.raise_link_activated();
                         return Some(0);
                     }
+                    // The user switched tabs (walk's
+                    // TabWidget.WndProc on TCN_SELCHANGE): read the
+                    // new selection and flip the pages through the
+                    // portable half.
+                    Kind::TabWidget if hdr.code == TCN_SELCHANGE => {
+                        let current =
+                            unsafe { SendMessageW(hdr.hwndFrom, TCM_GETCURSEL, None, None) }.0;
+                        if current >= 0 {
+                            crate::widgets::apply_current(&target, current as usize);
+                        }
+                        return Some(0);
+                    }
                     _ => {}
+                }
                 }
             }
             None
@@ -530,7 +570,9 @@ fn dispatch_form(core: &Rc<Core>, msg: u32, wp: usize, lp: isize) -> Option<isiz
             None
         }
 
-        WM_DESTROY => {
+        // Only a form's destruction ends the loop (walk's
+        // FormBase.WndProc); children are destroyed with it.
+        WM_DESTROY if core.kind == Kind::MainWindow => {
             post_quit(0);
             None
         }
@@ -659,6 +701,30 @@ pub(crate) fn create_widget(
                 WINDOW_STYLE(WS_CHILD.0 | WS_VISIBLE.0 | SBARS_SIZEGRIP | SBARS_TOOLTIPS),
                 Default::default(),
             ),
+            // walk's TabWidget: a wrapper window (its own class
+            // with CONTROLPARENT) hosting an inner tab control —
+            // the two-window shape of walk's NewTabWidget.
+            Kind::TabWidget => (
+                COMPOSITE_CLASS,
+                WS_CHILD | WS_VISIBLE,
+                WS_EX_CONTROLPARENT,
+            ),
+            // walk's toolbar: the common control, flat with list
+            // style so the button text sits beside its (absent)
+            // icon.
+            Kind::ToolBar => (
+                w!("ToolbarWindow32"),
+                WINDOW_STYLE(
+                    WS_CHILD.0
+                        | WS_VISIBLE.0
+                        | CCS_NODIVIDER as u32
+                        | TBSTYLE_FLAT
+                        | TBSTYLE_TOOLTIPS
+                        | TBSTYLE_LIST
+                        | TBSTYLE_WRAPABLE,
+                ),
+                Default::default(),
+            ),
             // A group box is a container in our own class — so child
             // notifications keep reaching our window procedure —
             // with the BS_GROUPBOX frame created below as chrome,
@@ -737,6 +803,61 @@ pub(crate) fn create_widget(
             let _ = GetWindowRect(hwnd, &mut rect);
             STATUS_NATURAL.with(|natural| {
                 natural.borrow_mut().insert(id, rect.bottom - rect.top);
+            });
+        }
+
+        if kind == Kind::TabWidget {
+            // walk's hWndTab: an inner tab control with the default
+            // font, sys-internal chrome.
+            let tab = CreateWindowExW(
+                Default::default(),
+                w!("SysTabControl32"),
+                PCWSTR::null(),
+                WS_CHILD | WS_CLIPSIBLINGS | WS_TABSTOP | WS_VISIBLE,
+                0,
+                0,
+                0,
+                0,
+                Some(hwnd),
+                None,
+                Some(HINSTANCE(hinstance.0)),
+                None,
+            )
+            .map_err(|error| Error::Platform(format!("SysTabControl32: {error}")))?;
+            let tab_id = tab.0 as isize;
+            apply_default_font(tab_id);
+            // The strip's natural height, before anything resizes
+            // it: font height plus the control's padding.
+            let height = {
+                let hdc = GetDC(Some(hwnd));
+                let font = SendMessageW(
+                    tab,
+                    WM_GETFONT,
+                    None,
+                    None,
+                )
+                .0 as isize;
+                let previous = if font != 0 {
+                    Some(SelectObject(hdc, HGDIOBJ(font as *mut c_void)))
+                } else {
+                    None
+                };
+                let mut metrics = TEXTMETRICW::default();
+                let _ = GetTextMetricsW(hdc, &mut metrics);
+                if let Some(previous) = previous {
+                    let _ = SelectObject(hdc, previous);
+                }
+                let _ = ReleaseDC(Some(hwnd), hdc);
+                metrics.tmHeight + metrics.tmExternalLeading + 8
+            };
+            TABS.with(|tabs| {
+                tabs.borrow_mut().insert(id, tab_id);
+            });
+            TAB_OF.with(|tabs| {
+                tabs.borrow_mut().insert(tab_id, id);
+            });
+            TAB_NATURAL.with(|natural| {
+                natural.borrow_mut().insert(id, height);
             });
         }
 
@@ -1123,6 +1244,136 @@ pub(crate) fn canvas_draw_text(
 
         let _ = SelectObject(hdc, previous);
     }
+}
+
+/// Adds a page's tab (walk's TabPage registration): the page
+/// window itself was created under the wrapper already.
+pub(crate) fn tabwidget_add(tab: NativeId, _page: NativeId, title: &str) -> Result<()> {
+    let Some(inner) = TABS.with(|tabs| tabs.borrow().get(&tab).copied()) else {
+        return Err(Error::Invalid("tab widget without a strip".into()));
+    };
+    unsafe {
+        let hwnd = HWND(inner as _);
+        let index = SendMessageW(hwnd, TCM_GETITEMCOUNT, None, None).0;
+        let mut text: Vec<u16> = title.encode_utf16().chain(std::iter::once(0)).collect();
+        let item = TCITEMW {
+            mask: TCIF_TEXT,
+            pszText: windows::core::PWSTR(text.as_mut_ptr()),
+            ..Default::default()
+        };
+        let _ = SendMessageW(
+            hwnd,
+            TCM_INSERTITEMW,
+            Some(WPARAM(index as usize)),
+            Some(LPARAM(&item as *const TCITEMW as isize)),
+        );
+    }
+    Ok(())
+}
+
+/// The native half of a page switch (walk's `SetCurrentIndex`):
+/// select the tab (programmatic selection raises no
+/// `TCN_SELCHANGE`, so the caller applies the portable state — as
+/// walk does with its `onSelChange` workaround) and show the
+/// target page (walk's `SetVisible` in `onSelChange`).
+pub(crate) fn tabwidget_select(tab: NativeId, index: usize, pages: &[NativeId]) -> Result<()> {
+    let Some(inner) = TABS.with(|tabs| tabs.borrow().get(&tab).copied()) else {
+        return Err(Error::Invalid("tab widget without a strip".into()));
+    };
+    unsafe {
+        let _ = SendMessageW(
+            HWND(inner as _),
+            TCM_SETCURSEL,
+            Some(WPARAM(index)),
+            None,
+        );
+    }
+    let _ = pages;
+    Ok(())
+}
+
+/// Shows `current` and hides the other pages (walk's page
+/// visibility in `onSelChange`).
+pub(crate) fn tabwidget_show_pages(pages: &[NativeId], current: usize) {
+    for (position, page) in pages.iter().enumerate() {
+        unsafe {
+            let _ = ShowWindow(
+                HWND(*page as _),
+                if position == current { SW_SHOW } else { SW_HIDE },
+            );
+        }
+    }
+}
+
+/// Rebuilds a toolbar's buttons from menu nodes (walk's
+/// `ToolBar.Update` from its action list): action ids as command
+/// ids, so clicks arrive as plain `WM_COMMAND` and fire the same
+/// action as the menu.
+pub(crate) fn toolbar_set_items(id: NativeId, items: &[crate::menu::MenuNode]) -> Result<()> {
+    use crate::menu::MenuNode;
+    unsafe {
+        let hwnd = HWND(id as _);
+        // The struct size must be announced before adding buttons.
+        let _ = SendMessageW(
+            hwnd,
+            TB_BUTTONSTRUCTSIZE,
+            Some(WPARAM(std::mem::size_of::<TBBUTTON>())),
+            None,
+        );
+        // Drop the old buttons (walk rebuilds from scratch in v1).
+        let count = SendMessageW(hwnd, TB_BUTTONCOUNT, None, None).0;
+        for index in (0..count).rev() {
+            let _ = SendMessageW(hwnd, TB_DELETEBUTTON, Some(WPARAM(index as usize)), None);
+        }
+        // One wide string per button; the buffers outlive the add.
+        let texts: Vec<Vec<u16>> = items
+            .iter()
+            .map(|node| match node {
+                MenuNode::Item { text, .. } => text.encode_utf16().chain(std::iter::once(0)).collect(),
+                _ => Vec::new(),
+            })
+            .collect();
+        let buttons: Vec<TBBUTTON> = items
+            .iter()
+            .zip(texts.iter())
+            .map(|(node, text)| match node {
+                MenuNode::Item {
+                    id: node_id, enabled, ..
+                } => TBBUTTON {
+                    iBitmap: -1,
+                    idCommand: *node_id as i32,
+                    fsState: if *enabled { TBSTATE_ENABLED as u8 } else { 0 },
+                    // Text beside the (absent) icon — TBSTYLE_LIST
+                    // shows it without MIXEDBUTTONS hiding it.
+                    fsStyle: (BTNS_SHOWTEXT | BTNS_AUTOSIZE) as u8,
+                    iString: text.as_ptr() as isize,
+                    ..Default::default()
+                },
+                MenuNode::Separator => TBBUTTON {
+                    fsState: 0,
+                    fsStyle: BTNS_SEP as u8,
+                    ..Default::default()
+                },
+                // Submenus are a menu concept; the toolbar skips
+                // them in v1 (walk shows a dropdown button).
+                _ => TBBUTTON {
+                    fsState: 0,
+                    fsStyle: BTNS_SEP as u8,
+                    ..Default::default()
+                },
+            })
+            .collect();
+        if !buttons.is_empty() {
+            let _ = SendMessageW(
+                hwnd,
+                TB_ADDBUTTONSW,
+                Some(WPARAM(buttons.len())),
+                Some(LPARAM(buttons.as_ptr() as isize)),
+            );
+        }
+        let _ = SendMessageW(hwnd, TB_AUTOSIZE, None, None);
+    }
+    Ok(())
 }
 
 /// A GDI+ ARGB color from ours: 0xAARRGGBB, the opposite channel
@@ -2100,6 +2351,59 @@ pub(crate) fn set_bounds(id: NativeId, bounds: Rectangle) {
             );
         }
     }
+
+    // A tab widget: the inner strip fills the wrapper, and every
+    // page is positioned at the strip's display area — walk's
+    // onResize/resizePages/pageBounds (GetWindowRect of the strip,
+    // ScreenToClient, TCM_ADJUSTRECT, plus walk's 2px horizontal
+    // adjustment).
+    if let Some(tab) = TABS.with(|tabs| tabs.borrow().get(&id).copied()) {
+        unsafe {
+            let tab_hwnd = HWND(tab as _);
+            let _ = MoveWindow(tab_hwnd, 0, 0, bounds.width, bounds.height, true);
+
+            let mut rect = RECT::default();
+            if GetWindowRect(tab_hwnd, &mut rect).is_ok() {
+                let mut origin = POINT {
+                    x: rect.left,
+                    y: rect.top,
+                };
+                if ScreenToClient(HWND(id as _), &mut origin).as_bool() {
+                    let mut page = RECT {
+                        left: origin.x,
+                        top: origin.y,
+                        right: rect.right - rect.left + origin.x,
+                        bottom: rect.bottom - rect.top + origin.y,
+                    };
+                    let _ = SendMessageW(
+                        tab_hwnd,
+                        TCM_ADJUSTRECT,
+                        None,
+                        Some(LPARAM(&mut page as *mut RECT as isize)),
+                    );
+                    let adjustment = 2;
+                    let page_bounds = Rectangle::new(
+                        page.left - adjustment,
+                        page.top,
+                        page.right - page.left + adjustment,
+                        page.bottom - page.top,
+                    );
+                    if let Some(core) = lookup(id) {
+                        for child in core.children.borrow().iter() {
+                            let _ = MoveWindow(
+                                HWND(child.id as _),
+                                page_bounds.x,
+                                page_bounds.y,
+                                page_bounds.width,
+                                page_bounds.height,
+                                true,
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 /// The layout inset of a group box (walk's `compositePos`): the
@@ -2171,6 +2475,45 @@ pub(crate) fn outer_size_from_client(id: NativeId, client: Size) -> Size {
 /// demand from the native control.
 pub(crate) fn measure(core: &Core) -> Measure {
     match core.kind {
+        // walk sizes a tab widget to its pages plus the strip
+        // chrome; v1: the strip's natural height (captured at
+        // creation) — the greedy flags in layout.rs take the
+        // remaining space, which is what pages want.
+        Kind::TabWidget => {
+            let height = TAB_NATURAL
+                .with(|natural| natural.borrow().get(&core.id).copied())
+                .unwrap_or_else(|| unsafe {
+                    let hdc = GetDC(None);
+                    let previous = SelectObject(hdc, HGDIOBJ(default_font(GetDpiForSystem()).0));
+                    let mut metrics = TEXTMETRICW::default();
+                    let _ = GetTextMetricsW(hdc, &mut metrics);
+                    let _ = SelectObject(hdc, previous);
+                    let _ = ReleaseDC(None, hdc);
+                    metrics.tmHeight + metrics.tmExternalLeading + 8
+                });
+            Measure {
+                min: Size::new(0, height),
+                ideal: Size::new(0, height),
+            }
+        }
+        // walk's toolbar layout item: one button's size from
+        // TB_GETBUTTONSIZE (ideal width = one button, height the
+        // row); flags are zero for the horizontal case.
+        Kind::ToolBar => {
+            let hwnd = HWND(core.id as _);
+            let packed = unsafe { SendMessageW(hwnd, TB_GETBUTTONSIZE, None, None) }.0 as u32;
+            let width = (packed & 0xffff) as i32;
+            let height = ((packed >> 16) & 0xffff) as i32;
+            let (width, height) = if height > 0 {
+                (width, height)
+            } else {
+                (0, 24)
+            };
+            Measure {
+                min: Size::new(0, height),
+                ideal: Size::new(width, height),
+            }
+        }
         // walk's linkLabelLayoutItem: LM_GETIDEALSIZE with the
         // widget's maximum width (0 = no limit) — the ideal is
         // also the minimum; flags are zero (in layout.rs).

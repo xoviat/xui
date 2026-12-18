@@ -232,7 +232,13 @@ impl Api {
         // The matrix covers widgets and the dialog/menu surface —
         // pure data types (Color, Size, ...) and geometry helpers
         // are public API but not matrix rows.
-        let special = matches!(name, "Action" | "Menu" | "MenuBar" | "FileDialog" | "msg_box");
+        // TabPage has no inherent methods (its API is the shared
+        // Container/Widget traits), so the method-empty check below
+        // would drop it; its row still carries the platform gates.
+        let special = matches!(
+            name,
+            "Action" | "Menu" | "MenuBar" | "FileDialog" | "msg_box" | "TabPage"
+        );
         if !self.widgets.contains(name) && !special {
             return None;
         }
@@ -240,7 +246,7 @@ impl Api {
         let methods = self.methods.get(name).cloned().unwrap_or_default();
         let events = self.events.get(name).cloned().unwrap_or_default();
         let is_free_fn = self.functions.iter().any(|function| function == name);
-        if methods.is_empty() && events.is_empty() && !is_free_fn {
+        if methods.is_empty() && events.is_empty() && !is_free_fn && name != "TabPage" {
             return None;
         }
 
@@ -288,7 +294,14 @@ impl Api {
 
     fn platforms(&self, name: &str, is_widget: bool) -> (String, String, String) {
         if is_widget {
-            let kind = format!("Kind::{name}");
+            // A TabPage is a Composite with a title (it is created
+            // under its TabWidget), so its platform columns follow
+            // the composite's.
+            let kind = if name == "TabPage" {
+                "Kind::Composite".to_string()
+            } else {
+                format!("Kind::{name}")
+            };
             let windows = self
                 .created
                 .get("windows")
@@ -301,11 +314,17 @@ impl Api {
                 .created
                 .get("macos")
                 .is_some_and(|arms| arms.contains(&kind));
-            return (
+            let mut columns = (
                 mark(windows),
                 mark(linux),
                 if macos { "✓".into() } else { "gated".into() },
             );
+            if name == "TabPage" && columns.2 == "✓" {
+                // Created only through TabWidget::add_page, which is
+                // gated where TabWidget is.
+                columns.2 = "gated".into();
+            }
+            return columns;
         }
 
         // Special rows: the backends' entry points decide.

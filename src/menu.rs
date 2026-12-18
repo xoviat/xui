@@ -200,6 +200,19 @@ pub enum MenuNode {
     Separator,
 }
 
+/// The menu-node form of an action — shared by menus and the
+/// toolbar (walk's toolbar items are menu items too).
+pub(crate) fn action_node(action: &Action) -> MenuNode {
+    MenuNode::Item {
+        id: action.id(),
+        text: action.text(),
+        enabled: action.enabled(),
+        checked: action.checked(),
+        checkable: action.checkable(),
+        visible: action.visible(),
+    }
+}
+
 /// One entry of a [`Menu`].
 #[derive(Clone)]
 enum Entry {
@@ -246,14 +259,7 @@ impl Menu {
         self.entries
             .iter()
             .map(|entry| match entry {
-                Entry::Action(action) => MenuNode::Item {
-                    id: action.id(),
-                    text: action.text(),
-                    enabled: action.enabled(),
-                    checked: action.checked(),
-                    checkable: action.checkable(),
-                    visible: action.visible(),
-                },
+                Entry::Action(action) => action_node(action),
                 Entry::Submenu { title, menu } => MenuNode::Submenu {
                     title: title.clone(),
                     children: menu.nodes(),

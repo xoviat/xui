@@ -32,7 +32,7 @@ Status of every walk example:
 | `gradientcomposite` | blocked | gradient brushes, `Grid` layout, data binding |
 | `imageicon` | blocked | icons |
 | `imageview` | **ported** (`imageview.rs`) | — (adapted: row boxes instead of `Grid{Columns: 2}`) |
-| `imageviewer` | blocked | `TabWidget`, `ToolBar` (the `ImageView` and images exist now) |
+| `imageviewer` | **ported** (`imageviewer.rs`) | — (adapted: no icons on the Open items yet, the toolbar sits first in the window's box instead of walk's docked edge, and a page whose image fails to load stays in place) |
 | `linklabel` | **ported** (`linklabel.rs`) | — (adapted: activation reports through `current_link()` rather than a handler argument; prints to stdout instead of `log` — Rust's `log` needs a registered logger; per-link `Enabled`/`Visited` states not ported) |
 | `listbox` | **ported** (`listbox.rs`) | — (adapted: a horizontal box instead of `HSplitter`, a plain name/value vector instead of `EnvModel`) |
 | `listbox_ownerdrawing` | blocked | owner drawing (the plain `ListBox` exists) |

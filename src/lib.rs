@@ -99,5 +99,6 @@ pub use menu::{Action, Menu, MenuBar, MenuNode};
 pub use widgets::{
     CheckBox, Composite, CustomWidget, GroupBox, ImageView, ImageViewMode, Label, LineEdit,
     LinkLabel, LinkLabelLink, ListBox, LogOutput, LogView, MainWindow, ProgressBar, PushButton,
-    RadioButton, Slider, StatusBar, StatusBarItem, StatusBarItems, TextEdit,
+    RadioButton, Slider, StatusBar, StatusBarItem, StatusBarItems, TabPage, TabWidget, TextEdit,
+    ToolBar,
 };
