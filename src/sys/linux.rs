@@ -394,6 +394,16 @@ fn schedule_layout(id: NativeId) {
     });
 }
 
+/// Wakes the UI thread to drain `queue_posted_text` for `id` —
+/// a global idle callback (not `_local`: it arrives from other
+/// threads), which looks the control up on the UI thread.
+pub(crate) fn post_wake(id: NativeId) {
+    let _ = glib::idle_add(move || {
+        crate::widgets::drain_posted_text(id);
+        glib::ControlFlow::Break
+    });
+}
+
 /// Lays the form out when it appears and whenever it is resized.
 ///
 /// The map counterpart is walk's `WM_WINDOWPOSCHANGED` handling of

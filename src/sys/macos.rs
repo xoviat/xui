@@ -609,6 +609,13 @@ pub(crate) fn height_for_width(_id: NativeId, _width: i32) -> i32 {
 // runs on macOS (CustomWidget and ImageView are gated), so these
 // are never reached.
 
+/// Wakes the UI thread to drain posted text. TextEdit is gated on
+/// macOS, so nothing ever queues text there — the wakeup drains
+/// directly to complete the seam (the queue is always empty).
+pub(crate) fn post_wake(id: NativeId) {
+    crate::widgets::drain_posted_text(id);
+}
+
 pub(crate) fn canvas_fill_rect(_canvas: NativeId, _rect: Rectangle, _color: Color) {}
 
 pub(crate) fn canvas_stroke_rect(_canvas: NativeId, _rect: Rectangle, _color: Color) {}

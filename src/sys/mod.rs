@@ -77,6 +77,40 @@ pub(crate) fn lookup(id: NativeId) -> Option<Rc<Core>> {
         .unwrap_or(None)
 }
 
+/// Texts posted from any thread for a control, drained on the UI
+/// thread — walk's `LogView` design (a channel plus a window
+/// message), keyed by native id here so the wake needs no closure
+/// and widget handles stay `Rc`-only.
+static POSTED_TEXT: std::sync::OnceLock<std::sync::Mutex<HashMap<NativeId, Vec<String>>>> =
+    std::sync::OnceLock::new();
+
+/// Queues `text` for `id` from any thread and must be followed by
+/// [`post_wake`].
+pub(crate) fn queue_posted_text(id: NativeId, text: &str) {
+    let queue = POSTED_TEXT.get_or_init(|| std::sync::Mutex::new(HashMap::new()));
+    if let Ok(mut queue) = queue.lock() {
+        queue.entry(id).or_default().push(text.to_string());
+    }
+}
+
+/// Takes everything queued for `id`; called by the backends'
+/// wakeup on the UI thread.
+pub(crate) fn take_posted_text(id: NativeId) -> Vec<String> {
+    let Some(queue) = POSTED_TEXT.get() else {
+        return Vec::new();
+    };
+    queue
+        .lock()
+        .ok()
+        .and_then(|mut queue| queue.remove(&id))
+        .unwrap_or_default()
+}
+
+// The backends provide `post_wake(id)` — the platform wakeup that
+// drains the queue on the UI thread, the message walk's
+// `TEM_APPENDTEXT` replaces in its `LogView` (re-exported through
+// the `cfg`-gated `use`s above, like every seam function).
+
 /// The portable accelerator convention — Win32's, which walk and
 /// xui take as the portable rule: `&&` is a literal `&` and a
 /// single `&` marks the following character as the mnemonic.

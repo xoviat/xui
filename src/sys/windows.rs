@@ -68,6 +68,29 @@ use crate::Color;
 const TBM_GETPOS: u32 = 1024;
 
 const MAIN_WINDOW_CLASS: PCWSTR = w!("XUI_MainWindow_Class");
+
+/// The wakeup for text posted from another thread (walk's
+/// `TEM_APPENDTEXT`); `lp` is the target control's id. Child
+/// controls keep their system window procedure, so it is sent to
+/// the parent, whose procedure is ours.
+const WM_XUI_POSTED_TEXT: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 1;
+
+/// Wakes the UI thread to drain `queue_posted_text` for `id` —
+/// a message to the control's parent, which carries our window
+/// procedure (or the control itself if the parent is not ours,
+/// which the drain tolerates).
+pub(crate) fn post_wake(id: NativeId) {
+    unsafe {
+        use windows::Win32::UI::WindowsAndMessaging::{GetParent, PostMessageW};
+        let hwnd = HWND(id as _);
+        let target = GetParent(hwnd).unwrap_or(hwnd);
+        if PostMessageW(Some(target), WM_XUI_POSTED_TEXT, WPARAM(0), LPARAM(id)).is_err() {
+            // The control is gone: drop its queue so nothing
+            // lingers for an id that will never drain.
+            let _ = crate::sys::take_posted_text(id);
+        }
+    }
+}
 const COMPOSITE_CLASS: PCWSTR = w!("XUI_Composite_Class");
 const CUSTOM_WIDGET_CLASS: PCWSTR = w!("XUI_CustomWidget_Class");
 
@@ -287,6 +310,14 @@ fn route_scroll(core: &Core, code: u16) {
 }
 
 fn dispatch(core: &Rc<Core>, msg: u32, wp: usize, lp: isize) -> Option<isize> {
+    // A posted text arrives from any thread as a message on the
+    // parent (child windows keep their system window procedure, so
+    // the wake goes where our procedure runs); `lp` carries the
+    // control that queued it.
+    if msg == WM_XUI_POSTED_TEXT {
+        crate::widgets::drain_posted_text(lp as NativeId);
+        return Some(0);
+    }
     if msg == WM_GETDLGCODE && core.kind == Kind::TextEdit {
         // walk's TextEdit.WndProc: the multiline edit wants Enter
         // (it inserts a newline) plus selection and navigation

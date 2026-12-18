@@ -30,13 +30,15 @@ pub use progressbar::ProgressBar;
 pub use radiobutton::RadioButton;
 pub use listbox::ListBox;
 pub use slider::Slider;
-pub use textedit::TextEdit;
+pub use textedit::{TextEdit, TextSender};
 
 // Called by the backends when a radio button is clicked. Only the
 // backends that can have radio buttons need it; they are gated on
 // macOS.
 #[cfg(any(target_os = "windows", target_os = "linux"))]
 pub(crate) use radiobutton::radio_button_clicked;
+// Posted text arrives through the backends' wakeup.
+pub(crate) use textedit::drain_posted_text;
 // The ImageView state lives on the widget core, its measurement is
 // shared by the backends; exported to the crate only.
 pub(crate) use imageview::{imageview_measure, ImageViewState};

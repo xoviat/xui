@@ -98,6 +98,54 @@ impl TextEdit {
     pub fn on_text_changed<F: Fn() + 'static>(&self, handler: F) {
         self.0.text_changed.attach(handler);
     }
+
+    /// A `Send` handle that appends to this edit from any thread —
+    /// walk's `LogView.PostAppendText` (its channel plus
+    /// `TEM_APPENDTEXT`): text is queued by native id and lands on
+    /// the UI thread, so the widget handles themselves stay
+    /// single-threaded. See [`TextSender::send`].
+    pub fn text_sender(&self) -> TextSender {
+        TextSender { id: self.0.id }
+    }
+}
+
+/// A `Send`/`Clone` handle for appending to a
+/// [`TextEdit`](crate::TextEdit) from other threads, returned by
+/// [`TextEdit::text_sender`]. The text is queued and the UI thread
+/// woken; each drained line appends through the normal path,
+/// publishing `text_changed` as [`TextEdit::append_text`] does.
+#[derive(Clone, Copy, Debug)]
+pub struct TextSender {
+    id: sys::NativeId,
+}
+
+impl TextSender {
+    /// Queues `text` for the UI thread to append (walk's
+    /// `LogView.PostAppendText`); safe from any thread.
+    pub fn send(&self, text: &str) {
+        sys::queue_posted_text(self.id, text);
+        sys::post_wake(self.id);
+    }
+}
+
+/// Drains what [`TextSender::send`] queued for `id`, on the UI
+/// thread — the two backends' wakeup calls this (walk's
+/// `TEM_APPENDTEXT` handling in `LogView.WndProc`).
+pub(crate) fn drain_posted_text(id: sys::NativeId) {
+    let posted = sys::take_posted_text(id);
+    if posted.is_empty() {
+        return;
+    }
+    let Some(core) = sys::lookup(id) else {
+        return;
+    };
+    if core.kind != Kind::TextEdit {
+        return;
+    }
+    let edit = TextEdit(core);
+    for text in posted {
+        let _ = edit.append_text(&text);
+    }
 }
 
 impl Widget for TextEdit {

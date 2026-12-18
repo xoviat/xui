@@ -21,6 +21,22 @@ const ORANGE_REF: u32 = 0x0000_BFFF;
 const BLUE_REF: u32 = 0x00FF_0000;
 const RED_REF: u32 = 0x0000_00FF;
 
+/// The view's bounds, read until two consecutive reads agree and
+/// are non-empty (up to two seconds): the first frames can still
+/// be laying out while the test thread reads.
+fn stable_bounds(window: &support::Window) -> (i32, i32, i32, i32) {
+    let mut previous = window.screen_bounds();
+    for _ in 0..100 {
+        thread::sleep(Duration::from_millis(10));
+        let current = window.screen_bounds();
+        if current == previous && current.2 > 0 && current.3 > 0 {
+            return current;
+        }
+        previous = current;
+    }
+    previous
+}
+
 #[test]
 fn imageview_draws_background_and_stretched_image() {
     // One UI test at a time, across threads and processes.
@@ -64,30 +80,34 @@ fn imageview_draws_background_and_stretched_image() {
 
     // The margin area shows the background; the image fills the
     // rest. Coordinates: view-relative, read through the window
-    // (the stage-8 pattern).
-    let (vx, vy, vw, vh) = view.screen_bounds();
+    // (the stage-8 pattern), once the layout has settled.
+    let (vx, vy, vw, vh) = stable_bounds(&view);
     let (mx, my, _, _) = window.screen_bounds();
     let at = |x: i32, y: i32| window.pixel(vx - mx + x, vy - my + y);
 
-    assert_eq!(at(2, 2), ORANGE_REF, "top-left margin shows the background");
-    assert_eq!(
-        at(vw - 3, vh - 3),
-        ORANGE_REF,
-        "bottom-right margin shows the background"
-    );
+    // The capture can land before the view's first paint; the
+    // correct frame arrives with it, so each expectation is polled
+    // for up to a second (a wrong frame never becomes right, so a
+    // real drawing bug still fails).
+    let expect_color = |x: i32, y: i32, expected: u32, what: &str| {
+        let mut last = 0;
+        for _ in 0..50 {
+            last = at(x, y);
+            if last == expected {
+                return;
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+        panic!("{what}: got {last:#x}, expected {expected:#x}");
+    };
+
+    expect_color(2, 2, ORANGE_REF, "top-left margin shows the background");
+    expect_color(vw - 3, vh - 3, ORANGE_REF, "bottom-right margin shows the background");
 
     let inner_height = vh - 20;
     let quarter = (inner_height / 4).max(1);
-    assert_eq!(
-        at(vw / 2, 10 + quarter),
-        BLUE_REF,
-        "the image's top half is blue (not flipped)"
-    );
-    assert_eq!(
-        at(vw / 2, vh - 10 - quarter),
-        RED_REF,
-        "the image's bottom half is red (not flipped)"
-    );
+    expect_color(vw / 2, 10 + quarter, BLUE_REF, "the image's top half is blue (not flipped)");
+    expect_color(vw / 2, vh - 10 - quarter, RED_REF, "the image's bottom half is red (not flipped)");
 
     window.close();
     let exit = app.join().expect("application thread panicked");

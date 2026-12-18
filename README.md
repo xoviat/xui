@@ -17,7 +17,8 @@ Three backends work end to end on CI (Windows, Linux, macOS):
 
 - **Widgets**: `MainWindow`, `Composite`, `Label`, `PushButton`,
   `LineEdit`, `TextEdit` (multiline, with compact height-for-width
-  sizing), `CheckBox`, `RadioButton` (with walk's group
+  sizing and a thread-safe `TextSender` for appending from other
+  threads), `CheckBox`, `RadioButton` (with walk's group
   semantics), `ProgressBar`, `Slider` (horizontal and vertical),
   `ListBox` (string items, selection and activation), `ImageView`
   (six modes, file images, background color), `GroupBox` — see the [support matrix](#support-matrix) for
@@ -135,7 +136,7 @@ alignment) and stretch factors.
 | `PushButton` | text | clicked | — | ✓ | ✓ | ✓ |
 | `RadioButton` | checked, text | checked_changed, clicked | group | ✓ | ✓ | gated |
 | `Slider` | range, value | value_changed | max_value, min_value, with_orientation | ✓ | ✓ | gated |
-| `TextEdit` | compact_height, read_only, text | text_changed | append_text | ✓ | ✓ | gated |
+| `TextEdit` | compact_height, read_only, text | text_changed | append_text, text_sender | ✓ | ✓ | gated |
 <!-- apidump:end -->
 
 "Gated" means construction returns `Error::Unsupported` on that
@@ -160,6 +161,8 @@ platform yet (walk's per-platform porting order).
 | `tests/listbox_linux.rs` | — | ✓ | — | the portable contracts: items round-trip, exactly-once selection events, rebuild clears the selection. User clicks are a Windows-only stage limit |
 | `tests/imageview_windows.rs` | ✓ | — | — | a generated split-color image read back from the window: margins show the background, the image draws the right halves (the GDI+ path, flips caught) |
 | `tests/imageview_linux.rs` | — | ✓ | — | portable contracts: loading publishes once, same-path is a no-op, margin events, failed loads keep state. Pixel output is a Windows-only stage limit |
+| `tests/logview_windows.rs` | ✓ | — | — | text queued by a background thread reaches the UI thread through the wake message and lands in the edit |
+| `tests/logview_linux.rs` | — | ✓ | — | the portable half: idle wakeups drain the queue on the UI thread into the edit |
 
 The cross-backend scenario (one nested tree, the same visibility,
 enablement and event checks) lives in `tests/support/scenario.rs`

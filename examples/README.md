@@ -36,7 +36,7 @@ Status of every walk example:
 | `linklabel` | blocked | `LinkLabel` |
 | `listbox` | **ported** (`listbox.rs`) | — (adapted: a horizontal box instead of `HSplitter`, a plain name/value vector instead of `EnvModel`) |
 | `listbox_ownerdrawing` | blocked | owner drawing (the plain `ListBox` exists) |
-| `logview` | blocked | layout-context APIs (internal to walk) |
+| `logview` | **ported** (`logview.rs`) | — (adapted: `TextEdit` with a `TextSender` instead of walk's `LogView` subclass — same channel-plus-wakeup design; no `log`-package timestamps) |
 | `mdi` | blocked | MDI windows, `StatusBar` |
 | `multiplepages` | blocked | `ToolBar` |
 | `notifyicon` | blocked | tray icons |
