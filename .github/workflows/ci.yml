@@ -24,6 +24,8 @@ jobs:
         run: cargo test
       - name: Clippy
         run: cargo clippy --all-targets -- -D warnings
+      - name: Support matrix
+        run: cargo run --example apidump -- --check
 
   linux:
     name: Linux

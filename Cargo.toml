@@ -33,6 +33,11 @@ winresource = "0.1"
 [target.'cfg(windows)'.dev-dependencies]
 png = "0.18"
 
+# The API dump (examples/apidump.rs) parses the crate's source to
+# generate and check the README support matrix.
+[dev-dependencies]
+syn = { version = "3", features = ["full"] }
+
 [target.'cfg(target_os = "linux")'.dependencies]
 gtk4 = { version = "0.11", features = ["v4_10"] }
 
