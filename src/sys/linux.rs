@@ -20,12 +20,13 @@ use gtk4::glib;
 use gtk4::prelude::*;
 use gtk4::{Button, Fixed, Label, Window};
 
-use super::{Measure, NativeId, lookup};
+use super::{Measure, NativeId, lookup, mnemonic_for_gtk, without_accelerators};
 use crate::canvas::Canvas;
 use crate::core::{Core, Kind};
 use crate::error::{Error, Result};
 use crate::geometry::{Alignment2D, HAlign, Margins, Point, Rectangle, Size, VAlign};
 use crate::layout::Orientation;
+use crate::dialog::{FileDialogKind, FileDialogSpec};
 use crate::menu::MenuNode;
 use crate::Color;
 
@@ -677,7 +678,8 @@ fn build_menubar(nodes: &[MenuNode], group: &gio::SimpleActionGroup) -> gtk4::Bo
         if let MenuNode::Submenu { title, children } = node {
             let model = build_menu_model(children, group);
             let button = gtk4::MenuButton::new();
-            button.set_label(title);
+            button.set_label(&mnemonic_for_gtk(title));
+            button.set_use_underline(title.contains('&'));
             let popover = gtk4::PopoverMenu::from_model(Some(&model));
             button.set_popover(Some(&popover));
             bar.append(&button);
@@ -732,12 +734,15 @@ fn build_menu_model(nodes: &[MenuNode], group: &gio::SimpleActionGroup) -> gio::
                     crate::menu::action_triggered(id);
                 });
                 group.add_action(&action);
-                section.append(Some(text), Some(&format!("m.{action_name}")));
+                section.append(
+                    Some(&mnemonic_for_gtk(text)),
+                    Some(&format!("m.{action_name}")),
+                );
                 count += 1;
             }
             MenuNode::Submenu { title, children } => {
                 let submenu = build_menu_model(children, group);
-                section.append_submenu(Some(title), &submenu);
+                section.append_submenu(Some(&mnemonic_for_gtk(title)), &submenu);
                 count += 1;
             }
             MenuNode::Separator => {
@@ -747,6 +752,175 @@ fn build_menu_model(nodes: &[MenuNode], group: &gio::SimpleActionGroup) -> gio::
     }
     flush(&menu, &section, &mut count);
     menu
+}
+
+/// Walk's `MsgBox` on GTK: `GtkAlertDialog` (GTK 4.10 replaced
+/// MessageDialog with it; it takes no custom title — a platform
+/// convention — so `title` is accepted for API parity and ignored
+/// here). The dialog answers through `choose` while the main
+/// context spins.
+pub(crate) fn msg_box(title: &str, message: &str, style: u32) -> Result<i32> {
+    let _ = title;
+    let alert = gtk4::AlertDialog::builder()
+        .message(message)
+        .modal(true)
+        .build();
+
+    // Labels and the ids they answer with, per button set. GTK
+    // localizes nothing of our literal labels — a gap walk does
+    // not have with its MB_* styles.
+    let (labels, ids): (&[&str], &[i32]) = match style & 0xf {
+        0x1 => (&["OK", "Cancel"], &[crate::dialog::IDOK, crate::dialog::IDCANCEL]),
+        0x3 => (
+            &["Yes", "No", "Cancel"],
+            &[crate::dialog::IDYES, crate::dialog::IDNO, crate::dialog::IDCANCEL],
+        ),
+        0x4 => (&["Yes", "No"], &[crate::dialog::IDYES, crate::dialog::IDNO]),
+        0x5 => (
+            &["Retry", "Cancel"],
+            &[crate::dialog::IDRETRY, crate::dialog::IDCANCEL],
+        ),
+        0x6 => (
+            &["Cancel", "Try Again", "Continue"],
+            &[
+                crate::dialog::IDCANCEL,
+                crate::dialog::IDTRY,
+                crate::dialog::IDCONTINUE,
+            ],
+        ),
+        _ => (&["OK"], &[crate::dialog::IDOK]),
+    };
+    alert.set_buttons(labels);
+
+    let response = Rc::new(Cell::new(None));
+    alert.choose(
+        None::<&gtk4::Window>,
+        None::<&gio::Cancellable>,
+        {
+            let response = response.clone();
+            move |answer| {
+                response.set(Some(answer.unwrap_or(crate::dialog::IDCANCEL)));
+            }
+        },
+    );
+    let context = glib::MainContext::default();
+    while response.get().is_none() {
+        context.iteration(true);
+    }
+
+    // `choose` answers with the chosen button's index (dismiss
+    // maps to the fallback id).
+    let index = response.get().unwrap_or(crate::dialog::IDCANCEL);
+    Ok(ids
+        .get(usize::try_from(index).unwrap_or(usize::MAX))
+        .copied()
+        .unwrap_or(crate::dialog::IDCANCEL))
+}
+
+/// The pending answer of a spinning dialog: the chosen paths, or
+/// the error (including dismissal).
+type DialogAnswer = std::result::Result<Vec<String>, glib::Error>;
+
+/// Walk's `FileDialog.show` on GTK: `GtkFileDialog` (4.10),
+/// answered through its callback while the main context spins.
+/// The filter index has no GTK counterpart and round-trips
+/// unchanged.
+pub(crate) fn show_file_dialog(
+    _owner: Option<NativeId>,
+    kind: FileDialogKind,
+    spec: &FileDialogSpec<'_>,
+) -> Result<(Vec<String>, i32)> {
+    let dialog = gtk4::FileDialog::new();
+    if !spec.title.is_empty() {
+        dialog.set_title(spec.title);
+    }
+    if !spec.file_path.is_empty() {
+        dialog.set_initial_name(Some(spec.file_path));
+    }
+    if !spec.initial_dir_path.is_empty() {
+        let dir = gio::File::for_path(spec.initial_dir_path);
+        dialog.set_initial_folder(Some(&dir));
+    }
+    if !spec.filter.is_empty() {
+        // walk's "label|pattern|label|pattern" pairs.
+        let store = gio::ListStore::new::<gtk4::FileFilter>();
+        let parts: Vec<&str> = spec.filter.split('|').collect();
+        for pair in parts.chunks(2) {
+            let filter = gtk4::FileFilter::new();
+            filter.set_name(Some(pair[0]));
+            if let Some(pattern) = pair.get(1) {
+                filter.add_pattern(pattern);
+            }
+            store.append(&filter);
+        }
+        dialog.set_filters(Some(&store));
+    }
+
+    let slot: Rc<RefCell<Option<DialogAnswer>>> = Rc::new(RefCell::new(None));
+    let done = slot.clone();
+    match kind {
+        FileDialogKind::Open => dialog.open(
+            None::<&gtk4::Window>,
+            None::<&gio::Cancellable>,
+            move |answer| {
+                *done.borrow_mut() =
+                    Some(answer.map(|file| file_paths(vec![file])));
+            },
+        ),
+        FileDialogKind::OpenMultiple => dialog.open_multiple(
+            None::<&gtk4::Window>,
+            None::<&gio::Cancellable>,
+            move |answer| *done.borrow_mut() = Some(answer.map(|model| model_files(&model))),
+        ),
+        FileDialogKind::Save => dialog.save(
+            None::<&gtk4::Window>,
+            None::<&gio::Cancellable>,
+            move |answer| {
+                *done.borrow_mut() =
+                    Some(answer.map(|file| file_paths(vec![file])));
+            },
+        ),
+        FileDialogKind::BrowseFolder => dialog.select_folder(
+            None::<&gtk4::Window>,
+            None::<&gio::Cancellable>,
+            move |answer| {
+                *done.borrow_mut() =
+                    Some(answer.map(|file| file_paths(vec![file])));
+            },
+        ),
+    }
+
+    let context = glib::MainContext::default();
+    while slot.borrow().is_none() {
+        context.iteration(true);
+    }
+    let answer = slot.borrow_mut().take().expect("dialog answered");
+    match answer {
+        Ok(paths) => Ok((paths, spec.filter_index)),
+        Err(err) if err.matches(gtk4::DialogError::Dismissed) => {
+            Ok((Vec::new(), spec.filter_index))
+        }
+        Err(err) => Err(Error::Platform(format!("file dialog: {err}"))),
+    }
+}
+
+fn file_paths(files: Vec<gio::File>) -> Vec<String> {
+    files
+        .iter()
+        .filter_map(|file| file.path())
+        .map(|path| path.to_string_lossy().into_owned())
+        .collect()
+}
+
+/// The chosen files of a multiple selection: a `ListModel` of
+/// `gio::File`s.
+fn model_files(model: &gio::ListModel) -> Vec<String> {
+    (0..model.n_items())
+        .filter_map(|index| model.item(index))
+        .filter_map(|object| object.downcast::<gio::File>().ok())
+        .filter_map(|file| file.path())
+        .map(|path| path.to_string_lossy().into_owned())
+        .collect()
 }
 
 pub(crate) fn radio_group(id: NativeId, previous: Option<NativeId>) {
@@ -886,6 +1060,8 @@ pub(crate) fn set_text(id: NativeId, text: &str) -> Result<()> {
     // A text edit: its view lives inside the scrolled window that
     // carries the id.
     if let Some(view) = TEXT_VIEWS.with(|views| views.borrow().get(&id).cloned()) {
+        // Text views have no mnemonic rendering.
+        let text = without_accelerators(text);
         let buffer = view.buffer();
         let start = buffer.start_iter();
         let end = buffer.end_iter();
@@ -893,19 +1069,25 @@ pub(crate) fn set_text(id: NativeId, text: &str) -> Result<()> {
             return Ok(());
         }
         SETTING_TEXT.with(|setting| setting.borrow_mut().insert(id));
-        buffer.set_text(text);
+        buffer.set_text(&text);
         SETTING_TEXT.with(|setting| setting.borrow_mut().remove(&id));
         // The portable set_text publishes (walk's SetText does the
         // same); the swallowed buffer signal would double it.
         return Ok(());
     }
     if let Ok(label) = widget.clone().downcast::<Label>() {
-        label.set_text(text);
+        // Labels render mnemonics; the underline shows only when
+        // the portable text carries an accelerator.
+        label.set_text(&mnemonic_for_gtk(text));
+        label.set_use_underline(text.contains('&'));
         Ok(())
     } else if let Ok(button) = widget.clone().downcast::<Button>() {
-        button.set_label(text);
+        button.set_label(&mnemonic_for_gtk(text));
+        button.set_use_underline(text.contains('&'));
         Ok(())
     } else if let Ok(entry) = widget.clone().downcast::<gtk4::Entry>() {
+        // Entries have no mnemonic rendering.
+        let text = without_accelerators(text);
         if entry.text() == text {
             return Ok(());
         }
@@ -913,7 +1095,7 @@ pub(crate) fn set_text(id: NativeId, text: &str) -> Result<()> {
         // and the insert); mark the change so the handler swallows
         // both, then publish exactly once here.
         SETTING_TEXT.with(|setting| setting.borrow_mut().insert(id));
-        entry.set_text(text);
+        entry.set_text(&text);
         SETTING_TEXT.with(|setting| setting.borrow_mut().remove(&id));
         if let Some(core) = lookup(id) {
             core.raise_text_changed();
@@ -922,7 +1104,8 @@ pub(crate) fn set_text(id: NativeId, text: &str) -> Result<()> {
     } else if let Ok(check) = widget.downcast::<gtk4::CheckButton>() {
         // GtkCheckButton is not a GtkButton in GTK 4; it has its
         // own label property.
-        check.set_label(Some(text));
+        check.set_label(Some(&mnemonic_for_gtk(text)));
+        check.set_use_underline(text.contains('&'));
         Ok(())
     } else {
         Err(Error::Unsupported("set_text on this widget"))
@@ -939,7 +1122,7 @@ pub(crate) fn set_title(id: NativeId, title: &str) -> Result<()> {
         let frame = frame
             .downcast::<gtk4::Frame>()
             .map_err(|_| Error::Invalid("not a frame".into()))?;
-        frame.set_label(Some(title));
+        frame.set_label(Some(&without_accelerators(title)));
         return Ok(());
     }
 

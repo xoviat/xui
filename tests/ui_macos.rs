@@ -34,8 +34,8 @@ mod macos {
 
     use super::support::UiTestLock;
     use xui::{
-        Application, BoxLayout, Container, CustomWidget, Label, MainWindow, PushButton, Size,
-        TextEdit, Widget,
+        msg_box, Application, BoxLayout, Container, CustomWidget, Label, MainWindow,
+        MsgBoxStyle, PushButton, Size, TextEdit, Widget,
     };
 
     const TITLE: &str = "xui ui test";
@@ -178,6 +178,10 @@ mod macos {
         assert!(
             TextEdit::new(&mw).is_err(),
             "TextEdit must stay gated on macOS"
+        );
+        assert!(
+            msg_box("gate", "gate", MsgBoxStyle::OK).is_err(),
+            "msg_box must stay gated on macOS"
         );
 
         // The title is set last: from here on the window is ready.

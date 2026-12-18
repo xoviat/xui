@@ -71,3 +71,80 @@ pub(crate) fn unregister(id: NativeId) {
 pub(crate) fn lookup(id: NativeId) -> Option<Rc<Core>> {
     REGISTRY.with(|registry| registry.borrow().get(&id).and_then(Weak::upgrade))
 }
+
+/// The portable accelerator convention — Win32's, which walk and
+/// xui take as the portable rule: `&&` is a literal `&` and a
+/// single `&` marks the following character as the mnemonic.
+/// Windows renders that natively; GTK stores mnemonics with `_`
+/// instead, so mnemonic-capable widgets translate at set time
+/// (`&No` → `_No`, `Save &&As` → `Save &As`).
+#[cfg(target_os = "linux")]
+pub(crate) fn mnemonic_for_gtk(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars();
+    while let Some(c) = chars.next() {
+        if c != '&' {
+            out.push(c);
+            continue;
+        }
+        match chars.next() {
+            Some('&') => out.push('&'),
+            Some(next) => {
+                out.push('_');
+                out.push(next);
+            }
+            None => {}
+        }
+    }
+    out
+}
+
+/// The portable accelerator convention for texts without mnemonic
+/// rendering — GTK entries and text views — and for macOS, which
+/// has no accelerator marks at all: `&&` → `&`, `&X` → `X`.
+/// Reads return the native text, so a text containing `&` reads
+/// back translated on these backends (texts without `&` — every
+/// line edit in practice — round-trip unchanged).
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub(crate) fn without_accelerators(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars();
+    while let Some(c) = chars.next() {
+        if c != '&' {
+            out.push(c);
+            continue;
+        }
+        if let Some(next) = chars.next() {
+            out.push(next);
+        }
+    }
+    out
+}
+
+// The conversions are per-platform (Windows renders the portable
+// convention natively), so the tests run with them.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(test)]
+mod tests {
+    #[cfg(target_os = "linux")]
+    use super::mnemonic_for_gtk;
+    use super::without_accelerators;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn gtk_mnemonics_follow_the_portable_ampersand_rules() {
+        assert_eq!(mnemonic_for_gtk("&No"), "_No");
+        assert_eq!(mnemonic_for_gtk("Save &&As..."), "Save &As...");
+        assert_eq!(mnemonic_for_gtk("plain"), "plain");
+        // A trailing '&' marks nothing.
+        assert_eq!(mnemonic_for_gtk("odd&"), "odd");
+    }
+
+    #[test]
+    fn accelerators_are_stripped_where_they_cannot_render() {
+        assert_eq!(without_accelerators("&No"), "No");
+        assert_eq!(without_accelerators("Save &&As..."), "Save &As...");
+        assert_eq!(without_accelerators("file_name.txt"), "file_name.txt");
+        assert_eq!(without_accelerators("trailing&"), "trailing");
+    }
+}

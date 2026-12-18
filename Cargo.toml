@@ -13,10 +13,14 @@ windows = { version = "0.101", features = [
     "Win32_Foundation",
     "Win32_Graphics_Gdi",
     "Win32_Storage_Xps", # PrintWindow lives here in windows-rs
+    "Win32_System_Com", # CoTaskMemFree for the folder picker
     "Win32_System_LibraryLoader",
     "Win32_UI_Controls",
+    "Win32_UI_Controls_Dialogs", # the common open/save dialogs
     "Win32_UI_HiDpi",
     "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Shell", # the folder picker
+    "Win32_UI_Shell_Common",
     "Win32_UI_WindowsAndMessaging",
 ] }
 

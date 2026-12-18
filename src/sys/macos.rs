@@ -29,7 +29,7 @@ use objc2_app_kit::{
 use objc2_core_foundation::CFRunLoop;
 use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
 
-use super::{Measure, NativeId, lookup};
+use super::{Measure, NativeId, lookup, without_accelerators};
 use crate::core::{Core, Kind};
 use crate::error::{Error, Result};
 use crate::geometry::{Alignment2D, Margins, Point, Rectangle, Size};
@@ -367,20 +367,23 @@ pub(crate) fn set_enabled(id: NativeId, enabled: bool) {
 }
 
 pub(crate) fn set_text(id: NativeId, text: &str) -> Result<()> {
+    // macOS has no accelerator marks: strip them for display.
+    let text = without_accelerators(text);
     let native = widget(id)?;
     match &*native {
-        Native::Label(label) => label.setStringValue(&nsstring(text)),
-        Native::Button { button, .. } => button.setTitle(&nsstring(text)),
-        Native::Window { window, .. } => window.setTitle(&nsstring(text)),
+        Native::Label(label) => label.setStringValue(&nsstring(&text)),
+        Native::Button { button, .. } => button.setTitle(&nsstring(&text)),
+        Native::Window { window, .. } => window.setTitle(&nsstring(&text)),
         Native::View(_) => return Err(Error::Unsupported("set_text on a view")),
     }
     Ok(())
 }
 
 pub(crate) fn set_title(id: NativeId, title: &str) -> Result<()> {
+    let title = without_accelerators(title);
     let native = widget(id)?;
     match &*native {
-        Native::Window { window, .. } => window.setTitle(&nsstring(title)),
+        Native::Window { window, .. } => window.setTitle(&nsstring(&title)),
         _ => return Err(Error::Unsupported("set_title on a non-window")),
     }
     Ok(())
@@ -618,6 +621,19 @@ pub(crate) fn canvas_draw_text(
     _color: Color,
     _alignment: Alignment2D,
 ) {
+}
+
+pub(crate) fn msg_box(_title: &str, _message: &str, _style: u32) -> Result<i32> {
+    // Dialogs are not ported on macOS yet; the dialog gate.
+    Err(Error::Unsupported("msg_box"))
+}
+
+pub(crate) fn show_file_dialog(
+    _owner: Option<NativeId>,
+    _kind: crate::dialog::FileDialogKind,
+    _spec: &crate::dialog::FileDialogSpec<'_>,
+) -> Result<(Vec<String>, i32)> {
+    Err(Error::Unsupported("show_file_dialog"))
 }
 
 pub(crate) fn set_menu(_id: NativeId, _nodes: &[crate::menu::MenuNode]) -> Result<()> {

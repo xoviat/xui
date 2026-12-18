@@ -28,14 +28,23 @@ use windows::Win32::UI::Controls::{
     TBM_GETRANGEMAX, TBM_GETRANGEMIN, TBM_SETPOS, TBM_SETRANGEMAX, TBM_SETRANGEMIN,
     TBS_TOOLTIPS, TBS_VERT,
 };
+use windows::Win32::System::Com::CoTaskMemFree;
+use windows::Win32::UI::Controls::Dialogs::{
+    CommDlgExtendedError, GetOpenFileNameW, GetSaveFileNameW, OFN_ALLOWMULTISELECT,
+    OFN_EXPLORER, OFN_FILEMUSTEXIST, OFN_HIDEREADONLY, OFN_NOCHANGEDIR, OPENFILENAMEW,
+};
 use windows::Win32::UI::HiDpi::{AdjustWindowRectExForDpi, GetDpiForSystem, GetDpiForWindow};
+use windows::Win32::UI::Shell::{
+    BIF_RETURNONLYFSDIRS, BROWSEINFOW, SHBrowseForFolderW, SHGetPathFromIDListW,
+};
 use windows::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, GetFocus, IsWindowEnabled, SetFocus, VK_RETURN};
 use windows::Win32::UI::WindowsAndMessaging::*;
-use windows::core::{BOOL, PCWSTR, w};
+use windows::core::{BOOL, PCWSTR, PWSTR, w};
 
 use super::{Measure, lookup};
 use crate::canvas::{Canvas, PaintMode};
 use crate::core::{Core, Kind};
+use crate::dialog::{FileDialogKind, FileDialogSpec};
 use crate::error::{Error, Result};
 use crate::geometry::{
     Alignment2D, HAlign, Margins, Point, Rectangle, Size, VAlign, int_from_96dpi,
@@ -981,6 +990,168 @@ unsafe fn build_menu(menu: HMENU, nodes: &[MenuNode]) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// Walk's `MsgBox`: a modal message box with its own message
+/// loop; returns the pressed button's id.
+pub(crate) fn msg_box(title: &str, message: &str, style: u32) -> Result<i32> {
+    unsafe {
+        let text: Vec<u16> = message.encode_utf16().chain(std::iter::once(0)).collect();
+        let caption: Vec<u16> = title.encode_utf16().chain(std::iter::once(0)).collect();
+        let result = MessageBoxW(
+            None,
+            PCWSTR(text.as_ptr()),
+            PCWSTR(caption.as_ptr()),
+            MESSAGEBOX_STYLE(style),
+        );
+        Ok(result.0)
+    }
+}
+
+/// Walk's `FileDialog.show`: the common open/save dialogs (and the
+/// folder picker), returning the chosen paths — empty when
+/// cancelled.
+pub(crate) fn show_file_dialog(
+    _owner: Option<NativeId>,
+    kind: FileDialogKind,
+    spec: &FileDialogSpec<'_>,
+) -> Result<(Vec<String>, i32)> {
+    match kind {
+        FileDialogKind::BrowseFolder => browse_folder(spec),
+        _ => open_or_save(spec, kind),
+    }
+}
+
+fn open_or_save(spec: &FileDialogSpec<'_>, kind: FileDialogKind) -> Result<(Vec<String>, i32)> {
+    unsafe {
+        let multiple = kind == FileDialogKind::OpenMultiple;
+        let mut buffer = vec![0u16; if multiple { 65536 } else { 1024 }];
+        if !multiple && !spec.file_path.is_empty() {
+            for (slot, unit) in buffer.iter_mut().zip(spec.file_path.encode_utf16()) {
+                *slot = unit;
+            }
+        }
+
+        // walk replaces '|' with the NULs the filter expects.
+        let filter: Vec<u16> = spec
+            .filter
+            .encode_utf16()
+            .map(|unit| if unit == '|' as u16 { 0 } else { unit })
+            .chain(std::iter::once(0))
+            .collect();
+        let title: Vec<u16> = spec.title.encode_utf16().chain(std::iter::once(0)).collect();
+        let dir: Vec<u16> = spec
+            .initial_dir_path
+            .encode_utf16()
+            .chain(std::iter::once(0))
+            .collect();
+
+        let mut flags = OFN_FILEMUSTEXIST | OFN_HIDEREADONLY | OFN_NOCHANGEDIR;
+        if multiple {
+            flags |= OFN_ALLOWMULTISELECT | OFN_EXPLORER;
+        }
+        let mut ofn = OPENFILENAMEW {
+            lStructSize: std::mem::size_of::<OPENFILENAMEW>() as u32,
+            lpstrFilter: PCWSTR(filter.as_ptr()),
+            nFilterIndex: spec.filter_index as u32,
+            lpstrFile: PWSTR(buffer.as_mut_ptr()),
+            nMaxFile: buffer.len() as u32,
+            lpstrInitialDir: if dir.is_empty() {
+                PCWSTR::null()
+            } else {
+                PCWSTR(dir.as_ptr())
+            },
+            lpstrTitle: if title.is_empty() {
+                PCWSTR::null()
+            } else {
+                PCWSTR(title.as_ptr())
+            },
+            Flags: flags,
+            ..Default::default()
+        };
+
+        let accepted = if kind == FileDialogKind::Save {
+            GetSaveFileNameW(&mut ofn)
+        } else {
+            GetOpenFileNameW(&mut ofn)
+        }
+        .as_bool();
+
+        if !accepted {
+            let error = CommDlgExtendedError();
+            return if error.0 == 0 {
+                // The user cancelled (no extended error).
+                Ok((Vec::new(), spec.filter_index))
+            } else {
+                Err(Error::Platform(format!("file dialog failed ({})", error.0)))
+            };
+        }
+
+        let filter_index = ofn.nFilterIndex as i32;
+        let paths = if multiple {
+            // Multiple selection: dir\0name\0name\0 — everything
+            // after the first part is joined onto it (walk's parse).
+            let parts: Vec<String> = buffer
+                .split(|&unit| unit == 0)
+                .take_while(|part| !part.is_empty())
+                .map(String::from_utf16_lossy)
+                .collect();
+            if parts.len() <= 1 {
+                parts
+            } else {
+                let dir = std::path::Path::new(&parts[0]);
+                parts[1..]
+                    .iter()
+                    .map(|name| dir.join(name).to_string_lossy().into_owned())
+                    .collect()
+            }
+        } else {
+            let len = buffer
+                .iter()
+                .position(|&unit| unit == 0)
+                .unwrap_or(buffer.len());
+            let path = String::from_utf16_lossy(&buffer[..len]);
+            if path.is_empty() {
+                Vec::new()
+            } else {
+                vec![path]
+            }
+        };
+        Ok((paths, filter_index))
+    }
+}
+
+fn browse_folder(spec: &FileDialogSpec<'_>) -> Result<(Vec<String>, i32)> {
+    unsafe {
+        let mut display = [0u16; 260];
+        let title: Vec<u16> = spec.title.encode_utf16().chain(std::iter::once(0)).collect();
+        // walk shows the folder picker through COM's IFileDialog;
+        // the classic shell picker needs no COM initialization and
+        // behaves the same for choosing a directory.
+        let browse = BROWSEINFOW {
+            hwndOwner: HWND(std::ptr::null_mut()),
+            pidlRoot: std::ptr::null_mut(),
+            pszDisplayName: PWSTR(display.as_mut_ptr()),
+            lpszTitle: PCWSTR(title.as_ptr()),
+            ulFlags: BIF_RETURNONLYFSDIRS,
+            ..Default::default()
+        };
+        let pidl = SHBrowseForFolderW(&browse);
+        if pidl.is_null() {
+            return Ok((Vec::new(), spec.filter_index));
+        }
+        let mut path = [0u16; 260];
+        let ok = SHGetPathFromIDListW(pidl, &mut path).as_bool();
+        CoTaskMemFree(Some(pidl as *const _));
+        if !ok {
+            return Ok((Vec::new(), spec.filter_index));
+        }
+        let len = path.iter().position(|&unit| unit == 0).unwrap_or(path.len());
+        Ok((
+            vec![String::from_utf16_lossy(&path[..len])],
+            spec.filter_index,
+        ))
+    }
 }
 
 pub(crate) fn radio_group(id: NativeId, previous: Option<NativeId>) {

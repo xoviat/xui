@@ -61,6 +61,7 @@ mod canvas;
 mod color;
 mod core;
 pub mod declarative;
+mod dialog;
 mod error;
 mod event;
 mod geometry;
@@ -80,6 +81,10 @@ pub use geometry::{
     Alignment1D, Alignment2D, Margins, Point, Rectangle, Size,
 };
 pub use layout::{BoxLayout, LayoutFlags, Orientation};
+pub use dialog::{
+    msg_box, FileDialog, FileDialogKind, FileDialogSpec, MsgBoxStyle, IDCONTINUE, IDCANCEL,
+    IDNO, IDOK, IDRETRY, IDTRY, IDYES,
+};
 pub use menu::{Action, Menu, MenuBar, MenuNode};
 pub use widgets::{
     CheckBox, Composite, CustomWidget, GroupBox, Label, LineEdit, MainWindow, ProgressBar,

@@ -55,6 +55,17 @@ Three backends work end to end on CI (Windows, Linux, macOS):
   place). Windows drives native `WM_COMMAND`; GTK uses `GMenu`
   models behind `MenuButton` popovers (GTK4 has no classic menu
   bar); `set_menu` is gated on macOS.
+- **Dialogs** (`xui::msg_box`, `FileDialog`): modal message boxes
+  (walk's `MsgBoxStyle` bits) and open/multiple/save/folder
+  pickers (walk's `FileDialog`, with its pipe-separated filter).
+  Win32 uses `MessageBoxW` and the common dialogs; GTK spins the
+  main context around `AlertDialog`/`FileDialog`; both are gated
+  on macOS.
+- **Accelerator text**: `&` marks a mnemonic (and `&&` a literal
+  `&`) everywhere — Windows renders that natively, GTK stores
+  mnemonics as `_` in labels, buttons, check boxes and menus
+  (stripped in entries and text views), and macOS strips the marks
+  (it has none). Unit tests pin the conversions.
 
 ## Example
 
@@ -103,6 +114,8 @@ alignment) and stretch factors.
 | `Slider` | value, range, orientation | `value_changed` | ✓ | ✓ | gated |
 | `GroupBox` | title, layout inset | — | ✓ | ✓ | gated |
 | `Action`, `Menu`, `MenuBar` | text, enabled, checked, checkable, visible; triggered | `triggered` | ✓ | ✓ | gated (`set_menu`) |
+| `msg_box` | title, message, style bits | returns the button id | ✓ | ✓ | gated |
+| `FileDialog` | title, file_path, initial_dir_path, filter, filter_index | open / open_multiple / save / browse_folder | ✓ | ✓ | gated |
 | `CustomWidget` | paint callback, paint mode, invalidates_on_resize, invalidate | paint (callback, not an event) | ✓ | ✓ | gated |
 
 "Gated" means construction returns `Error::Unsupported` on that
@@ -122,6 +135,7 @@ platform yet (walk's per-platform porting order).
 | `tests/textedit_linux.rs` | — | ✓ | — | the portable TextEdit contracts: exactly-once text events for set and append, read-only and compact-height round trips. The hfw growth is covered by the Windows row |
 | `tests/menu_windows.rs` | ✓ | — | — | native menu commands (`WM_COMMAND`, lParam 0), grayed/checked/hidden states surviving rebuilds, the checkable toggle, submenu items, and the rebuild-on-change model |
 | `tests/menu_linux.rs` | — | ✓ | — | the menu builds, installs and rebuilds through every portable change. Activation is a Windows-only stage limit (no native click driver here) |
+| `tests/dialog_windows.rs` | ✓ | — | — | the modal dialogs answered through their own buttons: a message box returns the pressed id (IDNO), a cancelled file dialog returns no paths |
 
 The cross-backend scenario (one nested tree, the same visibility,
 enablement and event checks) lives in `tests/support/scenario.rs`

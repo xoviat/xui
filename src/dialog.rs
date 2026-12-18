@@ -1,0 +1,163 @@
+//! Message boxes and file dialogs, port of walk's `MsgBox`
+//! (messagebox.go) and `FileDialog` (commondialogs.go).
+//!
+//! Both are modal and synchronous: they run their own wait on the
+//! calling thread (Win32's `MessageBoxW`/common dialogs do this
+//! natively; the GTK backends spin the main context until the
+//! dialog answers). xui has no owner-window parameter yet — walk
+//! passes the owner form to both.
+
+use std::ops::BitOr;
+
+use crate::error::Result;
+use crate::sys;
+
+/// Message box style bits: a button set OR an icon, port of
+/// walk's `MsgBoxStyle` (the `MB_*` values).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MsgBoxStyle(pub u32);
+
+impl MsgBoxStyle {
+    pub const OK: Self = Self(0x0);
+    pub const OK_CANCEL: Self = Self(0x1);
+    pub const YES_NO_CANCEL: Self = Self(0x3);
+    pub const YES_NO: Self = Self(0x4);
+    pub const RETRY_CANCEL: Self = Self(0x5);
+    pub const CANCEL_TRY_CONTINUE: Self = Self(0x6);
+    pub const ICON_ERROR: Self = Self(0x10);
+    pub const ICON_QUESTION: Self = Self(0x20);
+    pub const ICON_WARNING: Self = Self(0x30);
+    pub const ICON_INFORMATION: Self = Self(0x40);
+}
+
+impl BitOr for MsgBoxStyle {
+    type Output = Self;
+
+    fn bitor(self, rhs: Self) -> Self {
+        Self(self.0 | rhs.0)
+    }
+}
+
+// The button ids a message box returns (the ID* values).
+pub const IDOK: i32 = 1;
+pub const IDCANCEL: i32 = 2;
+pub const IDRETRY: i32 = 4;
+pub const IDYES: i32 = 6;
+pub const IDNO: i32 = 7;
+pub const IDTRY: i32 = 10;
+pub const IDCONTINUE: i32 = 11;
+
+/// Shows a modal message box and returns the id of the pressed
+/// button ([`IDOK`], [`IDYES`], [`IDCANCEL`], ...), port of
+/// walk's `MsgBox`.
+pub fn msg_box(title: &str, message: &str, style: MsgBoxStyle) -> Result<i32> {
+    sys::msg_box(title, message, style.0)
+}
+
+/// Which dialog a [`FileDialog`] shows — walk's four `Show*`
+/// methods.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FileDialogKind {
+    Open,
+    OpenMultiple,
+    Save,
+    BrowseFolder,
+}
+
+/// The plain-data description of a file dialog that crosses the
+/// sys seam (no toolkit types).
+pub struct FileDialogSpec<'a> {
+    pub title: &'a str,
+    pub file_path: &'a str,
+    pub initial_dir_path: &'a str,
+    /// walk's pipe-separated filter form:
+    /// `"Text files (*.txt)|*.txt|All files (*.*)|*.*"`.
+    pub filter: &'a str,
+    pub filter_index: i32,
+}
+
+/// A file dialog, port of walk's `FileDialog`. The filter uses
+/// walk's pipe-separated form; results land in
+/// [`file_paths`](FileDialog::file_paths) (a single selection is
+/// one path) — the shows return the paths directly instead of
+/// walk's accepted-flag plus mutated fields.
+#[derive(Default)]
+pub struct FileDialog {
+    title: String,
+    file_path: String,
+    initial_dir_path: String,
+    filter: String,
+    filter_index: i32,
+    file_paths: Vec<String>,
+}
+
+impl FileDialog {
+    /// Creates an empty file dialog.
+    pub fn new() -> FileDialog {
+        FileDialog::default()
+    }
+
+    pub fn set_title(&mut self, title: &str) {
+        self.title = title.to_owned();
+    }
+
+    /// The initial file name (and, for saves, the proposed one).
+    pub fn set_file_path(&mut self, file_path: &str) {
+        self.file_path = file_path.to_owned();
+    }
+
+    pub fn set_initial_dir_path(&mut self, path: &str) {
+        self.initial_dir_path = path.to_owned();
+    }
+
+    /// Sets the filter in walk's pipe-separated form.
+    pub fn set_filter(&mut self, filter: &str) {
+        self.filter = filter.to_owned();
+    }
+
+    /// Sets the initially selected filter (1-based, as in walk).
+    pub fn set_filter_index(&mut self, index: i32) {
+        self.filter_index = index;
+    }
+
+    /// The paths of the last accepted dialog (empty when
+    /// cancelled).
+    pub fn file_paths(&self) -> &[String] {
+        &self.file_paths
+    }
+
+    /// Shows the open dialog for a single file.
+    pub fn show_open(&mut self) -> Result<Vec<String>> {
+        self.show(FileDialogKind::Open)
+    }
+
+    /// Shows the open dialog for multiple files.
+    pub fn show_open_multiple(&mut self) -> Result<Vec<String>> {
+        self.show(FileDialogKind::OpenMultiple)
+    }
+
+    /// Shows the save dialog.
+    pub fn show_save(&mut self) -> Result<Vec<String>> {
+        self.show(FileDialogKind::Save)
+    }
+
+    /// Shows the folder picker; the chosen folder is the single
+    /// returned path.
+    pub fn show_browse_folder(&mut self) -> Result<Vec<String>> {
+        self.show(FileDialogKind::BrowseFolder)
+    }
+
+    fn show(&mut self, kind: FileDialogKind) -> Result<Vec<String>> {
+        let spec = FileDialogSpec {
+            title: &self.title,
+            file_path: &self.file_path,
+            initial_dir_path: &self.initial_dir_path,
+            filter: &self.filter,
+            filter_index: self.filter_index,
+        };
+        let (paths, filter_index) = sys::show_file_dialog(None, kind, &spec)?;
+        self.filter_index = filter_index;
+        self.file_paths = paths.clone();
+        Ok(paths)
+    }
+}
