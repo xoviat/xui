@@ -14,7 +14,7 @@ use std::time::Duration;
 use support::UiTestLock;
 use windows::Win32::UI::Controls::PBM_GETPOS;
 use xui::declarative as d;
-use xui::{Color, Size};
+use xui::{Color, Container, Size, Widget};
 
 const TITLE: &str = "xui declarative test";
 const ROLLBACK_TITLE: &str = "xui declarative rollback";
@@ -226,4 +226,70 @@ fn declarative_build_lookup_options_and_events() {
     window.close();
     let exit = app.join().expect("application thread panicked");
     assert_eq!(exit, 0);
+}
+
+/// What both spellings of the same tree must produce: the same
+/// names resolving to the same texts, options and nesting, and the
+/// same lookup errors.
+fn assert_tree(ui: &xui::declarative::BuiltUi) {
+    assert_eq!(ui.label("status").expect("status").text(), "declared");
+    let flag = ui.check_box("flag").expect("flag");
+    assert!(!flag.enabled(), "enabled(false) not applied");
+    assert_eq!(ui.push_button("go").expect("go").text(), "go");
+    let panel = ui.composite("panel").expect("panel");
+    assert_eq!(panel.children().len(), 1, "nested child missing");
+    assert!(ui.label("missing").is_err(), "unknown name must fail");
+    assert!(ui.label("go").is_err(), "type mismatch must fail");
+}
+
+/// The macro builds exactly what the builder API builds (the
+/// review's rule for the DSL: sugar, not a second API): the same
+/// tree through both spellings passes the same assertions.
+#[test]
+fn macro_and_builder_build_the_same_tree() {
+    // One UI test at a time, across threads and processes.
+    let _lock = UiTestLock::acquire();
+
+    let app = thread::spawn(move || {
+        // The macro spelling.
+        {
+            let ui = xui::d! {
+                MainWindow("xui dsl test") {
+                    size: Size::new(240, 200),
+                    layout: d::Layout::vbox(),
+                    children: vec![
+                        xui::d!(Label("status", "declared")).into(),
+                        xui::d!(CheckBox("flag", "flag") { enabled: false }).into(),
+                        xui::d!(Composite("panel") {
+                            children: vec![
+                                xui::d!(PushButton("go", "go")).into(),
+                            ],
+                        }).into(),
+                    ],
+                }
+            }
+            .build()
+            .expect("macro build");
+            assert_tree(&ui);
+        }
+
+        // The builder spelling of the same tree.
+        {
+            let ui = d::MainWindow::new("xui dsl test")
+                .size(Size::new(240, 200))
+                .layout(d::Layout::vbox())
+                .children(vec![
+                    d::Label::new("status", "declared").into(),
+                    d::CheckBox::new("flag", "flag").enabled(false).into(),
+                    d::Composite::new("panel")
+                        .child(d::PushButton::new("go", "go"))
+                        .into(),
+                ])
+                .build()
+                .expect("builder build");
+            assert_tree(&ui);
+        }
+    });
+
+    app.join().expect("application thread panicked");
 }

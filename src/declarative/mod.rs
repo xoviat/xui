@@ -915,3 +915,154 @@ use crate::widgets::ProgressBar as ProgressBar_runtime;
 use crate::widgets::PushButton as PushButton_runtime;
 use crate::widgets::RadioButton as RadioButton_runtime;
 use crate::widgets::Slider as Slider_runtime;
+
+/// The declarative macro: tree-shaped sugar over the declaration
+/// builders. It only generates the same declaration values and
+/// builder calls — there is no second API, and `.build()` stays
+/// outside the macro so fallibility, handle lookup and cleanup
+/// remain visible (the review's rule for this DSL).
+///
+/// Each item is `Type(args)` with optional `key: value` properties
+/// (the keys are the declaration's builder methods: `size`,
+/// `layout`, `enabled`, `stretch_factor`, ...). Nesting uses the
+/// `children` property with a `vec` of `d!` items, which keeps the
+/// property grammar uniform and macro_rules unambiguous:
+/// `children: vec![d!(Label("s", "hi")), ...]`.
+///
+/// ```no_run
+/// use xui::declarative as d;
+/// use xui::d;
+/// use xui::Size;
+///
+/// let ui = xui::d! {
+///     MainWindow("Hello") {
+///         size: Size::new(480, 240),
+///         layout: d::Layout::vbox(),
+///         children: vec![
+///             d!(Label("status", "Hello, xui!")).into(),
+///             d!(PushButton("go", "Click me")).into(),
+///         ],
+///     }
+/// }.build()?;
+/// # Ok::<(), xui::Error>(())
+/// ```
+#[macro_export]
+macro_rules! d {
+    // A single declaration with optional properties (the braced
+    // group arrives as one token tree).
+    ($name:ident ( $($args:expr),* $(,)? ) $($props:tt)*) => {
+        $crate::d!(@item $name, ($($args),*), ($($props)*))
+    };
+
+    // Dispatch on the declaration type — one arm per type, each
+    // naming only its constructor.
+    (@item $name:ident, ($($args:expr),*), ($($props:tt)*)) => {
+        $crate::d!(@ctor $name, ($($args),*), ($($props)*))
+    };
+    (@ctor MainWindow, ($($args:expr),*), ($($props:tt)*)) => {
+        $crate::d!(@chain $crate::declarative::MainWindow::new($($args),*), $($props)*)
+    };
+    (@ctor Composite, ($($args:expr),*), ($($props:tt)*)) => {
+        $crate::d!(@chain $crate::declarative::Composite::new($($args),*), $($props)*)
+    };
+    (@ctor GroupBox, ($($args:expr),*), ($($props:tt)*)) => {
+        $crate::d!(@chain $crate::declarative::GroupBox::new($($args),*), $($props)*)
+    };
+    (@ctor Label, ($($args:expr),*), ($($props:tt)*)) => {
+        $crate::d!(@chain $crate::declarative::Label::new($($args),*), $($props)*)
+    };
+    (@ctor PushButton, ($($args:expr),*), ($($props:tt)*)) => {
+        $crate::d!(@chain $crate::declarative::PushButton::new($($args),*), $($props)*)
+    };
+    (@ctor LineEdit, ($($args:expr),*), ($($props:tt)*)) => {
+        $crate::d!(@chain $crate::declarative::LineEdit::new($($args),*), $($props)*)
+    };
+    (@ctor TextEdit, ($($args:expr),*), ($($props:tt)*)) => {
+        $crate::d!(@chain $crate::declarative::TextEdit::new($($args),*), $($props)*)
+    };
+    (@ctor CheckBox, ($($args:expr),*), ($($props:tt)*)) => {
+        $crate::d!(@chain $crate::declarative::CheckBox::new($($args),*), $($props)*)
+    };
+    (@ctor RadioButton, ($($args:expr),*), ($($props:tt)*)) => {
+        $crate::d!(@chain $crate::declarative::RadioButton::new($($args),*), $($props)*)
+    };
+    (@ctor ProgressBar, ($($args:expr),*), ($($props:tt)*)) => {
+        $crate::d!(@chain $crate::declarative::ProgressBar::new($($args),*), $($props)*)
+    };
+    (@ctor Slider, ($($args:expr),*), ($($props:tt)*)) => {
+        $crate::d!(@chain $crate::declarative::Slider::new($($args),*), $($props)*)
+    };
+    (@ctor CustomWidget, ($($args:expr),*), ($($props:tt)*)) => {
+        $crate::d!(@chain $crate::declarative::CustomWidgetDecl::new($($args),*), $($props)*)
+    };
+
+    // Chain the property builder calls: one flat arm (no
+    // recursion), applying `.key(value)` in order. `children` must
+    // come last, preceded by a comma — the macro's one syntactic
+    // rule. The braces around the property block are unwrapped
+    // first.
+    (@chain $base:expr,) => {
+        $base
+    };
+    (@chain $base:expr, { $($inner:tt)* }) => {
+        $crate::d!(@chain $base, $($inner)*)
+    };
+    (@chain $base:expr, $( $key:ident : $value:expr ),* $(,)?) => {
+        $base $(.$key($value))*
+    };
+}
+
+#[cfg(test)]
+mod d_macro_tests {
+    #[test]
+    fn bare_item() {
+        let _ = crate::d!(Label("a", "b"));
+    }
+
+    #[test]
+    fn one_prop() {
+        let _ = crate::d!(Label("a", "b") { enabled: false });
+    }
+
+    #[test]
+    fn two_bool_props() {
+        let _ = crate::d!(Label("a", "b") { enabled: false, visible: true });
+    }
+
+    #[test]
+    fn numeric_prop() {
+        let _ = crate::d!(Label("a", "b") { stretch_factor: 2 });
+    }
+
+    #[test]
+    fn bool_then_numeric() {
+        let _ = crate::d!(Label("a", "b") { enabled: false, stretch_factor: 2 });
+    }
+
+    #[test]
+    fn nested_children() {
+        let _ = crate::d!(Composite("panel") {
+            layout: crate::declarative::Layout::hbox(),
+            children: vec![
+                crate::d!(Label("inner", "x")).into(),
+                crate::d!(PushButton("b", "b")).into(),
+            ],
+        });
+    }
+
+    #[test]
+    fn every_declaration_type() {
+        let _ = crate::d!(MainWindow("t") {
+            children: vec![
+                crate::d!(GroupBox("g", "group")).into(),
+                crate::d!(LineEdit("e", "text")).into(),
+                crate::d!(TextEdit("t2", "multi")).into(),
+                crate::d!(CheckBox("c", "c")).into(),
+                crate::d!(RadioButton("r", "r")).into(),
+                crate::d!(ProgressBar("p")).into(),
+                crate::d!(Slider("s")).into(),
+                crate::d!(CustomWidget("w", |_canvas, _bounds| {})).into(),
+            ],
+        });
+    }
+}

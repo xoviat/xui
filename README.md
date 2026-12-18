@@ -46,9 +46,14 @@ Three backends work end to end on CI (Windows, Linux, macOS):
 - **Declarative layer** (`xui::declarative`): declare the tree,
   build it once, look handles up by name with typed, checked
   accessors (walk's `AssignTo` replacement), attach events after
-  build. `examples/declarative.rs` shows the style; walk's
-  reflection, string properties and binding system are
-  deliberately not ported (see the module docs).
+  build. The `d!` macro is sugar over the same builders —
+  `xui::d!(Label("s", "hi"))` with `key: value` properties and a
+  `children: vec![...]` — and `.build()` stays outside it so
+  fallibility remains visible; a test asserts the macro and
+  builder spellings produce the same tree. `examples/declarative.rs`
+  shows the style; walk's reflection, string properties and
+  binding system are deliberately not ported (see the module
+  docs).
 - **Menus and actions** (`xui::Action`, `Menu`, `MenuBar`):
   reusable commands with a `triggered` event, checkable state,
   and live updates (v1 rebuilds the bar where walk edits items in
@@ -141,7 +146,7 @@ platform yet (walk's per-platform porting order).
 | `tests/ui_windows.rs` | ✓ | — | — | a real window driven by raw messages: every widget's native notification, user-style clicks, the radio group dance and tab stops, the cross-backend scenario (one-way visibility/enablement plus events), the accessibility name/role/state round-trip with its Dynamic Annotation push, the self-drawn widget's pixels (buffered mode, resize repaint), screenshots |
 | `tests/ui_linux.rs` | — | ✓ | — | the same cross-backend scenario in the GTK loop: programmatic events exactly once and in order, hide/show round trips, recursive enablement, the accessibility round-trip through GTK's properties; the self-drawn widget's callback and API (no pixel sampling on GTK). User clicks are a Windows-only stage limit |
 | `tests/ui_macos.rs` | — | — | ✓ | initial text and bounds only; the cross-backend scenario needs `LineEdit`, which is still gated — stage limit. Asserts the `CustomWidget`, `TextEdit`, `msg_box` and accessibility gates still hold |
-| `tests/declarative_windows.rs` | ✓ | — | — | the declarative layer natively: rollback after a failed build, typed lookup errors, every common option (visible/enabled/min/max/alignment/stretch), range/value properties, events attached after build |
+| `tests/declarative_windows.rs` | ✓ | — | — | the declarative layer natively: rollback after a failed build, typed lookup errors, every common option (visible/enabled/min/max/alignment/stretch), range/value properties, events attached after build, and the `d!` macro producing the same tree as the builder API |
 | `tests/declarative_linux.rs` | — | ✓ | — | the declarative layer portably: rollback, typed lookup, visible/enabled, range/value, the post-build text event. Bounds-dependent options are covered by the Windows row; the declarative test does not run on macOS (stage limit) |
 | `tests/textedit_windows.rs` | ✓ | — | — | multiline `EN_CHANGE` (the programmatic drive runs on the UI thread: `WM_SETTEXT` raises no `EN_CHANGE` for multiline edits), the `ES_READONLY` style, `WM_GETDLGCODE` wanting Enter, and compact height growing through the height-for-width path |
 | `tests/textedit_linux.rs` | — | ✓ | — | the portable TextEdit contracts: exactly-once text events for set and append, read-only and compact-height round trips. The hfw growth is covered by the Windows row |
