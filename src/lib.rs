@@ -64,6 +64,7 @@
 
 mod application;
 mod accessibility;
+mod bitmap;
 mod canvas;
 mod color;
 mod core;
@@ -79,7 +80,8 @@ mod widgets;
 
 pub use accessibility::{AccLiveSetting, AccRole, AccState};
 pub use application::Application;
-pub use canvas::{Canvas, PaintFunc, PaintMode};
+pub use bitmap::Bitmap;
+pub use canvas::{Canvas, Font, LineDash, PaintFunc, PaintMode};
 pub use color::Color;
 pub use core::{Container, RadioButtonGroup, Widget};
 pub use error::{Error, Result};

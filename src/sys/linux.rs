@@ -131,6 +131,16 @@ fn widget(id: NativeId) -> Result<gtk4::Widget> {
     .ok_or_else(|| Error::Invalid(format!("unknown native widget {id}")))
 }
 
+// The offscreen bitmaps and the drawing contexts created from
+// them (the context's raw pointer is a canvas id — see
+// `with_cairo`'s ManuallyDrop wrapping).
+thread_local! {
+    static BITMAPS: RefCell<HashMap<NativeId, gtk4::cairo::ImageSurface>> =
+        RefCell::new(HashMap::new());
+    static BITMAP_CONTEXTS: RefCell<HashMap<NativeId, gtk4::cairo::Context>> =
+        RefCell::new(HashMap::new());
+}
+
 fn next_id() -> NativeId {
     NEXT_ID.with(|next| {
         let id = next.get();
@@ -646,17 +656,24 @@ pub(crate) fn canvas_fill_rect(canvas: NativeId, rect: Rectangle, color: Color) 
     });
 }
 
-pub(crate) fn canvas_draw_image(canvas: NativeId, image: &image::RgbaImage, bounds: Rectangle) {
-    // cairo's ARgb32 is premultiplied BGRA; our pixels are
-    // straight RGBA — reorder and premultiply once per draw.
-    let mut data = Vec::with_capacity(image.pixels().len());
-    for pixel in image.pixels() {
+/// Straight RGBA → premultiplied BGRA (cairo's `ARgb32` layout),
+/// shared by the image view, bitmap and hatch paths.
+fn premultiplied_bgra(pixels: &image::RgbaImage) -> Vec<u8> {
+    let mut data = Vec::with_capacity(pixels.pixels().len());
+    for pixel in pixels.pixels() {
         let alpha = u16::from(pixel[3]);
         data.push((u16::from(pixel[2]) * alpha / 255) as u8);
         data.push((u16::from(pixel[1]) * alpha / 255) as u8);
         data.push((u16::from(pixel[0]) * alpha / 255) as u8);
         data.push(pixel[3]);
     }
+    data
+}
+
+pub(crate) fn canvas_draw_image(canvas: NativeId, image: &image::RgbaImage, bounds: Rectangle) {
+    // cairo's ARgb32 is premultiplied BGRA; our pixels are
+    // straight RGBA — reorder and premultiply once per draw.
+    let data = premultiplied_bgra(image);
     with_cairo(canvas, |cr| {
         let Ok(surface) = gtk4::cairo::ImageSurface::create_for_data(
             data,
@@ -768,6 +785,328 @@ pub(crate) fn canvas_draw_text(
         let _ = cr.show_text(text);
         let _ = cr.restore();
     });
+}
+
+pub(crate) fn bitmap_create(
+    size: Size,
+    pixels: Option<&image::RgbaImage>,
+) -> Result<NativeId> {
+    let surface = match pixels {
+        Some(pixels) => gtk4::cairo::ImageSurface::create_for_data(
+            premultiplied_bgra(pixels),
+            gtk4::cairo::Format::ARgb32,
+            size.width,
+            size.height,
+            size.width * 4,
+        ),
+        None => gtk4::cairo::ImageSurface::create(
+            gtk4::cairo::Format::ARgb32,
+            size.width,
+            size.height,
+        ),
+    }
+    .map_err(|error| Error::Platform(format!("bitmap surface: {error}")))?;
+    let id = next_id();
+    BITMAPS.with(|bitmaps| bitmaps.borrow_mut().insert(id, surface));
+    Ok(id)
+}
+
+pub(crate) fn bitmap_destroy(id: NativeId) {
+    // The context first: it may hold a reference to the surface.
+    BITMAP_CONTEXTS.with(|contexts| contexts.borrow_mut().remove(&id));
+    BITMAPS.with(|bitmaps| bitmaps.borrow_mut().remove(&id));
+}
+
+pub(crate) fn canvas_from_bitmap(bitmap: NativeId) -> NativeId {
+    let Some(surface) = BITMAPS.with(|bitmaps| bitmaps.borrow().get(&bitmap).cloned()) else {
+        return 0;
+    };
+    BITMAP_CONTEXTS.with(|contexts| {
+        let mut contexts = contexts.borrow_mut();
+        use std::collections::hash_map::Entry;
+        let entry = match contexts.entry(bitmap) {
+            Entry::Occupied(entry) => entry.into_mut(),
+            Entry::Vacant(entry) => match gtk4::cairo::Context::new(&surface) {
+                Ok(context) => entry.insert(context),
+                Err(_) => return 0,
+            },
+        };
+        entry.to_raw_none() as isize
+    })
+}
+
+pub(crate) fn canvas_draw_bitmap(canvas: NativeId, bitmap: NativeId, at: Point) {
+    let Some(surface) = BITMAPS.with(|bitmaps| bitmaps.borrow().get(&bitmap).cloned()) else {
+        return;
+    };
+    with_cairo(canvas, |cr| {
+        let _ = cr.save();
+        let _ = cr.set_source_surface(&surface, f64::from(at.x), f64::from(at.y));
+        let _ = cr.paint();
+        let _ = cr.restore();
+    });
+}
+
+pub(crate) fn canvas_fill_rect_pattern(
+    canvas: NativeId,
+    bitmap: NativeId,
+    rect: Rectangle,
+) {
+    let Some(surface) = BITMAPS.with(|bitmaps| bitmaps.borrow().get(&bitmap).cloned()) else {
+        return;
+    };
+    with_cairo(canvas, |cr| {
+        let _ = cr.save();
+        // The bitmap sits at the rect's origin and repeats across
+        // it (walk's BitmapBrush through FillRectangle).
+        let _ = cr.set_source_surface(&surface, f64::from(rect.x), f64::from(rect.y));
+        cr.source().set_extend(gtk4::cairo::Extend::Repeat);
+        cr.rectangle(
+            f64::from(rect.x),
+            f64::from(rect.y),
+            f64::from(rect.width),
+            f64::from(rect.height),
+        );
+        let _ = cr.fill();
+        let _ = cr.restore();
+    });
+}
+
+pub(crate) fn canvas_fill_ellipse(
+    canvas: NativeId,
+    rect: Rectangle,
+    color: Color,
+    hatched: bool,
+) {
+    if rect.width <= 0 || rect.height <= 0 {
+        return;
+    }
+    with_cairo(canvas, |cr| {
+        let _ = cr.save();
+        let center_x = f64::from(rect.x) + f64::from(rect.width) / 2.0;
+        let center_y = f64::from(rect.y) + f64::from(rect.height) / 2.0;
+        let radius_x = f64::from(rect.width) / 2.0;
+        let radius_y = f64::from(rect.height) / 2.0;
+        cr.translate(center_x, center_y);
+        cr.scale(radius_x, radius_y);
+        cr.arc(0.0, 0.0, 1.0, 0.0, std::f64::consts::TAU);
+        if hatched {
+            // GDI's HS_CROSS, approximated with a small tile whose
+            // gaps are transparent — like GDI's hatch, what is
+            // underneath shows through.
+            let mut tile = vec![0u8; 6 * 6 * 4];
+            let mut paint = |x: usize, y: usize| {
+                let offset = (y * 6 + x) * 4;
+                tile[offset] = color.b;
+                tile[offset + 1] = color.g;
+                tile[offset + 2] = color.r;
+                tile[offset + 3] = 0xFF;
+            };
+            for index in 0..6 {
+                paint(0, index);
+                paint(index, 0);
+            }
+            let Ok(pattern) = gtk4::cairo::ImageSurface::create_for_data(
+                tile,
+                gtk4::cairo::Format::ARgb32,
+                6,
+                6,
+                6 * 4,
+            ) else {
+                let _ = cr.restore();
+                return;
+            };
+            // The clip is fixed in device coordinates once set, so
+            // the pattern can be placed in untransformed space.
+            cr.clip();
+            cr.identity_matrix();
+            let _ = cr.set_source_surface(&pattern, f64::from(rect.x), f64::from(rect.y));
+            cr.source().set_extend(gtk4::cairo::Extend::Repeat);
+            let _ = cr.paint();
+        } else {
+            set_source(cr, color);
+            let _ = cr.fill();
+        }
+        let _ = cr.restore();
+    });
+}
+
+pub(crate) fn canvas_draw_line_styled(
+    canvas: NativeId,
+    from: Point,
+    to: Point,
+    color: Color,
+    width: i32,
+    dash: crate::LineDash,
+) {
+    with_cairo(canvas, |cr| {
+        let _ = cr.save();
+        set_source(cr, color);
+        cr.set_line_width(f64::from(width.max(1)));
+        if matches!(dash, crate::LineDash::Dash) {
+            // GDI+ uses a proportional default pattern; a
+            // width-scaled dash keeps the look close.
+            cr.set_dash(&[f64::from(width.max(1)), f64::from(width.max(1))], 0.0);
+        }
+        cr.move_to(f64::from(from.x), f64::from(from.y));
+        cr.line_to(f64::from(to.x), f64::from(to.y));
+        let _ = cr.stroke();
+        let _ = cr.restore();
+    });
+}
+
+pub(crate) fn canvas_draw_polyline(
+    canvas: NativeId,
+    points: &[Point],
+    color: Color,
+    width: i32,
+    dash: crate::LineDash,
+) {
+    with_cairo(canvas, |cr| {
+        let _ = cr.save();
+        set_source(cr, color);
+        cr.set_line_width(f64::from(width.max(1)));
+        if matches!(dash, crate::LineDash::Dash) {
+            cr.set_dash(&[f64::from(width.max(1)), f64::from(width.max(1))], 0.0);
+        }
+        if let Some((first, rest)) = points.split_first() {
+            cr.move_to(f64::from(first.x), f64::from(first.y));
+            for point in rest {
+                cr.line_to(f64::from(point.x), f64::from(point.y));
+            }
+            let _ = cr.stroke();
+        }
+        let _ = cr.restore();
+    });
+}
+
+/// walk's `Canvas.DrawText(text, font, color, bounds, format)`:
+/// cairo's toy font API stands in for walk's `DrawTextEx` font
+/// selection (Pango would need the `pangocairo` crate), with a
+/// greedy word wrap for the `TextWordbreak` flag.
+pub(crate) fn canvas_draw_text_styled(
+    canvas: NativeId,
+    rect: Rectangle,
+    text: &str,
+    font: Option<&crate::Font>,
+    color: Color,
+    alignment: Alignment2D,
+    word_break: bool,
+) {
+    with_cairo(canvas, |cr| {
+        // Clip to the rect, as DrawText does on Windows.
+        let _ = cr.save();
+        cr.rectangle(
+            f64::from(rect.x),
+            f64::from(rect.y),
+            f64::from(rect.width),
+            f64::from(rect.height),
+        );
+        cr.clip();
+
+        match font {
+            Some(font) => {
+                cr.select_font_face(
+                    &font.family,
+                    if font.italic {
+                        gtk4::cairo::FontSlant::Italic
+                    } else {
+                        gtk4::cairo::FontSlant::Normal
+                    },
+                    if font.bold {
+                        gtk4::cairo::FontWeight::Bold
+                    } else {
+                        gtk4::cairo::FontWeight::Normal
+                    },
+                );
+                // Points → pixels at GTK's fixed 96 dpi (walk
+                // scales by the font's DPI).
+                cr.set_font_size(f64::from(font.point_size) * 96.0 / 72.0);
+            }
+            None => {
+                cr.select_font_face(
+                    "sans",
+                    gtk4::cairo::FontSlant::Normal,
+                    gtk4::cairo::FontWeight::Normal,
+                );
+                cr.set_font_size(13.0);
+            }
+        }
+        set_source(cr, color);
+
+        if word_break {
+            draw_wrapped(cr, text, rect, alignment);
+        } else {
+            let Ok(extents) = cr.text_extents(text) else {
+                let _ = cr.restore();
+                return;
+            };
+            let width = extents.width();
+            let height = extents.height();
+            let y_bearing = extents.y_bearing();
+            let x = match alignment.h() {
+                HAlign::Near => f64::from(rect.x),
+                HAlign::Center => f64::from(rect.x) + (f64::from(rect.width) - width) / 2.0,
+                HAlign::Far => f64::from(rect.x + rect.width) - width,
+            };
+            let top = match alignment.v() {
+                VAlign::Near => f64::from(rect.y),
+                VAlign::Center => f64::from(rect.y) + (f64::from(rect.height) - height) / 2.0,
+                VAlign::Far => f64::from(rect.y + rect.height) - height,
+            };
+            cr.move_to(x, top - y_bearing);
+            let _ = cr.show_text(text);
+        }
+        let _ = cr.restore();
+    });
+}
+
+/// A greedy word wrap drawn at the rect's top (walk's
+/// `TextWordbreak`): the toy API has no wrap of its own, so words
+/// are fitted line by line and the rect's clip bounds the result.
+fn draw_wrapped(cr: &gtk4::cairo::Context, text: &str, rect: Rectangle, alignment: Alignment2D) {
+    let Ok(extents) = cr.font_extents() else {
+        return;
+    };
+    let line_height = extents.height().max(1.0);
+    let max_width = f64::from(rect.width);
+    let mut baseline = f64::from(rect.y) + extents.ascent();
+
+    let show_line = |cr: &gtk4::cairo::Context, line: &str, baseline: f64| {
+        let Ok(extents) = cr.text_extents(line) else {
+            return;
+        };
+        let x = match alignment.h() {
+            HAlign::Near => f64::from(rect.x),
+            HAlign::Center => f64::from(rect.x) + (f64::from(rect.width) - extents.width()) / 2.0,
+            HAlign::Far => f64::from(rect.x + rect.width) - extents.width(),
+        };
+        cr.move_to(x, baseline);
+        let _ = cr.show_text(line);
+    };
+
+    let mut line = String::new();
+    for word in text.split_whitespace() {
+        let candidate = if line.is_empty() {
+            word.to_string()
+        } else {
+            format!("{line} {word}")
+        };
+        let width = cr
+            .text_extents(&candidate)
+            .map(|extents| extents.width())
+            .unwrap_or(0.0);
+        if !line.is_empty() && width > max_width {
+            show_line(cr, &line, baseline);
+            baseline += line_height;
+            line = word.to_string();
+        } else {
+            line = candidate;
+        }
+    }
+    if !line.is_empty() {
+        show_line(cr, &line, baseline);
+    }
 }
 
 /// Builds (or rebuilds) the window's menu bar. GTK4 windows hold

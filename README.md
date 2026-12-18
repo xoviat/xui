@@ -26,6 +26,11 @@ Three backends work end to end on CI (Windows, Linux, macOS):
   (six modes, file images, background color), `StatusBar` (items,
   tooltips, clicks), `GroupBox` — see the [support matrix](#support-matrix) for
   properties, events and the macOS gate.
+- **Canvas drawing**: fills and strokes, ellipses (solid and
+  cross-hatched), lines plain and styled with width and dash,
+  polylines, images, offscreen `Bitmap`s (blit and tile pattern),
+  and text with an optional `Font` and word wrap — the drawing
+  example exercises all of it.
 - **Layout**: walk's box layout engine ported line by line
   (margins, spacing, stretch factors, alignment, height-for-width
   branches ready for `TextEdit`), unit tested against both
@@ -173,6 +178,8 @@ platform yet (walk's per-platform porting order).
 | `tests/statusbar_linux.rs` | — | ✓ | — | portable list contracts: containment, bounds-checked errors, visibility following the item count. Part rendering and clicks are a Windows-only stage limit |
 | `tests/linklabel_windows.rs` | ✓ | — | — | walk's markup round-trips through SysLink, the max-width cap wraps the measured height, a click arrives as NM_CLICK carrying index/id/URL |
 | `tests/linklabel_linux.rs` | — | ✓ | — | walk-style markup stored and read back exactly (the Pango conversion's parser is unit-tested in the backend); driving an activation is a Windows-only stage limit |
+| `tests/drawing_windows.rs` | ✓ | — | — | every new primitive read back from the widget's pixels: background, solid ellipse, polyline band, blitted bitmap, pattern fill, and font ink (hatch and dash run without pixel expectations) |
+| `tests/drawing_linux.rs` | — | ✓ | — | every primitive runs in the paint callback and an explicit invalidate repaints; pixel reads are a Windows-only stage limit |
 
 The cross-backend scenario (one nested tree, the same visibility,
 enablement and event checks) lives in `tests/support/scenario.rs`

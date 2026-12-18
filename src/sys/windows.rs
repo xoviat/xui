@@ -9,15 +9,16 @@ use std::sync::OnceLock;
 
 use windows::Win32::Foundation::{COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM};
 use windows::Win32::Graphics::Gdi::{
-    BeginPaint, BitBlt, COLOR_WINDOW, COLOR_WINDOWTEXT, CreateCompatibleBitmap,
-    CreateCompatibleDC, CreateFontIndirectW, CreatePen, CreateSolidBrush, DEFAULT_GUI_FONT,
-    DeleteDC, DeleteObject, DrawTextW, DT_BOTTOM, DT_CENTER, DT_LEFT, DT_NOPREFIX, DT_RIGHT,
-    DT_SINGLELINE, DT_TOP, DT_VCENTER, DT_CALCRECT, DT_EDITCONTROL, DT_WORDBREAK,
-    EndPaint, FillRect, GetDC,
-    GetStockObject, GetTextExtentPoint32W, GetTextMetricsW, GetSysColor, HBRUSH, HDC, HFONT,
-    HGDIOBJ, InvalidateRect, LineTo, LOGFONTW, MoveToEx, PAINTSTRUCT, PS_SOLID,
-    ReleaseDC, SelectObject, SetBkMode, SetBrushOrgEx, SetTextColor, SetViewportOrgEx, SRCCOPY,
-    TEXTMETRICW, TRANSPARENT,
+    BeginPaint, BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BitBlt, BS_HATCHED, COLOR_WINDOW,
+    COLOR_WINDOWTEXT, CreateBrushIndirect, CreateCompatibleBitmap, CreateCompatibleDC,
+    CreateDIBSection, CreateFontIndirectW, CreatePen, CreateSolidBrush, DEFAULT_GUI_FONT,
+    DeleteDC, DeleteObject, DIB_RGB_COLORS, DrawTextW, DT_BOTTOM, DT_CENTER, DT_LEFT,
+    DT_NOPREFIX, DT_RIGHT, DT_SINGLELINE, DT_TOP, DT_VCENTER, DT_CALCRECT, DT_EDITCONTROL,
+    DT_WORDBREAK, Ellipse, EndPaint, FillRect, GetDC, GetStockObject,
+    GetTextExtentPoint32W, GetTextMetricsW, GetSysColor, HBITMAP, HBRUSH, HDC, HFONT,
+    HGDIOBJ, HS_CROSS, InvalidateRect, LineTo, LOGFONTW, LOGBRUSH, MoveToEx, NULL_PEN,
+    PAINTSTRUCT, PS_SOLID, ReleaseDC, SelectObject, SetBkMode, SetBrushOrgEx, SetTextColor,
+    SetViewportOrgEx, SRCCOPY, TEXTMETRICW, TRANSPARENT,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Controls::{
@@ -89,6 +90,33 @@ const SBT_RIGHT: usize = 0x0400;
 thread_local! {
     static STATUS_NATURAL: RefCell<HashMap<NativeId, i32>> =
         RefCell::new(HashMap::new());
+}
+
+// The offscreen bitmaps: the DIB plus the memory DC it is
+// selected into (the DC is what `Canvas::from_bitmap` hands out as
+// its id). Thread-local: bitmaps live on the UI thread.
+thread_local! {
+    static BITMAPS: RefCell<HashMap<NativeId, BitmapEntry>> = RefCell::new(HashMap::new());
+}
+
+struct BitmapEntry {
+    bitmap: HBITMAP,
+    dc: HDC,
+    previous: HGDIOBJ,
+    size: crate::geometry::Size,
+}
+
+/// A synthetic id for offscreen bitmaps (they have no native
+/// handle of their own to use). Ids only index the `BITMAPS` map.
+fn next_id() -> NativeId {
+    thread_local! {
+        static NEXT: Cell<NativeId> = const { Cell::new(1) };
+    }
+    NEXT.with(|next| {
+        let id = next.get();
+        next.set(id + 1);
+        id
+    })
 }
 
 /// Wakes the UI thread to drain `queue_posted_text` for `id` —
@@ -866,23 +894,18 @@ fn paint_custom_widget(core: &Rc<Core>, wp: usize) {
             return;
         }
 
-        let bounds = if wp != 0 {
-            let mut rect = RECT::default();
-            let _ = GetClientRect(hwnd, &mut rect);
-            Rectangle::new(
-                rect.left,
-                rect.top,
-                rect.right - rect.left,
-                rect.bottom - rect.top,
-            )
-        } else {
-            Rectangle::new(
-                ps.rcPaint.left,
-                ps.rcPaint.top,
-                ps.rcPaint.right - ps.rcPaint.left,
-                ps.rcPaint.bottom - ps.rcPaint.top,
-            )
-        };
+        // The callback gets the full client area on every backend
+        // (GTK always passed it; walk's examples read
+        // ClientBounds). The DC stays clipped to the invalidated
+        // region, so only the damaged pixels actually update.
+        let mut client = RECT::default();
+        let _ = GetClientRect(hwnd, &mut client);
+        let bounds = Rectangle::new(
+            client.left,
+            client.top,
+            client.right - client.left,
+            client.bottom - client.top,
+        );
 
         if core.paint_mode.get() == PaintMode::Buffered {
             buffered_paint(core, hdc, bounds);
@@ -1099,6 +1122,349 @@ pub(crate) fn canvas_draw_text(
         let _ = DrawTextW(hdc, &mut utf16, &mut update, flags);
 
         let _ = SelectObject(hdc, previous);
+    }
+}
+
+/// A GDI+ ARGB color from ours: 0xAARRGGBB, the opposite channel
+/// order from GDI's COLORREF.
+fn gdiplus_color(color: Color) -> u32 {
+    0xFF00_0000 | (u32::from(color.r) << 16) | (u32::from(color.g) << 8) | u32::from(color.b)
+}
+
+pub(crate) fn bitmap_create(
+    size: crate::geometry::Size,
+    pixels: Option<&image::RgbaImage>,
+) -> Result<NativeId> {
+    unsafe {
+        let mut bits: *mut c_void = std::ptr::null_mut();
+        let info = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: size.width,
+                // Negative: a top-down DIB, matching the RGBA row
+                // order (the blit/pattern paths are ROPs and ignore
+                // alpha anyway).
+                biHeight: -size.height,
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB.0,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let bitmap = CreateDIBSection(None, &info, DIB_RGB_COLORS, &mut bits, None, 0)
+            .map_err(|error| Error::Platform(format!("CreateDIBSection: {error}")))?;
+        if let Some(pixels) = pixels {
+            let buffer = std::slice::from_raw_parts_mut(
+                bits as *mut u8,
+                (size.width * size.height * 4) as usize,
+            );
+            for (source, target) in pixels.pixels().zip(buffer.as_chunks_mut::<4>().0) {
+                target[0] = source[2];
+                target[1] = source[1];
+                target[2] = source[0];
+                target[3] = 0xFF;
+            }
+        }
+        let dc = CreateCompatibleDC(None);
+        let previous = SelectObject(dc, HGDIOBJ(bitmap.0));
+        let id = next_id();
+        BITMAPS.with(|bitmaps| {
+            bitmaps.borrow_mut().insert(
+                id,
+                BitmapEntry {
+                    bitmap,
+                    dc,
+                    previous,
+                    size,
+                },
+            );
+        });
+        Ok(id)
+    }
+}
+
+pub(crate) fn bitmap_destroy(id: NativeId) {
+    if let Some(entry) = BITMAPS.with(|bitmaps| bitmaps.borrow_mut().remove(&id)) {
+        unsafe {
+            let _ = SelectObject(entry.dc, entry.previous);
+            let _ = DeleteDC(entry.dc);
+            let _ = DeleteObject(HGDIOBJ(entry.bitmap.0));
+        }
+    }
+}
+
+pub(crate) fn canvas_from_bitmap(bitmap: NativeId) -> NativeId {
+    BITMAPS.with(|bitmaps| bitmaps.borrow().get(&bitmap).map(|entry| entry.dc.0 as isize))
+        .unwrap_or(0)
+}
+
+pub(crate) fn canvas_draw_bitmap(canvas: NativeId, bitmap: NativeId, at: crate::geometry::Point) {
+    BITMAPS.with(|bitmaps| {
+        let bitmaps = bitmaps.borrow();
+        let Some(entry) = bitmaps.get(&bitmap) else {
+            return;
+        };
+        unsafe {
+            let hdc = HDC(canvas as *mut c_void);
+            let _ = BitBlt(
+                hdc,
+                at.x,
+                at.y,
+                entry.size.width,
+                entry.size.height,
+                Some(entry.dc),
+                0,
+                0,
+                SRCCOPY,
+            );
+        }
+    });
+}
+
+/// walk's `BitmapBrush` through `FillRectangle`: a GDI+ texture
+/// over the DIB so PNG transparency survives (walk's brush is GDI's
+/// `CreatePatternBrush`, which ignores alpha).
+pub(crate) fn canvas_fill_rect_pattern(
+    canvas: NativeId,
+    bitmap: NativeId,
+    rect: crate::geometry::Rectangle,
+) {
+    use windows::Win32::Graphics::GdiPlus::{
+        GdipCreateBitmapFromHBITMAP, GdipCreateFromHDC, GdipCreateTexture, GdipDeleteBrush,
+        GdipDeleteGraphics, GdipDisposeImage, GdipFillRectangleI, WrapModeTile,
+    };
+    let Some(hbitmap) =
+        BITMAPS.with(|bitmaps| bitmaps.borrow().get(&bitmap).map(|entry| entry.bitmap))
+    else {
+        return;
+    };
+    unsafe {
+        gdiplus_startup();
+        let hdc = HDC(canvas as *mut c_void);
+        let mut graphics = std::ptr::null_mut();
+        let _ = GdipCreateFromHDC(hdc, &mut graphics);
+        if graphics.is_null() {
+            return;
+        }
+        let mut image = std::ptr::null_mut();
+        let _ = GdipCreateBitmapFromHBITMAP(
+            hbitmap,
+            windows::Win32::Graphics::Gdi::HPALETTE(std::ptr::null_mut()),
+            &mut image,
+        );
+        if !image.is_null() {
+            let mut texture = std::ptr::null_mut();
+            let _ = GdipCreateTexture(image as *mut _, WrapModeTile, &mut texture);
+            if !texture.is_null() {
+                let _ = GdipFillRectangleI(
+                    graphics,
+                    texture as *mut _,
+                    rect.x,
+                    rect.y,
+                    rect.width,
+                    rect.height,
+                );
+                let _ = GdipDeleteBrush(texture as *mut _);
+            }
+            let _ = GdipDisposeImage(image as *mut _);
+        }
+        let _ = GdipDeleteGraphics(graphics);
+    }
+}
+
+/// walk's `FillEllipse` with a Brush: GDI's `Ellipse` with either a
+/// solid brush or walk's hatch — `NewHatchBrush` uses
+/// `CreateBrushIndirect` with `BS_HATCHED`/`HS_CROSS`, whose gaps
+/// show what is underneath (no back color exists).
+pub(crate) fn canvas_fill_ellipse(
+    canvas: NativeId,
+    rect: crate::geometry::Rectangle,
+    color: Color,
+    hatched: bool,
+) {
+    unsafe {
+        let hdc = HDC(canvas as *mut c_void);
+        let brush = if hatched {
+            let log = LOGBRUSH {
+                lbStyle: BS_HATCHED,
+                lbColor: colorref(color),
+                lbHatch: HS_CROSS.0 as usize,
+            };
+            CreateBrushIndirect(&log)
+        } else {
+            CreateSolidBrush(colorref(color))
+        };
+        let previous_brush = SelectObject(hdc, HGDIOBJ(brush.0));
+        let previous_pen = SelectObject(hdc, GetStockObject(NULL_PEN));
+        let _ = Ellipse(
+            hdc,
+            rect.x,
+            rect.y,
+            rect.x + rect.width,
+            rect.y + rect.height,
+        );
+        let _ = SelectObject(hdc, previous_pen);
+        let _ = SelectObject(hdc, previous_brush);
+        let _ = DeleteObject(HGDIOBJ(brush.0));
+    }
+}
+
+/// walk's `DrawLine` with a geometric pen: GDI+ gives width and
+/// dash in one stroke (GDI's `PS_DASH` only styles one-pixel
+/// pens).
+pub(crate) fn canvas_draw_line_styled(
+    canvas: NativeId,
+    from: crate::geometry::Point,
+    to: crate::geometry::Point,
+    color: Color,
+    width: i32,
+    dash: crate::LineDash,
+) {
+    use windows::Win32::Graphics::GdiPlus::{
+        GdipCreateFromHDC, GdipCreatePen1, GdipDeleteGraphics, GdipDeletePen, GdipDrawLineI,
+        GdipSetPenDashStyle, DashStyleDash, UnitPixel,
+    };
+    unsafe {
+        gdiplus_startup();
+        let hdc = HDC(canvas as *mut c_void);
+        let mut graphics = std::ptr::null_mut();
+        let _ = GdipCreateFromHDC(hdc, &mut graphics);
+        if graphics.is_null() {
+            return;
+        }
+        let mut pen = std::ptr::null_mut();
+        let _ = GdipCreatePen1(
+            gdiplus_color(color),
+            width.max(1) as f32,
+            UnitPixel,
+            &mut pen,
+        );
+        if !pen.is_null() {
+            if matches!(dash, crate::LineDash::Dash) {
+                let _ = GdipSetPenDashStyle(pen, DashStyleDash);
+            }
+            let _ = GdipDrawLineI(graphics, pen, from.x, from.y, to.x, to.y);
+            let _ = GdipDeletePen(pen);
+        }
+        let _ = GdipDeleteGraphics(graphics);
+    }
+}
+
+/// walk's `DrawPolyline` with the styled pen of its line example.
+pub(crate) fn canvas_draw_polyline(
+    canvas: NativeId,
+    points: &[crate::geometry::Point],
+    color: Color,
+    width: i32,
+    dash: crate::LineDash,
+) {
+    use windows::Win32::Graphics::GdiPlus::{
+        GdipCreateFromHDC, GdipCreatePen1, GdipDeleteGraphics, GdipDeletePen, GdipDrawLinesI,
+        GdipSetPenDashStyle, DashStyleDash, UnitPixel,
+    };
+    unsafe {
+        gdiplus_startup();
+        let hdc = HDC(canvas as *mut c_void);
+        let mut graphics = std::ptr::null_mut();
+        let _ = GdipCreateFromHDC(hdc, &mut graphics);
+        if graphics.is_null() {
+            return;
+        }
+        let mut pen = std::ptr::null_mut();
+        let _ = GdipCreatePen1(
+            gdiplus_color(color),
+            width.max(1) as f32,
+            UnitPixel,
+            &mut pen,
+        );
+        if !pen.is_null() {
+            if matches!(dash, crate::LineDash::Dash) {
+                let _ = GdipSetPenDashStyle(pen, DashStyleDash);
+            }
+            let vertices: Vec<windows::Win32::Graphics::GdiPlus::Point> = points
+                .iter()
+                .map(|point| windows::Win32::Graphics::GdiPlus::Point {
+                    X: point.x,
+                    Y: point.y,
+                })
+                .collect();
+            let _ = GdipDrawLinesI(graphics, pen, vertices.as_ptr(), vertices.len() as i32);
+            let _ = GdipDeletePen(pen);
+        }
+        let _ = GdipDeleteGraphics(graphics);
+    }
+}
+
+/// A `HFONT` for a canvas [`Font`](crate::Font) — walk's `NewFont`
+/// goes through `CreateFont`; the size is points, so the height is
+/// the DPI-scaled em height (negative = character height).
+unsafe fn canvas_font(font: &crate::Font, dpi: u32) -> HFONT {
+    let mut log = LOGFONTW {
+        lfHeight: -mul_div(font.point_size, dpi as i32, 72),
+        // FW_BOLD / FW_NORMAL.
+        lfWeight: if font.bold { 700 } else { 400 },
+        lfItalic: u8::from(font.italic),
+        ..Default::default()
+    };
+    let family: Vec<u16> = font.family.encode_utf16().collect();
+    let len = family.len().min(log.lfFaceName.len() - 1);
+    log.lfFaceName[..len].copy_from_slice(&family[..len]);
+    unsafe { CreateFontIndirectW(&log) }
+}
+
+/// walk's `Canvas.DrawText(text, font, color, bounds, format)`:
+/// DrawTextW with the optional font and `DT_WORDBREAK` for the
+/// word-break flag (vertical alignment only applies to single-line
+/// text — `DT_VCENTER` requires `DT_SINGLELINE`).
+pub(crate) fn canvas_draw_text_styled(
+    canvas: NativeId,
+    rect: crate::geometry::Rectangle,
+    text: &str,
+    font: Option<&crate::Font>,
+    color: Color,
+    alignment: Alignment2D,
+    word_break: bool,
+) {
+    unsafe {
+        let hdc = HDC(canvas as *mut c_void);
+        SetTextColor(hdc, colorref(color));
+        SetBkMode(hdc, TRANSPARENT);
+        let custom = font.map(|font| canvas_font(font, GetDpiForSystem()));
+        let selected = match custom {
+            Some(font) => HGDIOBJ(font.0),
+            None => HGDIOBJ(default_font(GetDpiForSystem()).0),
+        };
+        let previous = SelectObject(hdc, selected);
+        let horizontal = match alignment.h() {
+            HAlign::Near => DT_LEFT,
+            HAlign::Center => DT_CENTER,
+            HAlign::Far => DT_RIGHT,
+        };
+        let vertical = match alignment.v() {
+            VAlign::Near => DT_TOP,
+            VAlign::Center => DT_VCENTER,
+            VAlign::Far => DT_BOTTOM,
+        };
+        let flags = DT_NOPREFIX
+            | horizontal
+            | if word_break {
+                DT_WORDBREAK | DT_TOP
+            } else {
+                DT_SINGLELINE | vertical
+            };
+        let mut update = RECT {
+            left: rect.x,
+            top: rect.y,
+            right: rect.x + rect.width,
+            bottom: rect.y + rect.height,
+        };
+        let mut utf16: Vec<u16> = text.encode_utf16().collect();
+        let _ = DrawTextW(hdc, &mut utf16, &mut update, flags);
+        let _ = SelectObject(hdc, previous);
+        if let Some(font) = custom {
+            let _ = DeleteObject(HGDIOBJ(font.0));
+        }
     }
 }
 

@@ -25,7 +25,7 @@ Status of every walk example:
 | `radiobutton` | **ported** (`radiobutton.rs`) | — (adapted: `Bind` replaced by `checked_changed` handlers; no `DataBinder`) |
 | `clipboard` | **ported** (`clipboard.rs`) | uses `arboard` (example-only crate substitute for walk's `Clipboard()`) |
 | `databinding` | blocked | data binding (deliberately not ported), `Dialog`, effects |
-| `drawing` | blocked | bitmap/canvas drawing beyond the CustomWidget primitives |
+| `drawing` | **ported** (`drawing.rs`) | — (adapted: the paint callback receives the full client area — walk reads `ClientBounds` — and the dash pattern comes from GDI+ on Windows and a width-scaled one on GTK) |
 | `dropfiles` | blocked | drop-file events |
 | `externalwidgets` | blocked | widget subclassing from user code |
 | `filebrowser` | blocked | `Splitter`, `TableView`, `TreeView`, `WebView` |

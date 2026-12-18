@@ -201,6 +201,10 @@ mod macos {
             "LinkLabel must stay gated on macOS"
         );
         assert!(
+            xui::Bitmap::new(10, 10).is_err(),
+            "Bitmap must stay gated on macOS"
+        );
+        assert!(
             msg_box("gate", "gate", MsgBoxStyle::OK).is_err(),
             "msg_box must stay gated on macOS"
         );

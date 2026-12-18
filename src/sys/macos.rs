@@ -627,6 +627,67 @@ pub(crate) fn canvas_draw_image(
 ) {
 }
 
+pub(crate) fn bitmap_create(
+    _size: Size,
+    _pixels: Option<&image::RgbaImage>,
+) -> Result<NativeId> {
+    // Offscreen bitmaps are gated with CustomWidget on macOS.
+    Err(Error::Unsupported("bitmap_create"))
+}
+
+pub(crate) fn bitmap_destroy(_id: NativeId) {}
+
+pub(crate) fn canvas_from_bitmap(_bitmap: NativeId) -> NativeId {
+    0
+}
+
+pub(crate) fn canvas_draw_bitmap(_canvas: NativeId, _bitmap: NativeId, _at: Point) {}
+
+pub(crate) fn canvas_fill_rect_pattern(
+    _canvas: NativeId,
+    _bitmap: NativeId,
+    _rect: Rectangle,
+) {
+}
+
+pub(crate) fn canvas_fill_ellipse(
+    _canvas: NativeId,
+    _rect: Rectangle,
+    _color: Color,
+    _hatched: bool,
+) {
+}
+
+pub(crate) fn canvas_draw_line_styled(
+    _canvas: NativeId,
+    _from: Point,
+    _to: Point,
+    _color: Color,
+    _width: i32,
+    _dash: crate::LineDash,
+) {
+}
+
+pub(crate) fn canvas_draw_polyline(
+    _canvas: NativeId,
+    _points: &[Point],
+    _color: Color,
+    _width: i32,
+    _dash: crate::LineDash,
+) {
+}
+
+pub(crate) fn canvas_draw_text_styled(
+    _canvas: NativeId,
+    _rect: Rectangle,
+    _text: &str,
+    _font: Option<&crate::Font>,
+    _color: Color,
+    _alignment: Alignment2D,
+    _word_break: bool,
+) {
+}
+
 pub(crate) fn canvas_draw_line(
     _canvas: NativeId,
     _from: Point,
