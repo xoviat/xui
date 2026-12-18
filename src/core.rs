@@ -33,6 +33,7 @@ pub enum Kind {
     ListBox,
     ProgressBar,
     Slider,
+    NumberEdit,
     CustomWidget,
     ImageView,
     StatusBar,
@@ -166,6 +167,13 @@ pub struct Core {
     pub(crate) current_page_changed: Event,
     /// Files were dropped on the window (walk's `DropFiles`).
     pub(crate) drop_files: Event,
+    /// The number edit's value and range (walk's
+    /// `numberLineEdit.value/minValue/maxValue`): stored
+    /// portably so `value()` never reports half-typed text.
+    pub(crate) number_value: Cell<f64>,
+    pub(crate) number_min: Cell<f64>,
+    pub(crate) number_max: Cell<f64>,
+    pub(crate) number_increment: Cell<f64>,
     /// The paths of the last drop, read from a `drop_files`
     /// handler (walk passes them to `OnDropFiles` directly).
     pub(crate) current_drop_files: RefCell<Vec<String>>,
@@ -211,6 +219,10 @@ impl Core {
             current_page_changed: Event::new(),
             drop_files: Event::new(),
             current_drop_files: RefCell::new(Vec::new()),
+            number_value: Cell::new(0.0),
+            number_min: Cell::new(f64::MIN),
+            number_max: Cell::new(f64::MAX),
+            number_increment: Cell::new(1.0),
         })
     }
 
@@ -338,6 +350,10 @@ impl Core {
             current_page_changed: Event::new(),
             drop_files: Event::new(),
             current_drop_files: RefCell::new(Vec::new()),
+            number_value: Cell::new(0.0),
+            number_min: Cell::new(f64::MIN),
+            number_max: Cell::new(f64::MAX),
+            number_increment: Cell::new(1.0),
         }
     }
 }

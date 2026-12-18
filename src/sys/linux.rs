@@ -396,6 +396,30 @@ pub(crate) fn create_widget(
             });
             (notebook.upcast(), None, None)
         }
+        // walk's NumberEdit: GTK's native spin button carries the
+        // same value/range/increment story (with the arrows walk
+        // bolts onto its edit). Digits0 matches walk's default
+        // integer formatting; xalign right matches ES_RIGHT.
+        Kind::NumberEdit => {
+            // Step of 1: walk's default increment. (GTK4 removed
+            // entry alignment, so the right-align of walk's
+            // ES_RIGHT has no equivalent here.)
+            let spin = gtk4::SpinButton::with_range(f64::MIN, f64::MAX, 1.0);
+            spin.set_digits(0);
+            spin.set_value(0.0);
+            let _ = spin.connect_value_changed(move |spin| {
+                if SETTING_TEXT
+                    .try_with(|setting| setting.borrow().contains(&id))
+                    .unwrap_or(false)
+                {
+                    return;
+                }
+                if let Some(core) = lookup(id) {
+                    crate::widgets::NumberEdit(core.clone()).commit(spin.value());
+                }
+            });
+            (spin.upcast(), None, None)
+        }
         // walk's toolbar: a flat row; GTK4 has no toolbar widget,
         // so buttons and separators fill a box (like the status
         // bar's parts).
@@ -1179,6 +1203,48 @@ pub(crate) fn enable_drops(id: NativeId) {
         true
     });
     window.add_controller(target);
+}
+
+/// The spin button shows the value (walk's setTextFromValue);
+/// value-changed is swallowed around a programmatic set — the
+/// portable side publishes, exactly once as walk does.
+pub(crate) fn number_set_value(id: NativeId, value: f64) -> Result<()> {
+    let Ok(widget) = widget(id) else {
+        return Err(Error::Invalid("number edit is gone".into()));
+    };
+    let Ok(spin) = widget.downcast::<gtk4::SpinButton>() else {
+        return Err(Error::Invalid("not a number edit".into()));
+    };
+    SETTING_TEXT.with(|setting| setting.borrow_mut().insert(id));
+    spin.set_value(value);
+    SETTING_TEXT.with(|setting| setting.borrow_mut().remove(&id));
+    Ok(())
+}
+
+pub(crate) fn number_set_range(id: NativeId, min: f64, max: f64) -> Result<()> {
+    let Ok(widget) = widget(id) else {
+        return Ok(());
+    };
+    let Ok(spin) = widget.downcast::<gtk4::SpinButton>() else {
+        return Ok(());
+    };
+    // Setting the range can clamp the value; the portable side
+    // republishes that itself.
+    SETTING_TEXT.with(|setting| setting.borrow_mut().insert(id));
+    spin.set_range(min, max);
+    SETTING_TEXT.with(|setting| setting.borrow_mut().remove(&id));
+    Ok(())
+}
+
+pub(crate) fn number_set_increment(id: NativeId, increment: f64) -> Result<()> {
+    let Ok(widget) = widget(id) else {
+        return Ok(());
+    };
+    let Ok(spin) = widget.downcast::<gtk4::SpinButton>() else {
+        return Ok(());
+    };
+    spin.adjustment().set_step_increment(increment);
+    Ok(())
 }
 
 /// GTK4 has no API for setting a window icon from pixels — the

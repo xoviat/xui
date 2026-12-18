@@ -22,7 +22,8 @@ Three backends work end to end on CI (Windows, Linux, macOS):
   `LinkLabel` (walk's link markup, activation events), `Icon`
   (from images or files, applied with `MainWindow::set_icon` —
   Windows renders it; GTK4/macOS have no per-window icon API),
-  `CheckBox`, `RadioButton` (with walk's group
+  `NumberEdit` (value, range,
+  increment), `CheckBox`, `RadioButton` (with walk's group
   semantics), `ProgressBar`, `Slider` (horizontal and vertical),
   `ListBox` (string items, selection and activation), `ImageView`
   (six modes, file images, background color), `StatusBar` (items,
@@ -146,6 +147,7 @@ alignment) and stretch factors.
 | `ListBox` | current_index, items | current_index_changed, item_activated | — | ✓ | ✓ | gated |
 | `LogView` | — | — | append_text, output, text | ✓ | ✓ | gated |
 | `MainWindow` | client_size, icon, menu, size, title | drop_files | build, child, children, current_drop_files, layout, run | ✓ | ✓ | ✓ |
+| `NumberEdit` | increment, range, value | value_changed | — | ✓ | ✓ | gated |
 | `ProgressBar` | range, value | — | max_value, min_value | ✓ | ✓ | gated |
 | `PushButton` | text | clicked | — | ✓ | ✓ | ✓ |
 | `RadioButton` | checked, text | checked_changed, clicked | group | ✓ | ✓ | gated |
@@ -193,6 +195,8 @@ platform yet (walk's per-platform porting order).
 | `tests/imageicon_linux.rs` | — | ✓ | — | icons are portable data: image/file loading round-trips and set_icon is the documented no-op |
 | `tests/dropfiles_windows.rs` | ✓ | — | — | a fabricated HDROP delivered as WM_DROPFILES — the real arrival path — publishes the paths into the handler, which fills the edit |
 | `tests/dropfiles_linux.rs` | — | ✓ | — | the portable half: the handler attaches and the payload accessor stays clean. Delivering a drop is a Windows-only stage limit |
+| `tests/numberedit_windows.rs` | ✓ | — | — | walk's value/range/clamp contracts, the user EN_CHANGE commit through the child map, and a fabricated UDN_DELTAPOS stepping the value |
+| `tests/numberedit_linux.rs` | — | ✓ | — | the portable contracts through the native spin button: exactly-once events, range clamping, increment |
 
 The cross-backend scenario (one nested tree, the same visibility,
 enablement and event checks) lives in `tests/support/scenario.rs`

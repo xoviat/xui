@@ -34,7 +34,8 @@ use windows::Win32::UI::Controls::{
     TBSTYLE_TOOLTIPS, TBSTYLE_WRAPABLE, CCS_NODIVIDER, TCN_SELCHANGE, TCIF_TEXT, TBBUTTON,
     TCITEMW, TBM_GETRANGEMAX, TBM_GETRANGEMIN, TBM_SETPOS, TBM_SETRANGEMAX, TBM_SETRANGEMIN,
     TBS_TOOLTIPS, TBS_VERT, TCM_ADJUSTRECT, TCM_GETCURSEL, TCM_GETITEMCOUNT,
-    TCM_INSERTITEMW, TCM_SETCURSEL,
+    TCM_INSERTITEMW, TCM_SETCURSEL, ICC_UPDOWN_CLASS, NMUPDOWN, UDM_SETBUDDY,
+    UDN_DELTAPOS,
 };
 use windows::Win32::UI::Shell::{
     DragAcceptFiles, DragFinish, DragQueryFileW, HDROP,
@@ -113,6 +114,14 @@ struct BitmapEntry {
     dc: HDC,
     previous: HGDIOBJ,
     size: crate::geometry::Size,
+}
+
+// Number edits: the wrapper id -> its (edit, up/down) children,
+// and each child -> the wrapper (their notifications carry the
+// child's unregistered handle, like the tab strip's).
+thread_local! {
+    static NUMBERS: RefCell<HashMap<NativeId, (NativeId, NativeId)>> = RefCell::new(HashMap::new());
+    static NUMBER_CHILD: RefCell<HashMap<NativeId, NativeId>> = RefCell::new(HashMap::new());
 }
 
 // Tab widgets: the wrapper id -> the inner SysTabControl32 (walk's
@@ -201,7 +210,8 @@ fn ensure_window_classes() -> Result<()> {
                 | ICC_PROGRESS_CLASS
                 | ICC_TAB_CLASSES
                 | ICC_TREEVIEW_CLASSES
-                | ICC_BAR_CLASSES,
+                | ICC_BAR_CLASSES
+                | ICC_UPDOWN_CLASS,
         };
         let _ = InitCommonControlsEx(&init);
 
@@ -303,6 +313,11 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
     if msg == WM_COMMAND
         && lp.0 != 0
         && let Some(core) = lookup(lp.0 as NativeId)
+            .or_else(|| {
+                NUMBER_CHILD
+                    .with(|children| children.borrow().get(&lp.0).copied())
+                    .and_then(lookup)
+            })
     {
         let code = ((wp.0 >> 16) & 0xffff) as u16; // HIWORD
         route_command(&core, code);
@@ -343,6 +358,14 @@ fn route_command(core: &Rc<Core>, code: u16) {
         Kind::ListBox if code == LBN_SELCHANGE as u16 => core.raise_current_index_changed(),
         Kind::ListBox if code == LBN_DBLCLK as u16 => core.raise_item_activated(),
         Kind::LineEdit if code == EN_CHANGE as u16 => core.raise_text_changed(),
+        Kind::NumberEdit if code == EN_CHANGE as u16 => {
+            // The number edit's field changed: commit the parsed
+            // value — a half-typed "-" does not parse and is
+            // ignored, as walk's numberLineEdit refuses it.
+            if let Some(value) = number_text(core.id).and_then(|text| text.trim().parse().ok()) {
+                crate::widgets::NumberEdit(core.clone()).commit(value);
+            }
+        }
         Kind::TextEdit | Kind::LogView if code == EN_CHANGE as u16 => {
             // walk's TextEdit.WndProc: the change is announced and
             // a compact edit re-measures — its height follows the
@@ -371,6 +394,22 @@ fn route_scroll(core: &Core, code: u16) {
         && (code == TB_THUMBPOSITION as u16 || code == TB_ENDTRACK as u16)
     {
         core.raise_value_changed();
+    }
+}
+
+/// The number edit's field text (walk reads it from its
+/// `numberLineEdit`).
+fn number_text(wrapper: NativeId) -> Option<String> {
+    let (edit, _) = NUMBERS.with(|numbers| numbers.borrow().get(&wrapper).copied())?;
+    unsafe {
+        let hwnd = HWND(edit as *mut c_void);
+        let length = GetWindowTextLengthW(hwnd);
+        if length == 0 {
+            return Some(String::new());
+        }
+        let mut buffer = vec![0u16; length as usize + 1];
+        let copied = GetWindowTextW(hwnd, &mut buffer);
+        Some(String::from_utf16_lossy(&buffer[..copied as usize]))
     }
 }
 
@@ -515,16 +554,30 @@ fn dispatch_form(core: &Rc<Core>, msg: u32, wp: usize, lp: isize) -> Option<isiz
 
         WM_NOTIFY if lp != 0 => {
             let hdr = unsafe { &*(lp as *const NMHDR) };
-            if hdr.code == NM_CLICK || hdr.code == NM_RETURN || hdr.code == TCN_SELCHANGE {
+            // UDN_DELTAPOS is walk's third notification into this
+            // dispatch (besides NM_CLICK/NM_RETURN and the tab
+            // strip's TCN_SELCHANGE).
+            if hdr.code == NM_CLICK
+                || hdr.code == NM_RETURN
+                || hdr.code == TCN_SELCHANGE
+                || hdr.code == UDN_DELTAPOS
+            {
                 // The sending control: its identifier where it has
                 // one, else its window (toolbars and the inner tab
                 // strip are created without ids), else the wrapper
                 // behind an inner tab strip.
                 let hwnd = hdr.hwndFrom.0 as NativeId;
-                let source = lookup(hdr.idFrom as NativeId).or_else(|| lookup(hwnd)).or_else(|| {
-                    TAB_OF.with(|tabs| tabs.borrow().get(&hwnd).copied())
-                        .and_then(lookup)
-                });
+                let source = lookup(hdr.idFrom as NativeId)
+                    .or_else(|| lookup(hwnd))
+                    .or_else(|| {
+                        NUMBER_CHILD
+                            .with(|children| children.borrow().get(&hwnd).copied())
+                            .and_then(lookup)
+                    })
+                    .or_else(|| {
+                        TAB_OF.with(|tabs| tabs.borrow().get(&hwnd).copied())
+                            .and_then(lookup)
+                    });
                 if let Some(target) = source {
                 match target.kind {
                     // A status bar item was clicked (walk's
@@ -550,6 +603,27 @@ fn dispatch_form(core: &Rc<Core>, msg: u32, wp: usize, lp: isize) -> Option<isiz
                             url: utf16_z(&nml.item.szUrl),
                         });
                         target.raise_link_activated();
+                        return Some(0);
+                    }
+                    // The up/down buddy moved (walk's
+                    // NumberEdit.WndProc on UDN_DELTAPOS):
+                    // increment the value by the step — walk's
+                    // `incrementValue(-iDelta * increment)`, which
+                    // clamps to the range; the control's own
+                    // position change is let through, as walk
+                    // does.
+                    Kind::NumberEdit if hdr.code == UDN_DELTAPOS => {
+                        let down = unsafe { &*(lp as *const NMUPDOWN) };
+                        let edit = crate::widgets::NumberEdit(target.clone());
+                        let increment = edit.increment();
+                        let (min, max) = edit.range();
+                        let next = (target.number_value.get()
+                            - f64::from(down.iDelta) * increment)
+                        .clamp(min, max);
+                        if next != target.number_value.get() {
+                            let _ = number_set_value(target.id, next);
+                            edit.commit(next);
+                        }
                         return Some(0);
                     }
                     // The user switched tabs (walk's
@@ -732,6 +806,14 @@ pub(crate) fn create_widget(
                 WS_CHILD | WS_VISIBLE,
                 WS_EX_CONTROLPARENT,
             ),
+            // walk's NumberEdit: a wrapper hosting the
+            // right-aligned number edit and its up/down buddy
+            // (walk's numberEditWindowClass).
+            Kind::NumberEdit => (
+                COMPOSITE_CLASS,
+                WS_CHILD | WS_VISIBLE,
+                WS_EX_CONTROLPARENT,
+            ),
             // walk's toolbar: the common control, flat with list
             // style so the button text sits beside its (absent)
             // icon.
@@ -826,6 +908,66 @@ pub(crate) fn create_widget(
             let _ = GetWindowRect(hwnd, &mut rect);
             STATUS_NATURAL.with(|natural| {
                 natural.borrow_mut().insert(id, rect.bottom - rect.top);
+            });
+        }
+
+        if kind == Kind::NumberEdit {
+            // The edit and the up-down buddy (walk creates both in
+            // its numberEditWindowClass; the buddy is re-bound on
+            // every resize, as walk does).
+            let edit = CreateWindowExW(
+                WS_EX_CLIENTEDGE,
+                w!("EDIT"),
+                PCWSTR::null(),
+                WINDOW_STYLE(
+                    WS_CHILD.0
+                        | WS_VISIBLE.0
+                        | WS_TABSTOP.0
+                        | WS_VSCROLL.0
+                        | ES_AUTOHSCROLL as u32
+                        | WS_BORDER.0
+                        | ES_RIGHT as u32,
+                ),
+                0,
+                0,
+                0,
+                0,
+                Some(hwnd),
+                None,
+                Some(HINSTANCE(hinstance.0)),
+                None,
+            )
+            .map_err(|error| Error::Platform(format!("number edit: {error}")))?;
+            let updown = CreateWindowExW(
+                Default::default(),
+                w!("msctls_updown32"),
+                PCWSTR::null(),
+                WS_CHILD | WS_VISIBLE,
+                0,
+                0,
+                0,
+                0,
+                Some(hwnd),
+                None,
+                Some(HINSTANCE(hinstance.0)),
+                None,
+            )
+            .map_err(|error| Error::Platform(format!("up-down: {error}")))?;
+            let edit_id = edit.0 as isize;
+            let updown_id = updown.0 as isize;
+            apply_default_font(edit_id);
+            let _ = SendMessageW(
+                updown,
+                UDM_SETBUDDY,
+                Some(WPARAM(edit.0 as usize)),
+                None,
+            );
+            NUMBERS.with(|numbers| {
+                numbers.borrow_mut().insert(id, (edit_id, updown_id));
+            });
+            NUMBER_CHILD.with(|children| {
+                children.borrow_mut().insert(edit_id, id);
+                children.borrow_mut().insert(updown_id, id);
             });
         }
 
@@ -1396,6 +1538,42 @@ pub(crate) fn toolbar_set_items(id: NativeId, items: &[crate::menu::MenuNode]) -
         }
         let _ = SendMessageW(hwnd, TB_AUTOSIZE, None, None);
     }
+    Ok(())
+}
+
+/// Formats a value as walk's zero-decimal edit does (integers
+/// without a fractional part read as whole numbers).
+fn format_number(value: f64) -> String {
+    if value.fract() == 0.0 && value.abs() < 1e15 {
+        format!("{}", value as i64)
+    } else {
+        format!("{value}")
+    }
+}
+
+/// Writes the value into the child edit (walk's
+/// `setTextFromValue`); no EN_CHANGE follows a WM_SETTEXT in a
+/// single-line edit, so the portable side publishes itself, as
+/// with LineEdit.
+pub(crate) fn number_set_value(id: NativeId, value: f64) -> Result<()> {
+    let Some((edit, _)) = NUMBERS.with(|numbers| numbers.borrow().get(&id).copied()) else {
+        return Err(Error::Invalid("number edit without a field".into()));
+    };
+    let text = format_number(value);
+    set_text(edit as NativeId, &text)
+}
+
+/// The range lives portably (walk clamps in its edit too); the
+/// up-down's own range is 16 bits for text buddies, so Windows
+/// gets no native range — deltas are clamped as they arrive.
+pub(crate) fn number_set_range(_id: NativeId, _min: f64, _max: f64) -> Result<()> {
+    Ok(())
+}
+
+/// The step arrives with each UDN_DELTAPOS (walk's
+/// `edit.increment`), so Windows applies it directly — nothing
+/// native to configure.
+pub(crate) fn number_set_increment(_id: NativeId, _increment: f64) -> Result<()> {
     Ok(())
 }
 
@@ -2477,6 +2655,33 @@ pub(crate) fn set_bounds(id: NativeId, bounds: Rectangle) {
         }
     }
 
+    // A number edit: the edit fills the client minus the
+    // up-down's width, the buddy sits at the right — walk's
+    // WM_WINDOWPOSCHANGED (including the re-bind).
+    if let Some((edit, updown)) = NUMBERS.with(|numbers| numbers.borrow().get(&id).copied()) {
+        unsafe {
+            let mut updown_rect = RECT::default();
+            let _ = GetWindowRect(HWND(updown as _), &mut updown_rect);
+            let updown_width = (updown_rect.right - updown_rect.left).max(0);
+            let edit_width = (bounds.width - updown_width).max(0);
+            let _ = MoveWindow(HWND(edit as _), 0, 0, edit_width, bounds.height, true);
+            let _ = MoveWindow(
+                HWND(updown as _),
+                edit_width,
+                0,
+                updown_width,
+                bounds.height,
+                true,
+            );
+            let _ = SendMessageW(
+                HWND(updown as _),
+                UDM_SETBUDDY,
+                Some(WPARAM(edit as usize)),
+                None,
+            );
+        }
+    }
+
     // A tab widget: the inner strip fills the wrapper, and every
     // page is positioned at the strip's display area — walk's
     // onResize/resizePages/pageBounds (GetWindowRect of the strip,
@@ -2600,6 +2805,12 @@ pub(crate) fn outer_size_from_client(id: NativeId, client: Size) -> Size {
 /// demand from the native control.
 pub(crate) fn measure(core: &Core) -> Measure {
     match core.kind {
+        // walk's numberEditLayoutItem: dialog-unit sizes, flags
+        // zero (in layout.rs).
+        Kind::NumberEdit => Measure {
+            min: unsafe { dialog_base_units_to_pixels(core.id, Size::new(20, 12)) },
+            ideal: unsafe { dialog_base_units_to_pixels(core.id, Size::new(50, 12)) },
+        },
         // walk sizes a tab widget to its pages plus the strip
         // chrome; v1: the strip's natural height (captured at
         // creation) — the greedy flags in layout.rs take the

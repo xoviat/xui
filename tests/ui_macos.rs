@@ -209,6 +209,10 @@ mod macos {
             "TabWidget must stay gated on macOS"
         );
         assert!(
+            xui::NumberEdit::new(&mw).is_err(),
+            "NumberEdit must stay gated on macOS"
+        );
+        assert!(
             xui::ToolBar::new(&mw).is_err(),
             "ToolBar must stay gated on macOS"
         );

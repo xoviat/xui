@@ -741,6 +741,19 @@ pub(crate) fn toolbar_set_items(_id: NativeId, _items: &[crate::menu::MenuNode])
     Err(Error::Unsupported("toolbar_set_items"))
 }
 
+/// NumberEdit is gated with the other fields on macOS.
+pub(crate) fn number_set_value(_id: NativeId, _value: f64) -> Result<()> {
+    Err(Error::Unsupported("number_set_value"))
+}
+
+pub(crate) fn number_set_range(_id: NativeId, _min: f64, _max: f64) -> Result<()> {
+    Err(Error::Unsupported("number_set_range"))
+}
+
+pub(crate) fn number_set_increment(_id: NativeId, _increment: f64) -> Result<()> {
+    Err(Error::Unsupported("number_set_increment"))
+}
+
 /// Drag and drop onto windows is not ported on macOS yet (AppKit's
 /// dragging API differs); forms simply accept nothing, so the
 /// `DropFiles` event never fires there.
