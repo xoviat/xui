@@ -30,6 +30,7 @@ use objc2_core_foundation::CFRunLoop;
 use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
 
 use super::{Measure, NativeId, lookup, without_accelerators};
+use crate::accessibility::{AccRole, AccState};
 use crate::core::{Core, Kind};
 use crate::error::{Error, Result};
 use crate::geometry::{Alignment2D, Margins, Point, Rectangle, Size};
@@ -639,6 +640,19 @@ pub(crate) fn show_file_dialog(
 pub(crate) fn set_menu(_id: NativeId, _nodes: &[crate::menu::MenuNode]) -> Result<()> {
     // Menus are not ported on macOS yet; the menu gate.
     Err(Error::Unsupported("set_menu"))
+}
+
+pub(crate) fn set_accessible_name(_id: NativeId, _name: &str) -> Result<()> {
+    // Accessibility is not ported on macOS yet; the gate.
+    Err(Error::Unsupported("set_accessible_name"))
+}
+
+pub(crate) fn set_accessible_role(_id: NativeId, _role: AccRole) -> Result<()> {
+    Err(Error::Unsupported("set_accessible_role"))
+}
+
+pub(crate) fn set_accessible_state(_id: NativeId, _state: AccState) -> Result<()> {
+    Err(Error::Unsupported("set_accessible_state"))
 }
 
 pub(crate) fn radio_group(_id: NativeId, _previous: Option<NativeId>) {

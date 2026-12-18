@@ -28,9 +28,9 @@ use std::time::Duration;
 
 use support::UiTestLock;
 use xui::{
-    Alignment2D, Application, BoxLayout, CheckBox, Color, Container, CustomWidget, GroupBox,
-    Label, LineEdit, MainWindow, PaintMode, ProgressBar, PushButton, RadioButton, Rectangle,
-    Size, Slider, Widget,
+    AccRole, AccState, Alignment2D, Application, BoxLayout, CheckBox, Color, Container,
+    CustomWidget, GroupBox, Label, LineEdit, MainWindow, PaintMode, ProgressBar, PushButton,
+    RadioButton, Rectangle, Size, Slider, Widget,
 };
 
 /// Shared state of the in-loop check.
@@ -285,6 +285,23 @@ fn form_shows_and_lays_out() {
         custom.set_paint_mode(PaintMode::Buffered);
         custom.set_invalidates_on_resize(true);
         custom.invalidate();
+
+        // Accessibility: the portable round-trip with the GTK
+        // property push — the name goes through the accessible
+        // property, the role through GtkAccessibleRole; states come
+        // from the native widget and need no override.
+        label
+            .set_accessible_name("status label")
+            .expect("set_accessible_name");
+        assert_eq!(label.accessible_name(), "status label");
+        label
+            .set_accessible_role(AccRole::STATICTEXT)
+            .expect("set_accessible_role");
+        assert_eq!(label.accessible_role(), Some(AccRole::STATICTEXT));
+        label
+            .set_accessible_state(AccState::SELECTED)
+            .expect("set_accessible_state");
+        assert_eq!(label.accessible_state(), AccState::SELECTED);
 
         schedule(Rc::new(Check {
             tx,

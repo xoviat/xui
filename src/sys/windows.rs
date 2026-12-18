@@ -28,7 +28,15 @@ use windows::Win32::UI::Controls::{
     TBM_GETRANGEMAX, TBM_GETRANGEMIN, TBM_SETPOS, TBM_SETRANGEMAX, TBM_SETRANGEMIN,
     TBS_TOOLTIPS, TBS_VERT,
 };
-use windows::Win32::System::Com::CoTaskMemFree;
+use windows::Win32::System::Com::{
+    CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx,
+    CoTaskMemFree,
+};
+use windows::Win32::System::Variant::{VARIANT, VARIANT_0, VARIANT_0_0, VARIANT_0_0_0, VT_I4};
+use windows::Win32::UI::Accessibility::{
+    CLSID_AccPropServices, IAccPropServices, NotifyWinEvent, PROPID_ACC_NAME, PROPID_ACC_ROLE,
+    PROPID_ACC_STATE,
+};
 use windows::Win32::UI::Controls::Dialogs::{
     CommDlgExtendedError, GetOpenFileNameW, GetSaveFileNameW, OFN_ALLOWMULTISELECT,
     OFN_EXPLORER, OFN_FILEMUSTEXIST, OFN_HIDEREADONLY, OFN_NOCHANGEDIR, OPENFILENAMEW,
@@ -42,6 +50,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{BOOL, PCWSTR, PWSTR, w};
 
 use super::{Measure, lookup};
+use crate::accessibility::{AccRole, AccState};
 use crate::canvas::{Canvas, PaintMode};
 use crate::core::{Core, Kind};
 use crate::dialog::{FileDialogKind, FileDialogSpec};
@@ -1152,6 +1161,117 @@ fn browse_folder(spec: &FileDialogSpec<'_>) -> Result<(Vec<String>, i32)> {
             spec.filter_index,
         ))
     }
+}
+
+thread_local! {
+    /// The cached MSAA Dynamic Annotation services object; walk
+    /// keeps one per group for the same reason (a COM object per
+    /// process would do, but this keeps creation fallible and
+    /// local).
+    static ACC_PROP: RefCell<Option<IAccPropServices>> = const { RefCell::new(None) };
+}
+
+fn acc_prop_services() -> Result<IAccPropServices> {
+    ACC_PROP.with(|slot| {
+        let mut slot = slot.borrow_mut();
+        if let Some(services) = slot.as_ref() {
+            return Ok(services.clone());
+        }
+        let services: IAccPropServices = unsafe {
+            // COM must be initialized on this thread; walk relies on
+            // OleInitialize at startup. An already-initialized
+            // apartment (S_FALSE) or a different mode is fine for
+            // this in-process server, so the result is ignored —
+            // one init lives until the thread ends, which is the
+            // process anyway.
+            let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+            CoCreateInstance(&CLSID_AccPropServices, None, CLSCTX_INPROC_SERVER)
+                .map_err(|e| Error::Platform(format!("CoCreateInstance(AccPropServices): {e}")))?
+        };
+        *slot = Some(services.clone());
+        Ok(services)
+    })
+}
+
+fn variant_i32(value: i32) -> VARIANT {
+    // Built from the inner structs by value: assigning through the
+    // ManuallyDrop union fields trips rustc's DerefMut-on-union
+    // lint, and only `vt` + `lVal` are meaningful to the receiver
+    // anyway (the rest of the union stays as VARIANT::default
+    // would leave it — never read for VT_I4).
+    VARIANT {
+        Anonymous: VARIANT_0 {
+            Anonymous: core::mem::ManuallyDrop::new(VARIANT_0_0 {
+                vt: VT_I4,
+                wReserved1: 0,
+                wReserved2: 0,
+                wReserved3: 0,
+                Anonymous: VARIANT_0_0_0 { lVal: value },
+            }),
+        },
+    }
+}
+
+/// walk's `Accessibility.SetName`: Dynamic Annotation of the
+/// accessible name, plus the name-change event.
+pub(crate) fn set_accessible_name(id: NativeId, name: &str) -> Result<()> {
+    let services = acc_prop_services()?;
+    let hwnd = HWND(id as _);
+    let wide: Vec<u16> = name.encode_utf16().chain(iter::once(0)).collect();
+    unsafe {
+        services
+            .SetHwndPropStr(
+                hwnd,
+                OBJID_CLIENT.0 as u32,
+                CHILDID_SELF,
+                PROPID_ACC_NAME,
+                PCWSTR(wide.as_ptr()),
+            )
+            .map_err(|e| Error::Platform(format!("SetHwndPropStr(name): {e}")))?;
+        NotifyWinEvent(EVENT_OBJECT_NAMECHANGE, hwnd, OBJID_CLIENT.0, CHILDID_SELF as i32);
+    }
+    Ok(())
+}
+
+/// walk's `Accessibility.SetRole`: Dynamic Annotation of the
+/// role — no notification event, the role belongs to creation.
+pub(crate) fn set_accessible_role(id: NativeId, role: AccRole) -> Result<()> {
+    let services = acc_prop_services()?;
+    let hwnd = HWND(id as _);
+    let variant = variant_i32(role.0);
+    unsafe {
+        services
+            .SetHwndProp(
+                hwnd,
+                OBJID_CLIENT.0 as u32,
+                CHILDID_SELF,
+                PROPID_ACC_ROLE,
+                &variant,
+            )
+            .map_err(|e| Error::Platform(format!("SetHwndProp(role): {e}")))?;
+    }
+    Ok(())
+}
+
+/// walk's `Accessibility.SetState`: Dynamic Annotation of the
+/// state, plus the state-change event.
+pub(crate) fn set_accessible_state(id: NativeId, state: AccState) -> Result<()> {
+    let services = acc_prop_services()?;
+    let hwnd = HWND(id as _);
+    let variant = variant_i32(state.0);
+    unsafe {
+        services
+            .SetHwndProp(
+                hwnd,
+                OBJID_CLIENT.0 as u32,
+                CHILDID_SELF,
+                PROPID_ACC_STATE,
+                &variant,
+            )
+            .map_err(|e| Error::Platform(format!("SetHwndProp(state): {e}")))?;
+        NotifyWinEvent(EVENT_OBJECT_STATECHANGE, hwnd, OBJID_CLIENT.0, CHILDID_SELF as i32);
+    }
+    Ok(())
 }
 
 pub(crate) fn radio_group(id: NativeId, previous: Option<NativeId>) {

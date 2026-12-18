@@ -57,6 +57,7 @@
 //! [walk]: https://github.com/lpintes/walk
 
 mod application;
+mod accessibility;
 mod canvas;
 mod color;
 mod core;
@@ -70,6 +71,7 @@ mod menu;
 mod sys;
 mod widgets;
 
+pub use accessibility::{AccLiveSetting, AccRole, AccState};
 pub use application::Application;
 pub use canvas::{Canvas, PaintFunc, PaintMode};
 pub use color::Color;

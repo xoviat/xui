@@ -21,6 +21,7 @@ use gtk4::prelude::*;
 use gtk4::{Button, Fixed, Label, Window};
 
 use super::{Measure, NativeId, lookup, mnemonic_for_gtk, without_accelerators};
+use crate::accessibility::{AccRole, AccState};
 use crate::canvas::Canvas;
 use crate::core::{Core, Kind};
 use crate::error::{Error, Result};
@@ -921,6 +922,55 @@ fn model_files(model: &gio::ListModel) -> Vec<String> {
         .filter_map(|file| file.path())
         .map(|path| path.to_string_lossy().into_owned())
         .collect()
+}
+
+/// walk's `Accessibility.SetName` on GTK: the accessible name
+/// property (GTK derives names from labels by default; this
+/// overrides them explicitly).
+pub(crate) fn set_accessible_name(id: NativeId, name: &str) -> Result<()> {
+    let widget = widget(id)?;
+    widget.update_property(&[gtk4::accessible::Property::Label(name)]);
+    Ok(())
+}
+
+/// walk's `Accessibility.SetRole` on GTK: the roles that map to
+/// a `GtkAccessibleRole`; others keep the widget's native role
+/// (GTK derives it from the widget class anyway).
+pub(crate) fn set_accessible_role(id: NativeId, role: AccRole) -> Result<()> {
+    let widget = widget(id)?;
+    if let Some(role) = gtk_role(role) {
+        widget.set_accessible_role(role);
+    }
+    Ok(())
+}
+
+fn gtk_role(role: AccRole) -> Option<gtk4::AccessibleRole> {
+    use gtk4::AccessibleRole;
+    Some(match role {
+        AccRole::PUSHBUTTON => AccessibleRole::Button,
+        AccRole::CHECKBUTTON => AccessibleRole::Checkbox,
+        AccRole::RADIOBUTTON => AccessibleRole::Radio,
+        AccRole::STATICTEXT => AccessibleRole::Label,
+        AccRole::PROGRESSBAR => AccessibleRole::ProgressBar,
+        AccRole::SLIDER => AccessibleRole::Slider,
+        AccRole::GROUPING => AccessibleRole::Group,
+        AccRole::WINDOW => AccessibleRole::Window,
+        AccRole::DIALOG => AccessibleRole::Dialog,
+        AccRole::MENUBAR => AccessibleRole::MenuBar,
+        AccRole::MENUITEM => AccessibleRole::MenuItem,
+        // TEXT is deliberately absent: GtkEntry's native role is
+        // already right, and GTK4's role enum has no line-edit
+        // variant to map to.
+        _ => return None,
+    })
+}
+
+/// walk's `Accessibility.SetState` on GTK: no push needed —
+/// GTK's native widgets report their states (checked, readonly,
+/// disabled, ...) themselves; Dynamic-Annotation-style state
+/// overrides are a Windows concept.
+pub(crate) fn set_accessible_state(_id: NativeId, _state: AccState) -> Result<()> {
+    Ok(())
 }
 
 pub(crate) fn radio_group(id: NativeId, previous: Option<NativeId>) {

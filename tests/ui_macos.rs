@@ -183,6 +183,10 @@ mod macos {
             msg_box("gate", "gate", MsgBoxStyle::OK).is_err(),
             "msg_box must stay gated on macOS"
         );
+        assert!(
+            label.set_accessible_name("gate").is_err(),
+            "set_accessible_name must stay gated on macOS"
+        );
 
         // The title is set last: from here on the window is ready.
         mw.set_title(TITLE).expect("set_title");

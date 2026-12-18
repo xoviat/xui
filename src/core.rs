@@ -11,6 +11,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 
 use crate::error::Result;
+use crate::accessibility::{AccRole, AccState};
 use crate::event::Event;
 use crate::geometry::{Alignment2D, Margins, Rectangle, Size};
 use crate::layout::BoxLayout;
@@ -119,6 +120,12 @@ pub struct Core {
     /// (walk's `CompactHeight`); only it carries a height-for-
     /// width function into the layout.
     pub(crate) compact_height: Cell<bool>,
+    /// The accessible name/role/state pushed to screen readers
+    /// (walk's `Accessibility`); stored portably so the getters
+    /// round-trip on every platform.
+    pub(crate) accessible_name: RefCell<String>,
+    pub(crate) accessible_role: Cell<Option<AccRole>>,
+    pub(crate) accessible_state: Cell<AccState>,
 }
 
 impl Core {
@@ -145,6 +152,9 @@ impl Core {
             paint_mode: Cell::new(crate::canvas::PaintMode::Normal),
             invalidates_on_resize: Cell::new(false),
             compact_height: Cell::new(false),
+            accessible_name: RefCell::new(String::new()),
+            accessible_role: Cell::new(None),
+            accessible_state: Cell::new(AccState::NORMAL),
         })
     }
 
@@ -216,6 +226,9 @@ impl Core {
             paint_mode: Cell::new(crate::canvas::PaintMode::Normal),
             invalidates_on_resize: Cell::new(false),
             compact_height: Cell::new(false),
+            accessible_name: RefCell::new(String::new()),
+            accessible_role: Cell::new(None),
+            accessible_state: Cell::new(AccState::NORMAL),
         }
     }
 }
@@ -442,6 +455,58 @@ pub trait Widget {
     /// Whether the widget consumes space even while invisible.
     fn always_consume_space(&self) -> bool {
         self.core().always_consume_space.get()
+    }
+
+    /// Sets the accessible name screen readers announce, pushing
+    /// it to the platform (walk's `Accessibility.SetName`).
+    fn set_accessible_name(&self, name: &str) -> Result<()> {
+        let core = self.core();
+        if core.accessible_name.borrow().as_str() == name {
+            return Ok(());
+        }
+        *core.accessible_name.borrow_mut() = name.to_owned();
+        sys::set_accessible_name(core.id, name)
+    }
+
+    /// The accessible name set with
+    /// [`set_accessible_name`](Widget::set_accessible_name).
+    fn accessible_name(&self) -> String {
+        self.core().accessible_name.borrow().clone()
+    }
+
+    /// Sets the accessible role, pushing it to the platform
+    /// (walk's `Accessibility.SetRole`; set it when the widget is
+    /// created — roles are not meant to change later).
+    fn set_accessible_role(&self, role: AccRole) -> Result<()> {
+        let core = self.core();
+        if core.accessible_role.get() == Some(role) {
+            return Ok(());
+        }
+        core.accessible_role.set(Some(role));
+        sys::set_accessible_role(core.id, role)
+    }
+
+    /// The accessible role set with
+    /// [`set_accessible_role`](Widget::set_accessible_role).
+    fn accessible_role(&self) -> Option<AccRole> {
+        self.core().accessible_role.get()
+    }
+
+    /// Sets the accessible state, pushing it to the platform
+    /// (walk's `Accessibility.SetState`; states can be OR-ed
+    /// combinations).
+    fn set_accessible_state(&self, state: AccState) -> Result<()> {
+        let core = self.core();
+        if core.accessible_state.replace(state) == state {
+            return Ok(());
+        }
+        sys::set_accessible_state(core.id, state)
+    }
+
+    /// The accessible state set with
+    /// [`set_accessible_state`](Widget::set_accessible_state).
+    fn accessible_state(&self) -> AccState {
+        self.core().accessible_state.get()
     }
 
     /// Sets whether the widget consumes space even while invisible

@@ -21,9 +21,9 @@ use support::UiTestLock;
 use windows::Win32::UI::Controls::{PBM_GETPOS, TB_ENDTRACK, TBM_GETRANGEMAX};
 use windows::Win32::UI::WindowsAndMessaging::{BM_GETCHECK, WM_HSCROLL};
 use xui::{
-    Alignment2D, BoxLayout, CheckBox, Color, Container, CustomWidget, GroupBox, Label,
-    LineEdit, MainWindow, PaintMode, ProgressBar, PushButton, RadioButton, Rectangle, Size,
-    Slider, Widget,
+    AccRole, AccState, Alignment2D, BoxLayout, CheckBox, Color, Container, CustomWidget,
+    GroupBox, Label, LineEdit, MainWindow, PaintMode, ProgressBar, PushButton, RadioButton,
+    Rectangle, Size, Slider, Widget,
 };
 
 const TITLE: &str = "xui ui test";
@@ -175,6 +175,22 @@ fn control_events_work() {
         .expect("CustomWidget::new");
         custom.set_paint_mode(PaintMode::Buffered);
         custom.set_invalidates_on_resize(true);
+
+        // Accessibility: the portable round-trip, with the native
+        // Dynamic Annotation push exercised on the way (this is
+        // where the MSAA services object gets created).
+        label
+            .set_accessible_name("status label")
+            .expect("set_accessible_name");
+        assert_eq!(label.accessible_name(), "status label");
+        label
+            .set_accessible_role(AccRole::STATICTEXT)
+            .expect("set_accessible_role");
+        assert_eq!(label.accessible_role(), Some(AccRole::STATICTEXT));
+        label
+            .set_accessible_state(AccState::SELECTED)
+            .expect("set_accessible_state");
+        assert_eq!(label.accessible_state(), AccState::SELECTED);
 
         // The title is set last: when the test sees it, the whole
         // widget tree exists.
