@@ -1149,6 +1149,38 @@ fn draw_wrapped(cr: &gtk4::cairo::Context, text: &str, rect: Rectangle, alignmen
 /// a single child, so the menubar and the fixed container share a
 /// vertical box; rebuilding is v1's update mechanism (walk updates
 /// items in place).
+/// walk's `OnDropFiles`: a file-list drop target on the window.
+/// GTK4's target receives a `gdk::FileList` for file drops.
+pub(crate) fn enable_drops(id: NativeId) {
+    let Ok(window) = widget(id).and_then(|widget| {
+        widget
+            .downcast::<gtk4::Window>()
+            .map_err(|_| Error::Invalid("not a window".into()))
+    }) else {
+        return;
+    };
+    let target = gtk4::DropTarget::new(
+        <gtk4::gdk::FileList as gtk4::glib::types::StaticType>::static_type(),
+        gtk4::gdk::DragAction::COPY,
+    );
+    let _ = target.connect_drop(move |_target, value, _x, _y| {
+        let Ok(list) = value.get::<gtk4::gdk::FileList>() else {
+            return false;
+        };
+        let files: Vec<String> = list
+            .files()
+            .iter()
+            .filter_map(|file| file.path())
+            .map(|path| path.to_string_lossy().into_owned())
+            .collect();
+        if let Some(core) = lookup(id) {
+            core.raise_drop_files(files);
+        }
+        true
+    });
+    window.add_controller(target);
+}
+
 /// GTK4 has no API for setting a window icon from pixels — the
 /// desktop derives the window/launcher icon from the startup
 /// application ID instead (walk's GTK story has no equivalent of

@@ -26,7 +26,7 @@ Status of every walk example:
 | `clipboard` | **ported** (`clipboard.rs`) | uses `arboard` (example-only crate substitute for walk's `Clipboard()`) |
 | `databinding` | blocked | data binding (deliberately not ported), `Dialog`, effects |
 | `drawing` | **ported** (`drawing.rs`) | — (adapted: the paint callback receives the full client area — walk reads `ClientBounds` — and the dash pattern comes from GDI+ on Windows and a width-scaled one on GTK) |
-| `dropfiles` | blocked | drop-file events |
+| `dropfiles` | **ported** (`dropfiles.rs`) | — (adapted: the handler reads `current_drop_files()` — walk passes the slice to `OnDropFiles`) |
 | `externalwidgets` | blocked | widget subclassing from user code |
 | `filebrowser` | blocked | `Splitter`, `TableView`, `TreeView`, `WebView` |
 | `gradientcomposite` | blocked | gradient brushes, `Grid` layout, data binding |

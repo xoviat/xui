@@ -6,6 +6,7 @@ use crate::core::{Container, Core, Kind, Widget};
 use crate::error::Result;
 use crate::geometry::{int_from_96dpi, Size};
 use crate::layout::Orientation;
+use crate::event::Event;
 use crate::sys;
 
 /// The application's top-level window.
@@ -35,7 +36,29 @@ impl MainWindow {
         let id = sys::create_widget(Kind::MainWindow, None, "", Orientation::Horizontal)?;
         let core = Core::new(id, Kind::MainWindow, false);
         sys::register(id, &core);
+        // walk's forms accept file drops (the OnDropFiles property
+        // is where the handler goes).
+        sys::enable_drops(id);
         Ok(MainWindow(core))
+    }
+
+    /// Published when files are dropped on the window (walk's
+    /// `OnDropFiles`); read the paths from
+    /// [`current_drop_files`](MainWindow::current_drop_files) in
+    /// the handler — walk passes them to it directly.
+    pub fn drop_files(&self) -> Event {
+        self.0.drop_files.clone()
+    }
+
+    /// Convenience for [`MainWindow::drop_files`].
+    pub fn on_drop_files<F: Fn() + 'static>(&self, handler: F) {
+        self.0.drop_files.attach(handler);
+    }
+
+    /// The paths of the drop a `drop_files` handler is running
+    /// for.
+    pub fn current_drop_files(&self) -> Vec<String> {
+        self.0.current_drop_files.borrow().clone()
     }
 
     /// Returns the window title.

@@ -164,6 +164,11 @@ pub struct Core {
     /// The tab widget's current page changed (walk's
     /// `CurrentIndexChanged` on TabWidget).
     pub(crate) current_page_changed: Event,
+    /// Files were dropped on the window (walk's `DropFiles`).
+    pub(crate) drop_files: Event,
+    /// The paths of the last drop, read from a `drop_files`
+    /// handler (walk passes them to `OnDropFiles` directly).
+    pub(crate) current_drop_files: RefCell<Vec<String>>,
 }
 
 impl Core {
@@ -204,6 +209,8 @@ impl Core {
             link_activated: Event::new(),
             tool_items: RefCell::new(Vec::new()),
             current_page_changed: Event::new(),
+            drop_files: Event::new(),
+            current_drop_files: RefCell::new(Vec::new()),
         })
     }
 
@@ -260,6 +267,14 @@ impl Core {
     /// into it, as does `set_current_index`).
     pub(crate) fn raise_current_page_changed(&self) {
         self.current_page_changed.publish();
+    }
+
+    /// Only the backends with drop support raise this one; macOS
+    /// gates drops (see `sys::enable_drops`).
+    #[cfg(any(target_os = "windows", target_os = "linux"))]
+    pub(crate) fn raise_drop_files(&self, files: Vec<String>) {
+        *self.current_drop_files.borrow_mut() = files;
+        self.drop_files.publish();
     }
 
     /// Runs a CustomWidget's paint callback with `canvas` over
@@ -321,6 +336,8 @@ impl Core {
             link_activated: Event::new(),
             tool_items: RefCell::new(Vec::new()),
             current_page_changed: Event::new(),
+            drop_files: Event::new(),
+            current_drop_files: RefCell::new(Vec::new()),
         }
     }
 }

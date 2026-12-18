@@ -36,6 +36,9 @@ use windows::Win32::UI::Controls::{
     TBS_TOOLTIPS, TBS_VERT, TCM_ADJUSTRECT, TCM_GETCURSEL, TCM_GETITEMCOUNT,
     TCM_INSERTITEMW, TCM_SETCURSEL,
 };
+use windows::Win32::UI::Shell::{
+    DragAcceptFiles, DragFinish, DragQueryFileW, HDROP,
+};
 use windows::Win32::System::Com::{
     CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx,
     CoTaskMemFree,
@@ -447,6 +450,26 @@ fn dispatch(core: &Rc<Core>, msg: u32, wp: usize, lp: isize) -> Option<isize> {
                 return None;
             }
             _ => {}
+        }
+    }
+
+    if msg == WM_DROPFILES {
+        // walk's OnDropFiles: the HDROP carries the paths; finish
+        // the transfer before publishing.
+        unsafe {
+            let hdrop = HDROP(wp as *mut c_void);
+            let count = DragQueryFileW(hdrop, u32::MAX, None);
+            let mut files = Vec::with_capacity(count as usize);
+            for index in 0..count {
+                let mut buffer = vec![0u16; 32 * 1024];
+                let length = DragQueryFileW(hdrop, index, Some(&mut buffer));
+                files.push(String::from_utf16_lossy(
+                    &buffer[..length as usize],
+                ));
+            }
+            DragFinish(hdrop);
+            core.raise_drop_files(files);
+            return Some(0);
         }
     }
 
@@ -1374,6 +1397,13 @@ pub(crate) fn toolbar_set_items(id: NativeId, items: &[crate::menu::MenuNode]) -
         let _ = SendMessageW(hwnd, TB_AUTOSIZE, None, None);
     }
     Ok(())
+}
+
+/// walk's forms accept file drops (the source of `OnDropFiles`).
+pub(crate) fn enable_drops(id: NativeId) {
+    unsafe {
+        DragAcceptFiles(HWND(id as *mut c_void), true);
+    }
 }
 
 // The icon copy each window holds (WM_SETICON retains the handle

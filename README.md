@@ -27,7 +27,8 @@ Three backends work end to end on CI (Windows, Linux, macOS):
   `ListBox` (string items, selection and activation), `ImageView`
   (six modes, file images, background color), `StatusBar` (items,
   tooltips, clicks), `TabWidget`/`TabPage` (pages, switching),
-  `ToolBar` (buttons sharing the menu's actions), `GroupBox` — see the [support matrix](#support-matrix) for
+  `ToolBar` (buttons sharing the menu's actions), file drops on
+  the main window (`on_drop_files`), `GroupBox` — see the [support matrix](#support-matrix) for
   properties, events and the macOS gate.
 - **Canvas drawing**: fills and strokes, ellipses (solid and
   cross-hatched), lines plain and styled with width and dash,
@@ -144,7 +145,7 @@ alignment) and stretch factors.
 | `LinkLabel` | text | text_changed, link_activated | current_link | ✓ | ✓ | gated |
 | `ListBox` | current_index, items | current_index_changed, item_activated | — | ✓ | ✓ | gated |
 | `LogView` | — | — | append_text, output, text | ✓ | ✓ | gated |
-| `MainWindow` | client_size, icon, menu, size, title | — | build, child, children, layout, run | ✓ | ✓ | ✓ |
+| `MainWindow` | client_size, icon, menu, size, title | drop_files | build, child, children, current_drop_files, layout, run | ✓ | ✓ | ✓ |
 | `ProgressBar` | range, value | — | max_value, min_value | ✓ | ✓ | gated |
 | `PushButton` | text | clicked | — | ✓ | ✓ | ✓ |
 | `RadioButton` | checked, text | checked_changed, clicked | group | ✓ | ✓ | gated |
@@ -190,6 +191,8 @@ platform yet (walk's per-platform porting order).
 | `tests/tabs_toolbar_linux.rs` | — | ✓ | — | portable contracts: page bookkeeping, exactly-once current-page events, bounds-checked errors, toolbar item lists. Driving a notebook switch is a Windows-only stage limit |
 | `tests/imageicon_windows.rs` | ✓ | — | — | an icon built from pixels reaches the window: WM_GETICON returns it and GetIconInfo reports its 16x16 dimensions |
 | `tests/imageicon_linux.rs` | — | ✓ | — | icons are portable data: image/file loading round-trips and set_icon is the documented no-op |
+| `tests/dropfiles_windows.rs` | ✓ | — | — | a fabricated HDROP delivered as WM_DROPFILES — the real arrival path — publishes the paths into the handler, which fills the edit |
+| `tests/dropfiles_linux.rs` | — | ✓ | — | the portable half: the handler attaches and the payload accessor stays clean. Delivering a drop is a Windows-only stage limit |
 
 The cross-backend scenario (one nested tree, the same visibility,
 enablement and event checks) lives in `tests/support/scenario.rs`
