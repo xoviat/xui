@@ -34,8 +34,8 @@ mod macos {
 
     use super::support::UiTestLock;
     use xui::{
-        msg_box, Application, BoxLayout, Container, CustomWidget, Label, ListBox, MainWindow,
-        MsgBoxStyle, PushButton, Size, TextEdit, Widget,
+        msg_box, Application, BoxLayout, Container, CustomWidget, ImageView, Label, ListBox,
+        MainWindow, MsgBoxStyle, PushButton, Size, TextEdit, Widget,
     };
 
     const TITLE: &str = "xui ui test";
@@ -182,6 +182,10 @@ mod macos {
         assert!(
             ListBox::new(&mw).is_err(),
             "ListBox must stay gated on macOS"
+        );
+        assert!(
+            ImageView::new(&mw).is_err(),
+            "ImageView must stay gated on macOS"
         );
         assert!(
             msg_box("gate", "gate", MsgBoxStyle::OK).is_err(),

@@ -82,4 +82,15 @@ impl Canvas {
     ) {
         sys::canvas_draw_text(self.id, rect, text, color, alignment);
     }
+
+    /// Draws `image` (straight-alpha RGBA pixels) stretched into
+    /// `bounds`, in native pixels — walk's
+    /// `Canvas.DrawImageStretchedPixels`.
+    ///
+    /// Crate-visible for now: walk's public `Image` type (with its
+    /// constructors and file formats) arrives later; the image
+    /// view loads its display state through this path.
+    pub(crate) fn draw_image(&mut self, image: &image::RgbaImage, bounds: Rectangle) {
+        sys::canvas_draw_image(self.id, image, bounds);
+    }
 }

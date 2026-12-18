@@ -602,6 +602,21 @@ fn leaf_layout_flags(core: &Core) -> LayoutFlags {
             | LayoutFlags::GROWABLE_VERT
             | LayoutFlags::GREEDY_HORZ
             | LayoutFlags::GREEDY_VERT,
+        // walk's ImageView layout item: greedy like a custom widget
+        // in every mode but Ideal, which sizes to the image (flags
+        // zero there; the min/ideal sizes come from measure).
+        Kind::ImageView => {
+            if core.imageview.borrow().mode == crate::widgets::ImageViewMode::Ideal {
+                LayoutFlags::NONE
+            } else {
+                LayoutFlags::SHRINKABLE_HORZ
+                    | LayoutFlags::SHRINKABLE_VERT
+                    | LayoutFlags::GROWABLE_HORZ
+                    | LayoutFlags::GROWABLE_VERT
+                    | LayoutFlags::GREEDY_HORZ
+                    | LayoutFlags::GREEDY_VERT
+            }
+        }
         // walk: ShrinkableHorz | GrowableHorz, plus GreedyHorz while
         // MaxLength exceeds lineEditGreedyLimit (29); the default
         // limit of 32767 is greedy.

@@ -32,6 +32,7 @@ pub enum Kind {
     ProgressBar,
     Slider,
     CustomWidget,
+    ImageView,
     GroupBox,
     Composite,
     MainWindow,
@@ -133,6 +134,13 @@ pub struct Core {
     /// A list box item was activated by the user (walk's
     /// `ItemActivated` / `LBN_DBLCLK`).
     pub(crate) item_activated: Event,
+    /// The mode, margin, loaded image and background of an
+    /// ImageView (walk's `ImageView` fields behind its properties).
+    pub(crate) imageview: RefCell<crate::widgets::ImageViewState>,
+    /// The ImageView's image changed (walk's `ImageChanged`).
+    pub(crate) image_changed: Event,
+    /// The ImageView's margin changed (walk's `MarginChanged`).
+    pub(crate) margin_changed: Event,
 }
 
 impl Core {
@@ -164,6 +172,9 @@ impl Core {
             accessible_state: Cell::new(AccState::NORMAL),
             current_index_changed: Event::new(),
             item_activated: Event::new(),
+            imageview: RefCell::new(crate::widgets::ImageViewState::default()),
+            image_changed: Event::new(),
+            margin_changed: Event::new(),
         })
     }
 
@@ -199,6 +210,14 @@ impl Core {
     #[cfg(any(target_os = "windows", target_os = "linux"))]
     pub(crate) fn raise_item_activated(&self) {
         self.item_activated.publish();
+    }
+
+    pub(crate) fn raise_image_changed(&self) {
+        self.image_changed.publish();
+    }
+
+    pub(crate) fn raise_margin_changed(&self) {
+        self.margin_changed.publish();
     }
 
     /// Runs a CustomWidget's paint callback with `canvas` over
@@ -251,6 +270,9 @@ impl Core {
             accessible_state: Cell::new(AccState::NORMAL),
             current_index_changed: Event::new(),
             item_activated: Event::new(),
+            imageview: RefCell::new(crate::widgets::ImageViewState::default()),
+            image_changed: Event::new(),
+            margin_changed: Event::new(),
         }
     }
 }

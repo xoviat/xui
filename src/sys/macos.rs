@@ -483,6 +483,12 @@ pub(crate) fn outer_size_from_client(_id: NativeId, client: Size) -> Size {
 }
 
 pub(crate) fn measure(core: &Core) -> Measure {
+    // An ImageView never exists on macOS (its construction is
+    // gated), but the shared measurement compiles on every target —
+    // this arm keeps it honest.
+    if core.kind == Kind::ImageView {
+        return crate::widgets::imageview_measure(core, dpi(core.id));
+    }
     let Ok(native) = widget(core.id) else {
         return Measure::default();
     };
@@ -600,12 +606,19 @@ pub(crate) fn height_for_width(_id: NativeId, _width: i32) -> i32 {
 }
 
 // The canvas primitives complete the seam; a paint callback never
-// runs on macOS (CustomWidget is gated), so these are never
-// reached.
+// runs on macOS (CustomWidget and ImageView are gated), so these
+// are never reached.
 
 pub(crate) fn canvas_fill_rect(_canvas: NativeId, _rect: Rectangle, _color: Color) {}
 
 pub(crate) fn canvas_stroke_rect(_canvas: NativeId, _rect: Rectangle, _color: Color) {}
+
+pub(crate) fn canvas_draw_image(
+    _canvas: NativeId,
+    _image: &image::RgbaImage,
+    _bounds: Rectangle,
+) {
+}
 
 pub(crate) fn canvas_draw_line(
     _canvas: NativeId,

@@ -382,22 +382,39 @@ fn collect_kind_arms(block: &syn::Block, out: &mut BTreeSet<String>) {
     }
 }
 
+/// One match pattern: a plain `Kind::X` path, or the alternatives
+/// of an OR arm (`Kind::CustomWidget | Kind::ImageView`, how the
+/// backends share an arm between the self-drawn widgets).
+fn collect_pat(pattern: &syn::Pat, out: &mut BTreeSet<String>) {
+    match pattern {
+        syn::Pat::Path(pattern) => {
+            if pattern.path.segments.len() == 2
+                && pattern
+                    .path
+                    .segments
+                    .first()
+                    .is_some_and(|first| first.ident == "Kind")
+            {
+                out.insert(format!("Kind::{}", pattern.path.segments.last().unwrap().ident));
+            }
+        }
+        syn::Pat::Or(or) => {
+            for case in &or.cases {
+                collect_pat(case, out);
+            }
+        }
+        syn::Pat::Paren(paren) => collect_pat(&paren.pat, out),
+        _ => {}
+    }
+}
+
 fn collect_from_expr(expr: &Expr, out: &mut BTreeSet<String>) {
     match expr {
         // The backends bind their match in a `let`, sometimes
         // inside an `unsafe` or plain block.
         Expr::Match(expr_match) => {
             for arm in &expr_match.arms {
-                if let syn::Pat::Path(pattern) = &arm.pat
-                    && pattern.path.segments.len() == 2
-                    && pattern
-                        .path
-                        .segments
-                        .first()
-                        .is_some_and(|first| first.ident == "Kind")
-                {
-                    out.insert(format!("Kind::{}", pattern.path.segments.last().unwrap().ident));
-                }
+                collect_pat(&arm.pat, out);
             }
         }
         Expr::Unsafe(expr_unsafe) => collect_kind_arms(&expr_unsafe.block, out),

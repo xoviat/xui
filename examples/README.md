@@ -31,8 +31,8 @@ Status of every walk example:
 | `filebrowser` | blocked | `Splitter`, `TableView`, `TreeView`, `WebView` |
 | `gradientcomposite` | blocked | gradient brushes, `Grid` layout, data binding |
 | `imageicon` | blocked | icons |
-| `imageview` | blocked | `ImageView`, images |
-| `imageviewer` | blocked | `ImageView`, `TabWidget`, images |
+| `imageview` | **ported** (`imageview.rs`) | — (adapted: row boxes instead of `Grid{Columns: 2}`) |
+| `imageviewer` | blocked | `TabWidget`, `ToolBar` (the `ImageView` and images exist now) |
 | `linklabel` | blocked | `LinkLabel` |
 | `listbox` | **ported** (`listbox.rs`) | — (adapted: a horizontal box instead of `HSplitter`, a plain name/value vector instead of `EnvModel`) |
 | `listbox_ownerdrawing` | blocked | owner drawing (the plain `ListBox` exists) |

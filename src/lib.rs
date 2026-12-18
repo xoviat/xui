@@ -95,6 +95,6 @@ pub use dialog::{
 };
 pub use menu::{Action, Menu, MenuBar, MenuNode};
 pub use widgets::{
-    CheckBox, Composite, CustomWidget, GroupBox, Label, LineEdit, ListBox, MainWindow,
-    ProgressBar, PushButton, RadioButton, Slider, TextEdit,
+    CheckBox, Composite, CustomWidget, GroupBox, ImageView, ImageViewMode, Label, LineEdit,
+    ListBox, MainWindow, ProgressBar, PushButton, RadioButton, Slider, TextEdit,
 };

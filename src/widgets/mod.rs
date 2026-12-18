@@ -7,6 +7,7 @@ mod checkbox;
 mod composite;
 mod customwidget;
 mod groupbox;
+mod imageview;
 mod label;
 mod lineedit;
 mod mainwindow;
@@ -21,6 +22,7 @@ pub use checkbox::CheckBox;
 pub use composite::Composite;
 pub use customwidget::CustomWidget;
 pub use groupbox::GroupBox;
+pub use imageview::{ImageView, ImageViewMode};
 pub use label::Label;
 pub use lineedit::LineEdit;
 pub use mainwindow::MainWindow;
@@ -35,6 +37,9 @@ pub use textedit::TextEdit;
 // macOS.
 #[cfg(any(target_os = "windows", target_os = "linux"))]
 pub(crate) use radiobutton::radio_button_clicked;
+// The ImageView state lives on the widget core, its measurement is
+// shared by the backends; exported to the crate only.
+pub(crate) use imageview::{imageview_measure, ImageViewState};
 
 use std::rc::Rc;
 

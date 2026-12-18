@@ -312,9 +312,9 @@ fn dispatch(core: &Rc<Core>, msg: u32, wp: usize, lp: isize) -> Option<isize> {
         return Some((COLOR_WINDOW.0 + 1) as isize);
     }
 
-    if core.kind == Kind::CustomWidget {
+    if matches!(core.kind, Kind::CustomWidget | Kind::ImageView) {
         // The self-drawn widget's messages (walk's CustomWidget
-        // WndProc).
+        // WndProc; an ImageView is a CustomWidget subclass there).
         match msg {
             WM_PAINT => {
                 paint_custom_widget(core, wp);
@@ -508,8 +508,10 @@ pub(crate) fn create_widget(
                 Default::default(),
             ),
             // walk registers its own class for custom widgets; the
-            // paint mode decides how WM_ERASEBKGND behaves.
-            Kind::CustomWidget => (
+            // paint mode decides how WM_ERASEBKGND behaves. An
+            // ImageView is walk's CustomWidget subclass — same
+            // class, same messages.
+            Kind::CustomWidget | Kind::ImageView => (
                 CUSTOM_WIDGET_CLASS,
                 WINDOW_STYLE(WS_CHILD.0 | WS_VISIBLE.0),
                 Default::default(),
@@ -835,6 +837,76 @@ pub(crate) fn canvas_fill_rect(canvas: NativeId, rect: Rectangle, color: Color) 
         };
         let _ = FillRect(hdc, &update, brush);
         let _ = DeleteObject(HGDIOBJ(brush.0));
+    }
+}
+
+/// One process-wide GDI+ startup, walk's package-level
+/// `GdiplusStartup` (images draw through GDI+ there too).
+fn gdiplus_startup() {
+    use windows::Win32::Graphics::GdiPlus::{GdiplusStartup, GdiplusStartupInput};
+    static STARTED: OnceLock<()> = OnceLock::new();
+    STARTED.get_or_init(|| unsafe {
+        let mut token: usize = 0;
+        // The header's GdiplusStartupInput::Default() sets version
+        // 1; a zeroed struct (the derive default) is rejected.
+        let input = GdiplusStartupInput {
+            GdiplusVersion: 1,
+            ..GdiplusStartupInput::default()
+        };
+        let _ = GdiplusStartup(&mut token, &input, std::ptr::null_mut());
+    });
+}
+
+pub(crate) fn canvas_draw_image(canvas: NativeId, image: &image::RgbaImage, bounds: Rectangle) {
+    use windows::Win32::Graphics::GdiPlus::{
+        GdipCreateBitmapFromScan0, GdipCreateFromHDC, GdipDeleteGraphics, GdipDisposeImage,
+        GdipDrawImageRectI,
+    };
+    // windows-rs exports the PixelFormat flag pieces but not this
+    // composite: 32 bits, straight (non-premultiplied) ARGB —
+    // channel layout 10, 32 bpp, GDI + Alpha + Canonical, the
+    // 0x0026200A value System.Drawing reports for
+    // Format32bppARGB.
+    const PIXEL_FORMAT_32BPP_ARGB: i32 = ((10 | (32 << 8)) as u32
+        | windows::Win32::Graphics::GdiPlus::PixelFormatGDI
+        | windows::Win32::Graphics::GdiPlus::PixelFormatAlpha
+        | windows::Win32::Graphics::GdiPlus::PixelFormatCanonical) as i32;
+    gdiplus_startup();
+    // GDI+ reads 32-bit pixels as BGRA; PixelFormat32bppARGB is
+    // straight (not premultiplied) alpha, like our RGBA — only the
+    // channel order changes.
+    let mut bgra = Vec::with_capacity(image.pixels().len());
+    for pixel in image.pixels() {
+        bgra.extend_from_slice(&[pixel[2], pixel[1], pixel[0], pixel[3]]);
+    }
+    unsafe {
+        let hdc = HDC(canvas as *mut c_void);
+        let mut graphics = std::ptr::null_mut();
+        let _ = GdipCreateFromHDC(hdc, &mut graphics);
+        if graphics.is_null() {
+            return;
+        }
+        let mut bitmap = std::ptr::null_mut();
+        let _ = GdipCreateBitmapFromScan0(
+            image.width() as i32,
+            image.height() as i32,
+            (image.width() * 4) as i32,
+            PIXEL_FORMAT_32BPP_ARGB,
+            Some(bgra.as_ptr()),
+            &mut bitmap,
+        );
+        if !bitmap.is_null() {
+            let _ = GdipDrawImageRectI(
+                graphics,
+                bitmap as _,
+                bounds.x,
+                bounds.y,
+                bounds.width,
+                bounds.height,
+            );
+            let _ = GdipDisposeImage(bitmap as _);
+        }
+        let _ = GdipDeleteGraphics(graphics);
     }
 }
 
@@ -1587,6 +1659,9 @@ pub(crate) fn measure(core: &Core) -> Measure {
                 ideal: Size::new(mul_div(100, dpi, 96), mul_div(100, dpi, 96)),
             }
         }
+        // walk's ImageView.CreateLayoutItem: mode-dependent (the
+        // image's size or a greedy box, see the helper).
+        Kind::ImageView => crate::widgets::imageview_measure(core, dpi(core.id)),
         _ => Measure::default(),
     }
 }

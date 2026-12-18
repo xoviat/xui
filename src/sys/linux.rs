@@ -300,13 +300,14 @@ pub(crate) fn create_widget(
             });
             (check.upcast(), Some(toggled), None)
         }
-        Kind::CustomWidget => {
+        Kind::CustomWidget | Kind::ImageView => {
             let area = gtk4::DrawingArea::new();
             // The draw callback is the portable paint: GTK hands us
             // the cairo context of this frame. PaintMode has no
             // effect here (see canvas::PaintMode) — GTK composites
             // the frame itself, so unpainted pixels show the theme
-            // background either way.
+            // background either way. An ImageView is walk's
+            // CustomWidget subclass — same drawing area.
             area.set_draw_func(move |_area, cr, width, height| {
                 if let Some(core) = lookup(id) {
                     let canvas = Canvas::from_context(cr.to_raw_none() as isize);
@@ -583,6 +584,46 @@ pub(crate) fn canvas_fill_rect(canvas: NativeId, rect: Rectangle, color: Color) 
         );
         set_source(cr, color);
         let _ = cr.fill();
+    });
+}
+
+pub(crate) fn canvas_draw_image(canvas: NativeId, image: &image::RgbaImage, bounds: Rectangle) {
+    // cairo's ARgb32 is premultiplied BGRA; our pixels are
+    // straight RGBA — reorder and premultiply once per draw.
+    let mut data = Vec::with_capacity(image.pixels().len());
+    for pixel in image.pixels() {
+        let alpha = u16::from(pixel[3]);
+        data.push((u16::from(pixel[2]) * alpha / 255) as u8);
+        data.push((u16::from(pixel[1]) * alpha / 255) as u8);
+        data.push((u16::from(pixel[0]) * alpha / 255) as u8);
+        data.push(pixel[3]);
+    }
+    with_cairo(canvas, |cr| {
+        let Ok(surface) = gtk4::cairo::ImageSurface::create_for_data(
+            data,
+            gtk4::cairo::Format::ARgb32,
+            image.width() as i32,
+            image.height() as i32,
+            (image.width() * 4) as i32,
+        ) else {
+            return;
+        };
+        let scale_x = if image.width() > 0 {
+            f64::from(bounds.width) / f64::from(image.width())
+        } else {
+            1.0
+        };
+        let scale_y = if image.height() > 0 {
+            f64::from(bounds.height) / f64::from(image.height())
+        } else {
+            1.0
+        };
+        let _ = cr.save();
+        cr.translate(f64::from(bounds.x), f64::from(bounds.y));
+        cr.scale(scale_x, scale_y);
+        let _ = cr.set_source_surface(&surface, 0.0, 0.0);
+        let _ = cr.paint();
+        let _ = cr.restore();
     });
 }
 
@@ -1447,6 +1488,11 @@ pub(crate) fn measure(core: &Core) -> Measure {
     // it first, or GTK would measure our own last answer instead of
     // the content.
     widget.set_size_request(-1, -1);
+    if core.kind == Kind::ImageView {
+        // walk's ImageView.CreateLayoutItem: mode-dependent size
+        // hints (the helper is shared with Windows).
+        return crate::widgets::imageview_measure(core, dpi(core.id));
+    }
     let (min_w, ideal_w, _, _) = widget.measure(gtk4::Orientation::Horizontal, -1);
     let (min_h, ideal_h, _, _) = widget.measure(gtk4::Orientation::Vertical, -1);
     Measure {

@@ -19,7 +19,8 @@ Three backends work end to end on CI (Windows, Linux, macOS):
   `LineEdit`, `TextEdit` (multiline, with compact height-for-width
   sizing), `CheckBox`, `RadioButton` (with walk's group
   semantics), `ProgressBar`, `Slider` (horizontal and vertical),
-  `ListBox` (string items, selection and activation), `GroupBox` — see the [support matrix](#support-matrix) for
+  `ListBox` (string items, selection and activation), `ImageView`
+  (six modes, file images, background color), `GroupBox` — see the [support matrix](#support-matrix) for
   properties, events and the macOS gate.
 - **Layout**: walk's box layout engine ported line by line
   (margins, spacing, stretch factors, alignment, height-for-width
@@ -125,6 +126,7 @@ alignment) and stretch factors.
 | `Composite` | — | — | child, children, layout | ✓ | ✓ | ✓ |
 | `CustomWidget` | invalidates_on_resize, paint_mode | — | invalidate | ✓ | ✓ | gated |
 | `GroupBox` | title | — | child, children, layout | ✓ | ✓ | gated |
+| `ImageView` | background, image, margin, mode | image_changed, margin_changed | clear_image, image_path, invalidate | ✓ | ✓ | gated |
 | `Label` | text | text_changed | — | ✓ | ✓ | ✓ |
 | `LineEdit` | read_only, text | text_changed | — | ✓ | ✓ | gated |
 | `ListBox` | current_index, items | current_index_changed, item_activated | — | ✓ | ✓ | gated |
@@ -156,6 +158,8 @@ platform yet (walk's per-platform porting order).
 | `tests/dialog_windows.rs` | ✓ | — | — | the modal dialogs answered through their own buttons: a message box returns the pressed id (IDNO), a cancelled file dialog returns no paths |
 | `tests/listbox_windows.rs` | ✓ | — | — | items through the native control, selection and activation through the LBN notifications a click produces (delivered to the parent, as Windows does) |
 | `tests/listbox_linux.rs` | — | ✓ | — | the portable contracts: items round-trip, exactly-once selection events, rebuild clears the selection. User clicks are a Windows-only stage limit |
+| `tests/imageview_windows.rs` | ✓ | — | — | a generated split-color image read back from the window: margins show the background, the image draws the right halves (the GDI+ path, flips caught) |
+| `tests/imageview_linux.rs` | — | ✓ | — | portable contracts: loading publishes once, same-path is a no-op, margin events, failed loads keep state. Pixel output is a Windows-only stage limit |
 
 The cross-backend scenario (one nested tree, the same visibility,
 enablement and event checks) lives in `tests/support/scenario.rs`
