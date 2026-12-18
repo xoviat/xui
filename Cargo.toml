@@ -52,6 +52,9 @@ syn = { version = "3", features = ["full"] }
 # Example-only substitutes for functionality xui does not (yet)
 # implement — the library itself must not depend on these.
 arboard = "3"
+# Rust's logging facade stands in for Go's builtin `log` in the
+# logview example (walk's `log.SetOutput(lv)`).
+log = { version = "0.4", features = ["std"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 gtk4 = { version = "0.11", features = ["v4_10"] }

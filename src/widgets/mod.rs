@@ -14,6 +14,7 @@ mod mainwindow;
 mod progressbar;
 mod radiobutton;
 mod listbox;
+mod logview;
 mod slider;
 mod statusbar;
 mod textedit;
@@ -31,8 +32,9 @@ pub use progressbar::ProgressBar;
 pub use radiobutton::RadioButton;
 pub use listbox::ListBox;
 pub use slider::Slider;
+pub use logview::{LogOutput, LogView};
 pub use statusbar::{StatusBar, StatusBarItem, StatusBarItems};
-pub use textedit::{TextEdit, TextSender};
+pub use textedit::TextEdit;
 
 // Called by the backends when a radio button is clicked. Only the
 // backends that can have radio buttons need it; they are gated on

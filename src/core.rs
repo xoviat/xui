@@ -28,6 +28,7 @@ pub enum Kind {
     RadioButton,
     LineEdit,
     TextEdit,
+    LogView,
     ListBox,
     ProgressBar,
     Slider,

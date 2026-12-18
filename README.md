@@ -17,8 +17,9 @@ Three backends work end to end on CI (Windows, Linux, macOS):
 
 - **Widgets**: `MainWindow`, `Composite`, `Label`, `PushButton`,
   `LineEdit`, `TextEdit` (multiline, with compact height-for-width
-  sizing and a thread-safe `TextSender` for appending from other
-  threads), `CheckBox`, `RadioButton` (with walk's group
+  sizing), `LogView` (walk's read-only log pane, with a
+  thread-safe output handle for filling it from other threads),
+  `CheckBox`, `RadioButton` (with walk's group
   semantics), `ProgressBar`, `Slider` (horizontal and vertical),
   `ListBox` (string items, selection and activation), `ImageView`
   (six modes, file images, background color), `StatusBar` (items,
@@ -132,13 +133,14 @@ alignment) and stretch factors.
 | `Label` | text | text_changed | — | ✓ | ✓ | ✓ |
 | `LineEdit` | read_only, text | text_changed | — | ✓ | ✓ | gated |
 | `ListBox` | current_index, items | current_index_changed, item_activated | — | ✓ | ✓ | gated |
+| `LogView` | — | — | append_text, output, text | ✓ | ✓ | gated |
 | `MainWindow` | client_size, menu, size, title | — | build, child, children, layout, run | ✓ | ✓ | ✓ |
 | `ProgressBar` | range, value | — | max_value, min_value | ✓ | ✓ | gated |
 | `PushButton` | text | clicked | — | ✓ | ✓ | ✓ |
 | `RadioButton` | checked, text | checked_changed, clicked | group | ✓ | ✓ | gated |
 | `Slider` | range, value | value_changed | max_value, min_value, with_orientation | ✓ | ✓ | gated |
 | `StatusBar` | text, tool_tip, width | clicked | add, at, clear, contains, insert, is_empty, items, len, remove, remove_at | ✓ | ✓ | gated |
-| `TextEdit` | compact_height, read_only, text | text_changed | append_text, text_sender | ✓ | ✓ | gated |
+| `TextEdit` | compact_height, read_only, text | text_changed | append_text | ✓ | ✓ | gated |
 <!-- apidump:end -->
 
 "Gated" means construction returns `Error::Unsupported` on that

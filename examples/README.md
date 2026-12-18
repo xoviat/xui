@@ -12,7 +12,7 @@ Two substitution rules apply:
 * Where an example needs *functionality* covered by a widely used
   cross-platform crate, the example may use that crate directly —
   as a **dev-dependency only**: the xui library itself must not
-  depend on it. (`clipboard` uses `arboard` this way.)
+  depend on it. (`clipboard` uses `arboard`, `logview` uses `log` this way.)
 * Where walk uses Go's builtin `image` package, the Rust
   equivalent is the `image` crate — that one *is* a library
   dependency, because it plays the role of a standard library.
@@ -36,7 +36,7 @@ Status of every walk example:
 | `linklabel` | blocked | `LinkLabel` |
 | `listbox` | **ported** (`listbox.rs`) | — (adapted: a horizontal box instead of `HSplitter`, a plain name/value vector instead of `EnvModel`) |
 | `listbox_ownerdrawing` | blocked | owner drawing (the plain `ListBox` exists) |
-| `logview` | **ported** (`logview.rs`) | — (adapted: `TextEdit` with a `TextSender` instead of walk's `LogView` subclass — same channel-plus-wakeup design; no `log`-package timestamps) |
+| `logview` | **ported** (`logview.rs`) | uses `log` (example-only stand-in for Go's builtin `log`: `log.SetOutput` becomes the example's `set_output` over `LogView::output`) |
 | `mdi` | blocked | MDI windows, `StatusBar` |
 | `multiplepages` | blocked | `ToolBar` |
 | `notifyicon` | blocked | tray icons |

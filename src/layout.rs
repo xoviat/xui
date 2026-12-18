@@ -626,8 +626,9 @@ fn leaf_layout_flags(core: &Core) -> LayoutFlags {
         // walk's textEditLayoutItem: shrinkable/growable/greedy
         // horizontally; vertically greedy too — unless compact
         // height, where the height follows the wrapped text (the
-        // hfw path in build_items).
-        Kind::TextEdit => {
+        // hfw path in build_items). A LogView is never compact:
+        // walk gives it `NewGreedyLayoutItem`, the same six flags.
+        Kind::TextEdit | Kind::LogView => {
             let mut flags =
                 LayoutFlags::SHRINKABLE_HORZ | LayoutFlags::GROWABLE_HORZ | LayoutFlags::GREEDY_HORZ;
             if !core.compact_height.get() {

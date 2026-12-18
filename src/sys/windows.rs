@@ -295,10 +295,11 @@ fn route_command(core: &Rc<Core>, code: u16) {
         Kind::ListBox if code == LBN_SELCHANGE as u16 => core.raise_current_index_changed(),
         Kind::ListBox if code == LBN_DBLCLK as u16 => core.raise_item_activated(),
         Kind::LineEdit if code == EN_CHANGE as u16 => core.raise_text_changed(),
-        Kind::TextEdit if code == EN_CHANGE as u16 => {
+        Kind::TextEdit | Kind::LogView if code == EN_CHANGE as u16 => {
             // walk's TextEdit.WndProc: the change is announced and
             // a compact edit re-measures — its height follows the
-            // wrapped text.
+            // wrapped text (LogView is never compact, so for it
+            // only the announcement runs).
             core.raise_text_changed();
             if core.compact_height.get() {
                 crate::layout::request_layout(core);
@@ -334,7 +335,9 @@ fn dispatch(core: &Rc<Core>, msg: u32, wp: usize, lp: isize) -> Option<isize> {
         crate::widgets::drain_posted_text(lp as NativeId);
         return Some(0);
     }
-    if msg == WM_GETDLGCODE && core.kind == Kind::TextEdit {
+    if msg == WM_GETDLGCODE
+        && matches!(core.kind, Kind::TextEdit | Kind::LogView)
+    {
         // walk's TextEdit.WndProc: the multiline edit wants Enter
         // (it inserts a newline) plus selection and navigation
         // keys, so IsDialogMessage does not turn Enter into a
@@ -532,7 +535,11 @@ pub(crate) fn create_widget(
                 ),
                 WS_EX_CLIENTEDGE,
             ),
-            Kind::TextEdit => (
+            // walk's TextEdit and its LogView cousin: the
+            // multiline edit with Enter wanted by the dialog
+            // manager (LogView.WndProc handles WM_GETDLGCODE the
+            // same way).
+            Kind::TextEdit | Kind::LogView => (
                 w!("EDIT"),
                 WINDOW_STYLE(
                     WS_CHILD.0 | WS_VISIBLE.0 | WS_TABSTOP.0 | ES_MULTILINE as u32
@@ -1794,9 +1801,10 @@ pub(crate) fn measure(core: &Core) -> Measure {
                 }
             }
         }
-        Kind::CustomWidget => {
-            // walk's greedyLayoutItem: min 50x50, ideal 100x100 in
-            // 1/96" units.
+        // walk's greedyLayoutItem: min 50x50, ideal 100x100 in
+        // 1/96" units — the custom widget's box, and walk's
+        // `NewGreedyLayoutItem` for its LogView.
+        Kind::CustomWidget | Kind::LogView => {
             let dpi = dpi(core.id) as i32;
             Measure {
                 min: Size::new(mul_div(50, dpi, 96), mul_div(50, dpi, 96)),

@@ -190,7 +190,10 @@ pub(crate) fn create_widget(
             });
             (entry.upcast(), None, None)
         }
-        Kind::TextEdit => {
+        // walk's TextEdit and its LogView cousin share the text
+        // view in a scrolled window (LogView is the read-only,
+        // greedy variant).
+        Kind::TextEdit | Kind::LogView => {
             let scrolled = gtk4::ScrolledWindow::new();
             let view = gtk4::TextView::new();
             scrolled.set_child(Some(&view));
@@ -1532,7 +1535,10 @@ pub(crate) fn outer_size_from_client(_id: NativeId, client: Size) -> Size {
 pub(crate) fn measure(core: &Core) -> Measure {
     // walk's greedyLayoutItem sizes: min 50x50, ideal 100x100 in
     // 1/96" units (GTK reports DPI 96, so pixels equal units).
-    if core.kind == Kind::CustomWidget {
+    // walk's greedyLayoutItem sizes (min 50x50, ideal 100x100 in
+    // 1/96" units, GTK reports DPI 96): the custom widget's box,
+    // and walk's `NewGreedyLayoutItem` for its LogView.
+    if matches!(core.kind, Kind::CustomWidget | Kind::LogView) {
         if let Ok(widget) = widget(core.id) {
             widget.set_size_request(-1, -1);
         }

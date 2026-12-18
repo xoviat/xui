@@ -1,16 +1,18 @@
-//! TextSender test for the Windows backend: text queued by a
-//! background thread reaches the UI thread through the wake
-//! message and lands in the edit.
+//! LogView output test for the Windows backend: writes from a
+//! background thread — the `io::Write` half walk gives
+//! `log.SetOutput` — queue through the wakeup and land in the
+//! pane.
 
 #![cfg(target_os = "windows")]
 
 mod support;
 
+use std::io::Write;
 use std::thread;
 use std::time::Duration;
 
 use support::UiTestLock;
-use xui::{BoxLayout, Container, MainWindow, Size, TextEdit};
+use xui::{BoxLayout, Container, LogView, MainWindow, Size};
 
 /// Retries `condition` for a few seconds — the wake messages are
 /// processed as the loop runs.
@@ -25,7 +27,7 @@ fn wait_until(mut condition: impl FnMut() -> bool) -> bool {
 }
 
 #[test]
-fn posted_text_appends_from_another_thread() {
+fn written_output_appends_from_another_thread() {
     // One UI test at a time, across threads and processes.
     let _lock = UiTestLock::acquire();
 
@@ -34,16 +36,17 @@ fn posted_text_appends_from_another_thread() {
         mw.set_size(Size::new(300, 200));
         mw.set_layout(BoxLayout::vertical());
 
-        let view = TextEdit::new(&mw).expect("TextEdit::new");
-        let sender = view.text_sender();
+        // walk: NewLogView(mw) — a read-only pane.
+        let view = LogView::new(&mw).expect("LogView::new");
 
-        // A background thread queues every line before the loop
-        // starts; the wake messages drain as soon as it runs. The
-        // sender is what crosses threads — the widget handle stays
-        // on the UI thread.
+        // The output handle is what crosses threads (walk's
+        // LogView value, usable from any goroutine); the widget
+        // handle stays on the UI thread.
+        let output = view.output();
         let poster = thread::spawn(move || {
+            let mut output = output;
             for i in 0..5 {
-                sender.send(&format!("posted {i}"));
+                let _ = write!(output, "posted {i}");
             }
         });
         poster.join().expect("poster thread panicked");
@@ -59,13 +62,13 @@ fn posted_text_appends_from_another_thread() {
     // Cross-thread WM_GETTEXT reads what the UI thread appended.
     assert!(
         wait_until(|| edit.text().contains("posted 4")),
-        "posted text never arrived: {:?}",
+        "written output never arrived: {:?}",
         edit.text()
     );
-    // Each line appended through the normal path, so the earlier
+    // Each write appended through the normal path, so the earlier
     // lines are there too, separated like append_text does.
     let text = edit.text();
-    assert!(text.contains("posted 0"), "first line missing: {text:?}");
+    assert!(text.contains("posted 0"), "first write missing: {text:?}");
 
     window.close();
     let exit = app.join().expect("application thread panicked");

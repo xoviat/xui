@@ -1,19 +1,20 @@
-//! TextSender test for the GTK backend: text queued by a
-//! background thread is drained by the idle callback on the UI
+//! LogView output test for the GTK backend: writes from a
+//! background thread are drained by the idle callback on the UI
 //! thread — the portable half of walk's LogView design.
 
 #![cfg(target_os = "linux")]
 
 mod support;
 
+use std::io::Write;
 use std::thread;
 use std::time::Duration;
 
 use support::UiTestLock;
-use xui::{Application, BoxLayout, Container, MainWindow, Size, TextEdit};
+use xui::{Application, BoxLayout, Container, LogView, MainWindow, Size};
 
 #[test]
-fn posted_text_appends_from_another_thread() {
+fn written_output_appends_from_another_thread() {
     // One UI test at a time, across threads and processes.
     let _lock = UiTestLock::acquire();
 
@@ -22,14 +23,18 @@ fn posted_text_appends_from_another_thread() {
         mw.set_size(Size::new(300, 200));
         mw.set_layout(BoxLayout::vertical());
 
-        let view = TextEdit::new(&mw).expect("TextEdit::new");
-        let sender = view.text_sender();
+        // walk: NewLogView(mw) — read-only (user edits must not
+        // disturb the log).
+        let view = LogView::new(&mw).expect("LogView::new");
+        assert!(view.text().is_empty(), "starts empty");
 
-        // The background thread queues everything before the loop
+        // The background thread writes everything before the loop
         // starts; the idle wakeups run when it does.
+        let output = view.output();
         let poster = thread::spawn(move || {
+            let mut output = output;
             for i in 0..5 {
-                sender.send(&format!("posted {i}"));
+                let _ = write!(output, "posted {i}");
             }
         });
         poster.join().expect("poster thread panicked");
@@ -49,6 +54,6 @@ fn posted_text_appends_from_another_thread() {
     });
 
     let text = app.join().expect("application thread panicked");
-    assert!(text.contains("posted 4"), "posted text never arrived: {text:?}");
-    assert!(text.contains("posted 0"), "first line missing: {text:?}");
+    assert!(text.contains("posted 4"), "written output never arrived: {text:?}");
+    assert!(text.contains("posted 0"), "first write missing: {text:?}");
 }
