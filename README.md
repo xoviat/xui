@@ -155,9 +155,9 @@ alignment) and stretch factors.
 | `Label` | text | text_changed | — | ✓ | ✓ | ✓ |
 | `LineEdit` | read_only, text | text_changed | — | ✓ | ✓ | gated |
 | `LinkLabel` | text | text_changed, link_activated | current_link | ✓ | ✓ | gated |
-| `ListBox` | current_index, items | current_index_changed, item_activated | — | ✓ | ✓ | gated |
+| `ListBox` | current_index, item_styler, items | current_index_changed, item_activated | append_item, apply_item_heights, ensure_item_visible, item_text, item_visible | ✓ | ✓ | gated |
 | `LogView` | — | — | append_text, output, text | ✓ | ✓ | gated |
-| `MainWindow` | client_size, icon, menu, size, title | drop_files | build, child, children, current_drop_files, layout, run | ✓ | ✓ | ✓ |
+| `MainWindow` | client_size, icon, menu, size, title | drop_files | build, child, children, current_drop_files, layout, on_wake, run, synchronize, wake_handle | ✓ | ✓ | ✓ |
 | `NotifyIcon` | context_menu, icon, tool_tip, visible | activated, message_clicked, mouse_down, mouse_up, mouse_double_click | current_mouse_event, dispose, downgrade, show_custom, show_error, show_info, show_message, show_warning | ✓ | ✓ | ✓ |
 | `NumberEdit` | increment, range, value | value_changed | — | ✓ | ✓ | gated |
 | `ProgressBar` | range, value | — | max_value, min_value | ✓ | ✓ | gated |
@@ -227,6 +227,7 @@ platform yet (walk's per-platform porting order).
 | `tests/gradientcomposite_windows.rs` | ✓ | — | — | the backgrounds reach the pixels: a solid red fill and a white-to-blue gradient read back through PrintWindow (tolerance-matched — the GDI+ + capture round trip is off by a few points per channel) |
 | `tests/treeview.rs` | ✓ | ✓ | — | the model traits with lazy children (child_count proven untouched until the first expansion), selection through current_item, the expansion state and event payload — one test function per file (gtk4-rs pins GTK to the first test thread) |
 | `tests/splitter.rs` | ✓ | ✓ | — | sashes inserted between children, the row filling the client exactly (children + 2×handle), fixed children keeping their size through a re-layout, and the orientation/handle-width API |
+| `tests/listbox_ownerdrawing.rs` | ✓ | ✓ | — | the styler switch (a fixed-height styler's `item_height` runs per row), appended rows reading back through `item_text`, and the visibility pair after a pump |
 
 - **`settings`** is a trait-based persistence layer (`SettingsStore`):
   install one with `settings::set_settings` (walk's `App().SetSettings`),
@@ -361,6 +362,25 @@ platform yet (walk's per-platform porting order).
   (no public AppKit route — documented). `Sash` is internal —
   applications construct `Splitter` only (the apidump matrix
   skips it).
+
+- **`ItemStyler`** (walk's owner-drawn ListBox): `set_item_styler`
+  switches the list to owner-drawing and the backends call the
+  trait — `default_item_height`/`item_height` for the rows
+  (walk's `LB_SETITEMHEIGHT` on Windows, row size requests on
+  GTK) and `style_item` with a [`ListItemStyle`] (selection-aware
+  colors, bounds, a canvas) — plus `append_item`,
+  `item_text`, `item_visible`/`ensure_item_visible` and the
+  width-dependent re-measure on resize (walk's
+  `ensureVisibleItemsHeightUpToDate`). The trait takes a
+  **`TextMeasurer`** (walk's `lb.MeasureText` through a canvas)
+  so a styler never holds the list box — no `Rc` cycle. The
+  canvas drawing itself is Windows-only in v1 (GTK applies the
+  heights and keeps native row rendering — documented in the
+  inventory). Walk's `Synchronize` split into
+  `MainWindow::on_wake` + a `Send` [`WakeHandle`]: the handler
+  is created on the UI thread (where `Rc` captures are legal)
+  and a background thread only pokes the window — plus
+  `MainWindow::synchronize` for plain `Send` closures.
 
 The cross-backend scenario (one nested tree, the same visibility,
 enablement and event checks) lives in `tests/support/scenario.rs`

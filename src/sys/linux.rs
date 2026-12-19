@@ -739,6 +739,7 @@ pub(crate) fn post_wake(id: NativeId) {
     let _ = glib::idle_add(move || {
         crate::widgets::drain_posted_text(id);
         crate::progressindicator::drain(id);
+        crate::application::drain_synchronized();
         glib::ControlFlow::Break
     });
 }
@@ -3328,6 +3329,93 @@ pub(crate) fn tree_set_expanded(
         view.collapse_row(&path);
     }
     Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// ListBox (walk's listbox.go): heights flow through the styler
+// into row size requests; the owner-draw canvas is Windows-only
+// in v1 (GTK keeps native row rendering — documented).
+// ---------------------------------------------------------------------------
+
+pub(crate) fn measure_text(core: &Core, text: &str, max_width: i32, word_break: bool) -> Size {
+    let label = gtk4::Label::new(Some(text));
+    if word_break {
+        label.set_wrap(true);
+    }
+    let width = max_width.max(1);
+    let _ = core;
+    // (min_w, min_h, natural_w, natural_h) — the natural height
+    // at this width is the wrapped height.
+    let measured = label.measure(gtk4::Orientation::Vertical, width);
+    Size::new(width, measured.3.max(0))
+}
+
+pub(crate) fn list_item_count(id: NativeId) -> usize {
+    let Some(list) = list_of(id) else {
+        return 0;
+    };
+    let mut count: i32 = 0;
+    while list.row_at_index(count).is_some() {
+        count += 1;
+    }
+    count.max(0) as usize
+}
+
+pub(crate) fn list_item_text(id: NativeId, index: usize) -> String {
+    use gtk4::prelude::*;
+    let Some(list) = list_of(id) else {
+        return String::new();
+    };
+    let Some(row) = list.row_at_index(index as i32) else {
+        return String::new();
+    };
+    row.child()
+        .and_then(|child| child.downcast::<gtk4::Label>().ok())
+        .map(|label| label.label().to_string())
+        .unwrap_or_default()
+}
+
+pub(crate) fn list_append_item(id: NativeId, text: &str) {
+    let Some(list) = list_of(id) else {
+        return;
+    };
+    let row = gtk4::ListBoxRow::new();
+    row.set_child(Some(&gtk4::Label::new(Some(text))));
+    list.append(&row);
+}
+
+pub(crate) fn list_item_visible(id: NativeId, index: usize) -> bool {
+    let Some(list) = list_of(id) else {
+        return false;
+    };
+    // GtkListBox does not virtualize: a row exists whenever the
+    // list is shown (walk reads the scroll position — see
+    // `list_ensure_visible` for the gap).
+    list.row_at_index(index as i32)
+        .map(|row| row.is_visible() && list.is_mapped())
+        .unwrap_or(false)
+}
+
+pub(crate) fn list_ensure_visible(id: NativeId, index: usize) {
+    // GTK4 has no `scroll_to_row` (the GTK3 call is gone) and
+    // focus-stealing is worse than the gap — documented: the
+    // filebrowser's log-follow does not scroll on GTK yet.
+    let _ = (id, index);
+}
+
+pub(crate) fn list_set_owner_draw(_id: NativeId, _on: bool) -> Result<()> {
+    // GTK rows are already custom-built; there is no style bit
+    // to flip (walk's LBS_OWNERDRAWVARIABLE is Windows).
+    Ok(())
+}
+
+pub(crate) fn list_set_item_height(id: NativeId, index: usize, height: i32) {
+    let Some(list) = list_of(id) else {
+        return;
+    };
+    if let Some(row) = list.row_at_index(index as i32) {
+        row.set_size_request(-1, height.max(1));
+    }
 }
 
 #[cfg(test)]
