@@ -217,7 +217,7 @@ platform yet (walk's per-platform porting order).
 | `tests/notifyicon.rs` | ✓ | ✓ | ✓ | the portable `NotifyIcon` contract: hidden start, deduplicating setters, balloons, one-icon-per-window, dispose and the weak handle — the shell is optional (a session whose job object blocks the shell skips with a note, like an environmental Gtk-WARNING) |
 | `tests/notifyicon_windows.rs` | ✓ | — | — | the tray callback as the shell delivers it: a fabricated WM_APP+2 with NIN_SELECT/NIN_KEYSELECT, the balloon click and the mouse codes publish exactly the walk events, and nothing fires after dispose |
 | `tests/dialog_modal_windows.rs` | ✓ | — | — | the modal round trip: run blocks with the owner disabled, the default button's real BM_CLICK accepts (Dialog::OK), a fabricated IDCANCEL presses the cancel button (Dialog::CANCEL), and the owner is re-enabled and keeps its loop |
-| `tests/dialog_linux.rs` | — | ✓ | — | the result protocol (accept/cancel/close, the descendant rule) and the nested-loop wait: run blocks until a scheduled accept destroys the dialog, then reports the result |
+| `tests/dialog_linux.rs` | — | ✓ | — | the result protocol (accept/cancel/close, the descendant rule) and the nested-loop wait: run blocks until a scheduled accept destroys the dialog, then reports the result — one test function, because gtk4-rs pins GTK to the first test thread |
 
 - **`settings`** is a trait-based persistence layer (`SettingsStore`):
   install one with `settings::set_settings` (walk's `App().SetSettings`),

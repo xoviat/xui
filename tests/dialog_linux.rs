@@ -2,6 +2,11 @@
 //! (walk's `Result`/`Accept`/`Cancel`/`Close`) and the modal wait
 //! — `run` blocks in the nested loop until the dialog is
 //! destroyed, then reports what closed it.
+//!
+//! One test function only: gtk4-rs pins GTK to the thread that
+//! first uses it, so a second window-creating test (another
+//! libtest thread) would be refused with "GTK may only be used
+//! from the main thread".
 
 #![cfg(target_os = "linux")]
 
@@ -13,15 +18,16 @@ use support::UiTestLock;
 use xui::{Dialog, MainWindow, PushButton, Size};
 
 #[test]
-fn dialog_result_protocol() {
+fn dialog_result_protocol_and_modal_wait() {
     let _lock = UiTestLock::acquire();
 
     let mw = MainWindow::new().expect("MainWindow::new");
+
+    // --- the result protocol (no loop needed) ---
     let dlg = Dialog::new(&mw).expect("Dialog::new");
     assert_eq!(dlg.result(), 0, "a fresh dialog has no result");
 
-    // accept/cancel/close set the result and destroy the window
-    // (no loop needed — the setters are synchronous).
+    // accept/cancel/close set the result and destroy the window.
     let dlg = Dialog::new(&mw).expect("Dialog::new");
     dlg.accept();
     assert_eq!(dlg.result(), Dialog::OK, "accept reports OK");
@@ -47,13 +53,8 @@ fn dialog_result_protocol() {
         dlg.set_cancel_button(&foreign).is_err(),
         "a foreign button is not a descendant"
     );
-}
 
-#[test]
-fn dialog_run_blocks_until_it_is_closed() {
-    let _lock = UiTestLock::acquire();
-
-    let mw = MainWindow::new().expect("MainWindow::new");
+    // --- the modal wait ---
     let dlg = Dialog::new(&mw).expect("Dialog::new");
     dlg.set_title("xui dialog linux test").expect("set_title");
     dlg.set_client_size(Size::new(320, 160));
@@ -87,10 +88,10 @@ fn dialog_run_blocks_until_it_is_closed() {
     let _code = dlg.run().expect("dlg.run");
     let waited = start.elapsed();
 
-    assert!(fired.get(), "the loop ran the scheduled click");
+    assert!(fired.get(), "the loop ran the scheduled accept");
     assert!(
         waited >= Duration::from_millis(80),
         "run blocked in the modal loop ({waited:?})"
     );
-    assert_eq!(dlg.result(), Dialog::OK, "the click accepted");
+    assert_eq!(dlg.result(), Dialog::OK, "the accept reported OK");
 }
