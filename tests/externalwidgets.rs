@@ -44,13 +44,13 @@ fn external_widget_of_a_registered_class() {
     widget.set_background(None);
     assert!(widget.background().is_none(), "cleared");
 
-    // The mouse event exists to attach to (the payload reads
-    // through `current_mouse_event`; firing it needs real input
-    // — the Windows test sends the message).
+    // The mouse event exists to attach to — its payload carries
+    // `(x, y, button)`; firing it needs real input (the Windows
+    // test sends the message).
     let clicks = std::rc::Rc::new(std::cell::Cell::new(0u32));
     widget.mouse_down().attach({
         let clicks = clicks.clone();
-        move || clicks.set(clicks.get() + 1)
+        move |_| clicks.set(clicks.get() + 1)
     });
     assert_eq!(clicks.get(), 0, "nothing fired yet");
 
@@ -79,7 +79,7 @@ fn external_widget_mouse_from_the_window_procedure() {
         let mw = MainWindow::new().expect("MainWindow::new");
         mw.set_title("xui external mouse test").expect("set_title");
         let widget = ExternalWidget::new(&mw, "Xui Test Mouse Class").expect("create");
-        widget.mouse_down().attach(|| {
+        widget.mouse_down().attach(|_| {
             FIRED.fetch_add(1, Ordering::SeqCst);
         });
         mw.run().expect("mw.run");

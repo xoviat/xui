@@ -20,7 +20,7 @@ use std::rc::{Rc, Weak};
 
 use crate::core::{Core, Kind, Widget};
 use crate::error::Result;
-use crate::event::Event;
+use crate::event::{Event, PayloadEvent};
 use crate::sys;
 
 /// The concrete type behind a tree item (walk's type assertion
@@ -193,22 +193,17 @@ impl TreeView {
         self.core.tree_item_activated.attach(handler);
     }
 
-    /// Published when an item was expanded or collapsed; the item
-    /// is [`expanded_item`](Self::expanded_item) (walk's
-    /// `ExpandedChanged` carries it).
-    pub fn expanded_changed(&self) -> Event {
+    /// Published when an item was expanded or collapsed (walk's
+    /// `ExpandedChanged`); the handler receives the
+    /// [`TreeExpansion`] — the item and its new state — as its
+    /// payload.
+    pub fn expanded_changed(&self) -> PayloadEvent<TreeExpansion> {
         self.core.tree_expanded_changed.clone()
     }
 
     /// Convenience for [`expanded_changed`](Self::expanded_changed).
-    pub fn on_expanded_changed<F: Fn() + 'static>(&self, handler: F) {
+    pub fn on_expanded_changed<F: Fn(&TreeExpansion) + 'static>(&self, handler: F) {
         self.core.tree_expanded_changed.attach(handler);
-    }
-
-    /// The item of the last [`expanded_changed`](Self::expanded_changed)
-    /// publish.
-    pub fn expanded_item(&self) -> Option<Rc<dyn TreeItem>> {
-        self.core.tree_expanded_item.borrow().clone()
     }
 }
 
@@ -220,11 +215,20 @@ impl Widget for TreeView {
     }
 }
 
+/// What an expansion change reports (walk's `TreeItemEvent`):
+/// the item and whether it is now expanded.
+#[derive(Clone)]
+pub struct TreeExpansion {
+    pub item: Rc<dyn TreeItem>,
+    pub expanded: bool,
+}
+
 /// The backends publish the three view events through the core
 /// (the registry lookup gives them the `TreeView`'s slot); the
-/// expansion payload lands here first, walk's `TreeItemEvent`.
+/// expansion payload is built here, reading the new state back
+/// from the platform.
 #[cfg_attr(target_os = "macos", allow(dead_code))]
 pub(crate) fn raise_expanded_changed(core: &Core, item: Rc<dyn TreeItem>) {
-    *core.tree_expanded_item.borrow_mut() = Some(item);
-    core.raise_tree_expanded_changed();
+    let expanded = crate::sys::tree_expanded(core.id, &item);
+    core.raise_tree_expanded_changed(TreeExpansion { item, expanded });
 }

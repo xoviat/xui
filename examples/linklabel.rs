@@ -25,11 +25,9 @@ fn main() -> xui::Result<()> {
     label.set_min_max_size(Size::default(), Size::new(100, 0));
     {
         // walk: OnLinkActivated: log.Printf("id: ..., url: ...")
-        let watched = label.clone();
-        label.on_link_activated(move || {
-            if let Some(link) = watched.current_link() {
-                println!("id: '{}', url: '{}'", link.id, link.url);
-            }
+        // — the link arrives as the event's payload.
+        label.on_link_activated(move |link| {
+            println!("id: '{}', url: '{}'", link.id, link.url);
         });
     }
 

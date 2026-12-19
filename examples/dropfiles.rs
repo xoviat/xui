@@ -13,14 +13,11 @@ fn main() -> xui::Result<()> {
     edit.set_read_only(true)?;
     edit.set_text("Drop files here, from windows explorer...")?;
 
-    // walk: OnDropFiles gets the paths as an argument; xui's
-    // handler reads them from the window (event + payload
-    // accessor, as with LinkLabel's current link).
+    // walk: OnDropFiles gets the paths as an argument — xui's
+    // handler receives them as the event's payload the same way.
     {
-        let window = mw.clone();
         let edit = edit.clone();
-        mw.on_drop_files(move || {
-            let files = window.current_drop_files();
+        mw.on_drop_files(move |files| {
             let text = files
                 .iter()
                 .map(|file| file.display().to_string())

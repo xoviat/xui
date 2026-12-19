@@ -205,20 +205,28 @@ fn register_events(host: NativeId, generation: u32, webview: &ICoreWebView2) {
                 let _ = args.IsSuccess(&mut success);
                 if success.as_bool() {
                     with_core(host, generation, |core| {
-                        let completed = core.webview.borrow().navigation_completed.clone();
-                        completed.publish();
+                        // The payload is the document URI — the
+                        // SourceChanged handler keeps it fresh.
+                        let (completed, uri) = {
+                            let state = core.webview.borrow();
+                            (
+                                state.navigation_completed.clone(),
+                                state.uri.borrow().clone(),
+                            )
+                        };
+                        completed.publish(uri);
                     });
                 } else {
                     let mut status = COREWEBVIEW2_WEB_ERROR_STATUS::default();
                     let _ = args.WebErrorStatus(&mut status);
                     with_core(host, generation, |core| {
-                        let failed = {
+                        let (failed, message) = {
                             let state = core.webview.borrow();
-                            *state.error.borrow_mut() =
-                                Some(format!("navigation failed ({status:?})"));
-                            state.navigation_failed.clone()
+                            let message = format!("navigation failed ({status:?})");
+                            *state.error.borrow_mut() = Some(message.clone());
+                            (state.navigation_failed.clone(), message)
                         };
-                        failed.publish();
+                        failed.publish(message);
                     });
                 }
                 Ok(())
@@ -304,13 +312,13 @@ fn with_core(host: NativeId, generation: u32, f: impl FnOnce(&crate::core::Core)
 /// actionable message, published as a navigation failure.
 fn fail(host: NativeId, generation: u32, message: String) {
     with_core(host, generation, |core| {
-        let failed = {
+        let (failed, payload) = {
             let state = core.webview.borrow();
-            *state.error.borrow_mut() = Some(message);
+            *state.error.borrow_mut() = Some(message.clone());
             state.phase.replace(WebViewPhase::Failed);
-            state.navigation_failed.clone()
+            (state.navigation_failed.clone(), message)
         };
-        failed.publish();
+        failed.publish(payload);
     });
 }
 

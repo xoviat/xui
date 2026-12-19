@@ -310,12 +310,11 @@ pub(crate) fn create_widget(
                 if let Some((index, link_id, url)) = activated
                     && let Some(core) = lookup(id)
                 {
-                    *core.current_link.borrow_mut() = Some(crate::widgets::LinkLabelLink {
+                    core.raise_link_activated(crate::widgets::LinkLabelLink {
                         index,
                         id: link_id,
                         url,
                     });
-                    core.raise_link_activated();
                 }
                 gtk4::glib::Propagation::Stop
             });

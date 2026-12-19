@@ -444,7 +444,7 @@ fn returns_event(output: &syn::ReturnType) -> bool {
     let syn::ReturnType::Type(_, ty) = output else {
         return false;
     };
-    matches!(&**ty, syn::Type::Path(path) if path.path.segments.last().is_some_and(|last| last.ident == "Event"))
+    matches!(&**ty, syn::Type::Path(path) if path.path.segments.last().is_some_and(|last| matches!(last.ident.to_string().as_str(), "Event" | "PayloadEvent")))
 }
 
 /// Collects `Kind::X` patterns from every `match` in the block,

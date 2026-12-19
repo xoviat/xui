@@ -138,9 +138,14 @@ fn tree_view_selection_and_expansion() {
         move || changes.set(changes.get() + 1)
     });
     let expansions = Rc::new(Cell::new(0u32));
+    let last_expansion = Rc::new(std::cell::RefCell::new(None::<xui::TreeExpansion>));
     tree.on_expanded_changed({
         let expansions = expansions.clone();
-        move || expansions.set(expansions.get() + 1)
+        let last_expansion = last_expansion.clone();
+        move |expansion| {
+            expansions.set(expansions.get() + 1);
+            *last_expansion.borrow_mut() = Some(expansion.clone());
+        }
     });
 
     tree.set_model(Some(model.clone())).expect("set_model");
@@ -157,8 +162,12 @@ fn tree_view_selection_and_expansion() {
     tree.set_expanded(&root_dyn, true).expect("expand");
     when_ready("the expansion", || tree.expanded(&root_dyn));
     assert_eq!(expansions.get(), 1, "one expansion event");
-    let expanded = tree.expanded_item().expect("expanded item");
-    assert!(Rc::ptr_eq(&expanded, &root_dyn), "the expanded item is the root");
+    let expanded = last_expansion
+        .borrow()
+        .clone()
+        .expect("expanded item");
+    assert!(Rc::ptr_eq(&expanded.item, &root_dyn), "the expanded item is the root");
+    assert!(expanded.expanded, "the payload reports the new state");
     assert!(
         root.count_calls.get() > 0,
         "the children were populated on expansion"

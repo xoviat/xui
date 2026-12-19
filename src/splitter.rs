@@ -225,15 +225,12 @@ fn attach_drag(splitter: &Rc<Core>, state: &Rc<SplitterState>, sash: &Rc<Core>) 
     let state_weak = Rc::downgrade(state);
     let sash_weak = Rc::downgrade(sash);
 
-    sash.mouse_down.clone().attach(move || {
+    sash.mouse_down.clone().attach(move |&(x, y, button)| {
         let (Some(splitter), Some(state), Some(sash)) = (
             splitter_weak.upgrade(),
             state_weak.upgrade(),
             sash_weak.upgrade(),
         ) else {
-            return;
-        };
-        let Some((x, y, button)) = *sash.mouse_event.borrow() else {
             return;
         };
         if button != MouseButton::Left {
@@ -254,7 +251,7 @@ fn attach_drag(splitter: &Rc<Core>, state: &Rc<SplitterState>, sash: &Rc<Core>) 
     let splitter_weak = Rc::downgrade(splitter);
     let state_weak = Rc::downgrade(state);
     let sash_weak = Rc::downgrade(sash);
-    sash.mouse_move.clone().attach(move || {
+    sash.mouse_move.clone().attach(move |&(x, y, _)| {
         let (Some(splitter), Some(state), Some(sash)) = (
             splitter_weak.upgrade(),
             state_weak.upgrade(),
@@ -270,15 +267,12 @@ fn attach_drag(splitter: &Rc<Core>, state: &Rc<SplitterState>, sash: &Rc<Core>) 
         else {
             return;
         };
-        let Some((x, y, _)) = *sash.mouse_event.borrow() else {
-            return;
-        };
         slide_sash(&splitter, &state, &sash, &drag, x, y);
     });
 
     let splitter_weak = Rc::downgrade(splitter);
     let state_weak = Rc::downgrade(state);
-    sash.mouse_up.clone().attach(move || {
+    sash.mouse_up.clone().attach(move |_| {
         let (Some(splitter), Some(state)) = (splitter_weak.upgrade(), state_weak.upgrade()) else {
             return;
         };

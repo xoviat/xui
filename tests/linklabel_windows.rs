@@ -52,11 +52,8 @@ fn linklabel_markup_wrapping_and_activation() {
         label.set_min_max_size(Size::default(), Size::new(100, 0));
         {
             let status = status.clone();
-            let watched = label.clone();
-            label.on_link_activated(move || {
-                if let Some(link) = watched.current_link() {
-                    let _ = status.set_text(&format!("{}:{}|{}", link.index, link.id, link.url));
-                }
+            label.on_link_activated(move |link| {
+                let _ = status.set_text(&format!("{}:{}|{}", link.index, link.id, link.url));
             });
         }
 
