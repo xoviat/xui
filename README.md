@@ -1,15 +1,14 @@
-# xui
+# xui-toolkit
 
-A cross-platform GUI library for Rust — a port of
+A cross-platform UI toolkit for Rust — a port of
 [walk](https://github.com/lpintes/walk), the "Windows Application
 Library Kit" for Go.
 
-xui follows the approach of walk's
-[`multiplatform.md`](https://github.com/lpintes/walk/blob/master/multiplatform.md):
-one public API with a separate implementation per operating system
-(`windows`, `linux` and `macos` modules behind a `cfg`-selected
-platform layer), native controls, and walk's own layout engine so
-that forms look and behave the same everywhere.
+xui follows walk's multi-platform approach: one public API with
+a separate implementation per operating system (`windows`,
+`linux` and `macos` modules behind a `cfg`-selected platform
+layer), native controls, and walk's own layout engine so that
+forms look and behave the same everywhere.
 
 ## Status
 
@@ -285,7 +284,7 @@ platform yet (walk's per-platform porting order).
 | `tests/splitter.rs` | ✓ | ✓ | — | sashes inserted between children, the row filling the client exactly (children + 2×handle), fixed children keeping their size through a re-layout, and the orientation/handle-width API |
 | `tests/listbox_ownerdrawing.rs` | ✓ | ✓ | — | the styler switch (a fixed-height styler's `item_height` runs per row), appended rows reading back through `item_text`, and the visibility pair after a pump |
 | `tests/externalwidgets.rs` | ✓ | ✓ | — | class registration (twice is fine), children of a registered class with name/background round-trips, and — on Windows — a real WM_LBUTTONDOWN arriving through our window procedure |
-| `tests/mdi.rs` | — | ✓ | ✓ | MDI reports `Error::Unsupported` off Windows, naming the API (the multiplatform.md resolution) |
+| `tests/mdi.rs` | — | ✓ | ✓ | MDI reports `Error::Unsupported` off Windows, naming the API |
 | `tests/mdi_windows.rs` | ✓ | — | — | two documents through WM_MDICREATE, activation publishing through WM_MDIACTIVATE, retitling, maximize/restore state, closing through the client, and the Window menu + arrange commands |
 
 - **`settings`** is a trait-based persistence layer (`SettingsStore`):
@@ -461,7 +460,7 @@ platform yet (walk's per-platform porting order).
   MDI keyboard, all via `DefFrameProc`/`DefMDIChildProc` at the
   end of our window procedures (our child class is registered
   through `register_window_class`). **Windows-only**: this
-  resolves multiplatform.md's open question as *not available*
+  resolves walk's open MDI question as *not available*
   on Linux/macOS — every constructor returns
   `Error::Unsupported` there (GTK has no child windows inside a
   window), and the example bows out with a message. The dirty

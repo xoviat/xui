@@ -1,10 +1,10 @@
 [package]
-name = "xui"
+name = "xui-toolkit"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.100"
 license = "MIT"
-description = "Cross-platform GUI library for Rust. A port of walk (Windows Application Library Kit)."
+description = "Cross-platform UI toolkit"
 repository = "https://github.com/xoviat/xui"
 readme = "README.md"
 
