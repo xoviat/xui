@@ -1,9 +1,9 @@
 //! ImageView test for the GTK backend: the portable contracts —
-//! loading publishes `image_changed` once, the margin publishes
-//! its event, and an unreadable path is an error. Pixel output is
-//! the Windows stage limit (the same one the other Linux tests
-//! record); the mode-dependent size hints are covered by the
-//! widget's unit tests, which run here too.
+//! setting pixels publishes `image_changed` once, the margin
+//! publishes its event, and clearing resets the view. Pixel
+//! output is the Windows stage limit (the same one the other
+//! Linux tests record); the mode-dependent size hints are covered
+//! by the widget's unit tests, which run here too.
 
 #![cfg(target_os = "linux")]
 
@@ -20,13 +20,10 @@ fn imageview_events_and_getters() {
     // One UI test at a time, across threads and processes.
     let _lock = UiTestLock::acquire();
 
-    // A small generated image, as in the Windows pixel test.
-    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target/ui-test");
-    std::fs::create_dir_all(&dir).expect("ui-test dir");
-    let path = dir.join("imageview-linux.png");
+    // A small generated image, as in the Windows pixel test —
+    // handed to the view directly (no file round trip: decoding
+    // and file I/O live in the application).
     let pixels = image::RgbaImage::from_pixel(40, 30, image::Rgba([12, 34, 56, 255]));
-    pixels.save(&path).expect("save test image");
-    let path = path.to_string_lossy().into_owned();
 
     let app = thread::spawn(move || {
         let mw = MainWindow::new().expect("MainWindow::new");
@@ -54,17 +51,12 @@ fn imageview_events_and_getters() {
         // no image.
         assert_eq!(view.mode(), ImageViewMode::Ideal, "default mode");
         assert_eq!(view.margin(), 0, "default margin");
-        assert_eq!(view.image_path(), None, "starts empty");
+        assert_eq!(view.image_size(), None, "starts empty");
 
-        // A readable path loads and publishes once.
-        view.set_image(&path).expect("set_image");
-        assert_eq!(view.image_path().as_deref(), Some(path.as_str()), "path");
+        // Setting pixels displays them and publishes once.
+        view.set_image(pixels);
+        assert_eq!(view.image_size(), Some(Size::new(40, 30)), "image size");
         assert_eq!(status.text(), "image", "image_changed event");
-
-        // Re-setting the same path is a no-op (walk compares image
-        // identity).
-        view.set_image(&path).expect("set_image again");
-        assert_eq!(status.text(), "image", "no event for the same path");
 
         // The margin publishes when it changes, not when it
         // repeats.
@@ -76,13 +68,8 @@ fn imageview_events_and_getters() {
 
         // Clearing publishes through the same event.
         view.clear_image();
-        assert_eq!(view.image_path(), None, "cleared");
+        assert_eq!(view.image_size(), None, "cleared");
         assert_eq!(status.text(), "image", "clear publishes image_changed");
-
-        // An unreadable path is an error and changes nothing.
-        let err = view.set_image("/nonexistent/no-such-image.png");
-        assert!(err.is_err(), "unreachable image must fail");
-        assert_eq!(view.image_path(), None, "failed load keeps state");
 
         // The window closes itself shortly after the loop starts,
         // so `run` returns without a step loop.

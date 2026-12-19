@@ -40,7 +40,8 @@ fn main() -> xui::Result<()> {
 
         let view = ImageView::new(&row)?;
         view.set_background(Some(Color::rgb(255, 191, 0)));
-        view.set_image(OPEN_PNG)?;
+        // The application decodes; xui takes the pixels.
+        view.set_image(image::open(OPEN_PNG)?.to_rgba8());
         view.set_margin(10);
         view.set_mode(mode);
     }

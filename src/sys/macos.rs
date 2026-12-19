@@ -796,7 +796,7 @@ pub(crate) fn show_file_dialog(
     _owner: Option<NativeId>,
     _kind: crate::dialog::FileDialogKind,
     _spec: &crate::dialog::FileDialogSpec<'_>,
-) -> Result<(Vec<String>, i32)> {
+) -> Result<(Vec<std::path::PathBuf>, i32)> {
     Err(Error::Unsupported("show_file_dialog"))
 }
 

@@ -17,12 +17,10 @@ use xui::{
 };
 
 /// walk: `path.Base(strings.Replace(filePath, "\\", "/", -1))`.
-fn basename(path: &str) -> String {
-    path.replace('\\', "/")
-        .rsplit('/')
-        .next()
-        .unwrap_or(path)
-        .to_string()
+fn basename(path: &std::path::Path) -> String {
+    path.file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| path.display().to_string())
 }
 
 fn main() -> xui::Result<()> {
@@ -70,7 +68,7 @@ fn main() -> xui::Result<()> {
 
     // walk's openAction_Triggered → openImage: the dialog, then a
     // new page holding the image.
-    let prev_path = Rc::new(RefCell::new(String::new()));
+    let prev_path = Rc::new(RefCell::new(std::path::PathBuf::new()));
     open.on_triggered({
         let tabs = tabs.clone();
         let prev_path = prev_path.clone();
@@ -81,7 +79,7 @@ fn main() -> xui::Result<()> {
                 "Image Files (*.emf;*.bmp;*.exif;*.gif;*.jpeg;*.jpg;*.png;*.tiff)|\
                  *.emf;*.bmp;*.exif;*.gif;*.jpeg;*.jpg;*.png;*.tiff",
             );
-            dialog.set_file_path(&prev_path.borrow());
+            dialog.set_file_path(&*prev_path.borrow());
             let Ok(paths) = dialog.show_open() else {
                 return;
             };
@@ -98,9 +96,11 @@ fn main() -> xui::Result<()> {
                 return;
             };
             view.set_mode(ImageViewMode::Shrink);
-            if view.set_image(&path).is_err() {
+            // The application decodes; xui takes the pixels.
+            let Ok(decoded) = image::open(&path) else {
                 return;
-            }
+            };
+            view.set_image(decoded.to_rgba8());
             let _ = tabs.set_current_index(tabs.page_count() as i32 - 1);
             *prev_path.borrow_mut() = path;
         }

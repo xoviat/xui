@@ -11,8 +11,8 @@
 //! `ClientBounds`).
 
 use xui::{
-    Alignment2D, Bitmap, Canvas, Color, Container, CustomWidget, Font, LineDash, MainWindow,
-    Margins, Point, Rectangle, Size, Widget,
+    Alignment2D, Bitmap, BitmapCanvas, Canvas, Color, Container, CustomWidget, Font, LineDash,
+    MainWindow, Margins, Point, Rectangle, Size, Widget,
 };
 
 /// walk: `../img/plus.png` from the example's directory.
@@ -82,10 +82,12 @@ fn draw_stuff(canvas: &mut Canvas, bounds: Rectangle) {
 /// `plus.png` pattern and the title in Times 40 bold italic.
 fn create_bitmap() -> xui::Result<Bitmap> {
     let bitmap = Bitmap::new(200, 200)?;
-    let mut canvas = Canvas::from_bitmap(&bitmap);
+    let mut canvas = BitmapCanvas::new(&bitmap);
 
     // walk: brushBmp = plus.png, NewBitmapBrush, FillRectangle.
-    let brush = Bitmap::from_file(PLUS_PNG)?;
+    // The application decodes (walk's example loads the file);
+    // xui takes the pixels.
+    let brush = Bitmap::from_image(&image::open(PLUS_PNG)?.to_rgba8())?;
     canvas.fill_rect_pattern(&brush, Rectangle::new(0, 0, 200, 200));
 
     // walk: NewFont("Times New Roman", 40, FontBold|FontItalic),

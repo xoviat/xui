@@ -28,7 +28,8 @@ use crate::error::{Error, Result};
 /// `put` returns `Result` because backends may reject keys or
 /// values they cannot represent — walk's INI store refuses `|=`
 /// in keys and line breaks in values; an in-memory store accepts
-/// everything. [`load`]/[`save`] are the file-shaped lifecycle
+/// everything. [`SettingsStore::load`]/[`SettingsStore::save`]
+/// are the file-shaped lifecycle
 /// (walk's `Load`/`Save`): hydrate before the UI runs, flush when
 /// it is done; stores that write through need neither.
 pub trait SettingsStore {
@@ -135,12 +136,6 @@ pub(crate) fn apply_window_state(core: &crate::core::Core, state: &str) {
     }
 }
 
-/// Writes the window's own state and its named descendants —
-/// walk's `FormBase.close` (SaveState before dispose). Called on
-/// WM_CLOSE (while the window is still alive — walk's timing) and
-/// again after the loop as a backstop for exits that skip the
-/// close message (the table skips itself when its native side is
-/// already gone; the geometry falls back to the core's frame).
 /// Writes the window's own state and its named descendants —
 /// walk's `FormBase.close` (SaveState before dispose). Called on
 /// WM_CLOSE (while the window is still alive — walk's timing) and

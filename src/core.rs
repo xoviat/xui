@@ -255,7 +255,7 @@ pub struct Core {
     pub(crate) number_increment: Cell<f64>,
     /// The paths of the last drop, read from a `drop_files`
     /// handler (walk passes them to `OnDropFiles` directly).
-    pub(crate) current_drop_files: RefCell<Vec<String>>,
+    pub(crate) current_drop_files: RefCell<Vec<std::path::PathBuf>>,
 }
 
 impl Core {
@@ -432,7 +432,7 @@ impl Core {
     /// Only the backends with drop support raise this one; macOS
     /// gates drops (see `sys::enable_drops`).
     #[cfg(any(target_os = "windows", target_os = "linux"))]
-    pub(crate) fn raise_drop_files(&self, files: Vec<String>) {
+    pub(crate) fn raise_drop_files(&self, files: Vec<std::path::PathBuf>) {
         *self.current_drop_files.borrow_mut() = files;
         self.drop_files.publish();
     }

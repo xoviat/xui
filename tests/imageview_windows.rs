@@ -45,9 +45,6 @@ fn imageview_draws_background_and_stretched_image() {
     // A generated image: top half blue, bottom half red. The solid
     // halves catch a misdrawn image, the split catches a flipped
     // one (GDI+/cairo disagree about row order without it).
-    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target/ui-test");
-    std::fs::create_dir_all(&dir).expect("ui-test dir");
-    let path = dir.join("imageview-split.png");
     let mut pixels = image::RgbaImage::new(100, 100);
     for (_, y, pixel) in pixels.enumerate_pixels_mut() {
         *pixel = if y < 50 {
@@ -56,8 +53,6 @@ fn imageview_draws_background_and_stretched_image() {
             image::Rgba([255, 0, 0, 255])
         };
     }
-    pixels.save(&path).expect("save test image");
-    let path = path.to_string_lossy().into_owned();
 
     let app = thread::spawn(move || {
         let mw = MainWindow::new().expect("MainWindow::new");
@@ -66,7 +61,7 @@ fn imageview_draws_background_and_stretched_image() {
 
         let view = ImageView::new(&mw).expect("ImageView::new");
         view.set_background(Some(ORANGE));
-        view.set_image(&path).expect("set_image");
+        view.set_image(pixels);
         view.set_margin(10);
         view.set_mode(ImageViewMode::Stretch);
 

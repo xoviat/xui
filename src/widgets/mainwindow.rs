@@ -86,7 +86,7 @@ impl MainWindow {
 
     /// The paths of the drop a `drop_files` handler is running
     /// for.
-    pub fn current_drop_files(&self) -> Vec<String> {
+    pub fn current_drop_files(&self) -> Vec<std::path::PathBuf> {
         self.0.current_drop_files.borrow().clone()
     }
 

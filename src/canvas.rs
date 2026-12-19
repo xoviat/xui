@@ -156,17 +156,6 @@ impl Canvas {
         sys::canvas_draw_text_styled(self.id, rect, text, font, color, alignment, word_break);
     }
 
-    /// A canvas drawing into `bitmap` (walk's
-    /// `NewCanvasFromImage`): fill it, blit it with
-    /// [`draw_bitmap`](Self::draw_bitmap), or drop it.
-    ///
-    /// The canvas borrows the bitmap's drawing context: it must
-    /// not be used after the bitmap is dropped (walk enforces this
-    /// with explicit `Dispose` calls; v1 documents it instead).
-    pub fn from_bitmap(bitmap: &Bitmap) -> Canvas {
-        Canvas::from_context(sys::canvas_from_bitmap(bitmap.id))
-    }
-
     /// Draws `bitmap` unstretched with its top-left at `at` (walk's
     /// `DrawImagePixels` for a bitmap).
     pub fn draw_bitmap(&mut self, bitmap: &Bitmap, at: Point) {
@@ -230,4 +219,43 @@ pub enum LineDash {
     Solid,
     /// A dashed line (walk's `PenDash`).
     Dash,
+}
+
+/// A canvas drawing into a [`Bitmap`] (walk's
+/// `NewCanvasFromImage`): fill it, blit bitmaps into it, or drop
+/// it. The lifetime ties the canvas to the bitmap — the backend's
+/// drawing context lives exactly as long as the bitmap that owns
+/// it (walk enforces this with explicit `Dispose` calls; xui
+/// encodes it in the borrow, so safe code cannot draw through a
+/// dead context).
+///
+/// Deref/`DerefMut` to [`Canvas`]: every drawing primitive is
+/// available directly.
+pub struct BitmapCanvas<'a> {
+    canvas: Canvas,
+    _bitmap: core::marker::PhantomData<&'a Bitmap>,
+}
+
+impl<'a> BitmapCanvas<'a> {
+    /// A canvas drawing into `bitmap`.
+    pub fn new(bitmap: &'a Bitmap) -> Self {
+        Self {
+            canvas: Canvas::from_context(sys::canvas_from_bitmap(bitmap.id)),
+            _bitmap: core::marker::PhantomData,
+        }
+    }
+}
+
+impl core::ops::Deref for BitmapCanvas<'_> {
+    type Target = Canvas;
+
+    fn deref(&self) -> &Canvas {
+        &self.canvas
+    }
+}
+
+impl core::ops::DerefMut for BitmapCanvas<'_> {
+    fn deref_mut(&mut self) -> &mut Canvas {
+        &mut self.canvas
+    }
 }

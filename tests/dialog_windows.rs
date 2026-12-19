@@ -33,7 +33,7 @@ fn msg_box_and_file_dialog_answer() {
     // One UI test at a time, across threads and processes.
     let _lock = UiTestLock::acquire();
 
-    let (tx, rx) = mpsc::channel::<(i32, Vec<String>)>();
+    let (tx, rx) = mpsc::channel::<(i32, Vec<std::path::PathBuf>)>();
 
     let app = thread::spawn(move || {
         // A Yes/No box: the test thread presses its No button.

@@ -182,8 +182,8 @@ impl Dialog {
         Ok(())
     }
 
-    /// Shows the dialog modally and returns its [`result`]
-    /// (walk's `Dialog.Run`): the owner does not receive input
+    /// Shows the dialog modally and returns its
+    /// [`result`](Dialog::result) (walk's `Dialog.Run`): the owner does not receive input
     /// until the dialog closes, and Enter/Tab/Escape follow the
     /// dialog.
     pub fn run(&self) -> Result<i32> {

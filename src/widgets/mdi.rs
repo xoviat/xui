@@ -50,7 +50,8 @@ pub struct MdiMainWindow {
 impl MdiMainWindow {
     /// Creates the frame with its MDI client (walk's
     /// `NewMdiMainWindow`). Fails with
-    /// [`Error::Unsupported`] outside Windows.
+    /// [`Error::Unsupported`](crate::Error::Unsupported) outside
+    /// Windows.
     pub fn new() -> Result<MdiMainWindow> {
         // Probe before creating anything: off Windows this is
         // Unsupported, and on macOS creating a window off the

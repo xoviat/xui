@@ -153,7 +153,7 @@ alignment) and stretch factors.
 | `GradientComposite` | color1, color2, vertical | — | on_color1_changed, on_color2_changed, on_vertical_changed | ✓ | ✓ | ✓ |
 | `GroupBox` | title | — | child, children, layout | ✓ | ✓ | gated |
 | `HSpacer` | — | — | — | ✓ | ✓ | gated |
-| `ImageView` | background, image, margin, mode | image_changed, margin_changed | clear_image, image_path, invalidate | ✓ | ✓ | gated |
+| `ImageView` | background, image, margin, mode | image_changed, margin_changed | clear_image, image_size, invalidate | ✓ | ✓ | gated |
 | `Label` | text | text_changed | — | ✓ | ✓ | ✓ |
 | `LineEdit` | read_only, text | text_changed | — | ✓ | ✓ | gated |
 | `LinkLabel` | text | text_changed, link_activated | current_link | ✓ | ✓ | gated |

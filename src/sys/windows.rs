@@ -2,7 +2,9 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
-use std::ffi::c_void;
+use std::ffi::{c_void, OsString};
+use std::os::windows::ffi::{OsStrExt, OsStringExt};
+use std::path::PathBuf;
 use std::iter;
 use std::rc::Rc;
 use std::sync::OnceLock;
@@ -127,7 +129,7 @@ thread_local! {
 }
 
 // The offscreen bitmaps: the DIB plus the memory DC it is
-// selected into (the DC is what `Canvas::from_bitmap` hands out as
+// selected into (the DC is what `BitmapCanvas` hands out as
 // its id). Thread-local: bitmaps live on the UI thread.
 thread_local! {
     static BITMAPS: RefCell<HashMap<NativeId, BitmapEntry>> = RefCell::new(HashMap::new());
@@ -670,13 +672,15 @@ fn dispatch(core: &Rc<Core>, msg: u32, wp: usize, lp: isize) -> Option<isize> {
         unsafe {
             let hdrop = HDROP(wp as *mut c_void);
             let count = DragQueryFileW(hdrop, u32::MAX, None);
-            let mut files = Vec::with_capacity(count as usize);
+            let mut files: Vec<PathBuf> = Vec::with_capacity(count as usize);
             for index in 0..count {
                 let mut buffer = vec![0u16; 32 * 1024];
                 let length = DragQueryFileW(hdrop, index, Some(&mut buffer));
-                files.push(String::from_utf16_lossy(
+                // Exact wide-to-path: no lossy conversion, so
+                // non-UTF-8 names survive (Path is the API here).
+                files.push(PathBuf::from(OsString::from_wide(
                     &buffer[..length as usize],
-                ));
+                )));
             }
             DragFinish(hdrop);
             core.raise_drop_files(files);
@@ -2998,19 +3002,22 @@ pub(crate) fn show_file_dialog(
     _owner: Option<NativeId>,
     kind: FileDialogKind,
     spec: &FileDialogSpec<'_>,
-) -> Result<(Vec<String>, i32)> {
+) -> Result<(Vec<PathBuf>, i32)> {
     match kind {
         FileDialogKind::BrowseFolder => browse_folder(spec),
         _ => open_or_save(spec, kind),
     }
 }
 
-fn open_or_save(spec: &FileDialogSpec<'_>, kind: FileDialogKind) -> Result<(Vec<String>, i32)> {
+fn open_or_save(spec: &FileDialogSpec<'_>, kind: FileDialogKind) -> Result<(Vec<PathBuf>, i32)> {
     unsafe {
         let multiple = kind == FileDialogKind::OpenMultiple;
         let mut buffer = vec![0u16; if multiple { 65536 } else { 1024 }];
-        if !multiple && !spec.file_path.is_empty() {
-            for (slot, unit) in buffer.iter_mut().zip(spec.file_path.encode_utf16()) {
+        if !multiple && !spec.file_path.as_os_str().is_empty() {
+            for (slot, unit) in buffer
+                .iter_mut()
+                .zip(spec.file_path.as_os_str().encode_wide())
+            {
                 *slot = unit;
             }
         }
@@ -3025,7 +3032,8 @@ fn open_or_save(spec: &FileDialogSpec<'_>, kind: FileDialogKind) -> Result<(Vec<
         let title: Vec<u16> = spec.title.encode_utf16().chain(std::iter::once(0)).collect();
         let dir: Vec<u16> = spec
             .initial_dir_path
-            .encode_utf16()
+            .as_os_str()
+            .encode_wide()
             .chain(std::iter::once(0))
             .collect();
 
@@ -3074,37 +3082,35 @@ fn open_or_save(spec: &FileDialogSpec<'_>, kind: FileDialogKind) -> Result<(Vec<
         let paths = if multiple {
             // Multiple selection: dir\0name\0name\0 — everything
             // after the first part is joined onto it (walk's parse).
-            let parts: Vec<String> = buffer
+            // OsString end to end: no lossy conversion, so
+            // non-UTF-8 names survive.
+            let parts: Vec<OsString> = buffer
                 .split(|&unit| unit == 0)
                 .take_while(|part| !part.is_empty())
-                .map(String::from_utf16_lossy)
+                .map(OsString::from_wide)
                 .collect();
             if parts.len() <= 1 {
-                parts
+                parts.into_iter().map(PathBuf::from).collect()
             } else {
                 let dir = std::path::Path::new(&parts[0]);
-                parts[1..]
-                    .iter()
-                    .map(|name| dir.join(name).to_string_lossy().into_owned())
-                    .collect()
+                parts[1..].iter().map(|name| dir.join(name)).collect()
             }
         } else {
             let len = buffer
                 .iter()
                 .position(|&unit| unit == 0)
                 .unwrap_or(buffer.len());
-            let path = String::from_utf16_lossy(&buffer[..len]);
-            if path.is_empty() {
+            if len == 0 {
                 Vec::new()
             } else {
-                vec![path]
+                vec![PathBuf::from(OsString::from_wide(&buffer[..len]))]
             }
         };
         Ok((paths, filter_index))
     }
 }
 
-fn browse_folder(spec: &FileDialogSpec<'_>) -> Result<(Vec<String>, i32)> {
+fn browse_folder(spec: &FileDialogSpec<'_>) -> Result<(Vec<PathBuf>, i32)> {
     unsafe {
         let mut display = [0u16; 260];
         let title: Vec<u16> = spec.title.encode_utf16().chain(std::iter::once(0)).collect();
@@ -3131,7 +3137,7 @@ fn browse_folder(spec: &FileDialogSpec<'_>) -> Result<(Vec<String>, i32)> {
         }
         let len = path.iter().position(|&unit| unit == 0).unwrap_or(path.len());
         Ok((
-            vec![String::from_utf16_lossy(&path[..len])],
+            vec![PathBuf::from(OsString::from_wide(&path[..len]))],
             spec.filter_index,
         ))
     }

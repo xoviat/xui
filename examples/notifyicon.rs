@@ -19,8 +19,10 @@ fn main() -> xui::Result<()> {
     let mw = MainWindow::new()?;
     mw.set_title("xui NotifyIcon Example")?;
 
-    // We load our icon from a file.
-    let icon = Icon::from_file(STOP_ICO)?;
+    // We load our icon from a file — decoding is the
+    // application's job, so the example decodes and hands xui the
+    // pixels (walk's NewIconFromFile decodes internally).
+    let icon = Icon::from_image(image::open(STOP_ICO)?.to_rgba8());
 
     // Create the notify icon and make sure we clean it up on exit.
     let ni = NotifyIcon::new(&mw)?;
