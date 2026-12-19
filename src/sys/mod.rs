@@ -46,12 +46,15 @@ pub struct TableColumnSpec {
 #[cfg_attr(target_os = "macos", allow(dead_code))]
 #[derive(Debug)]
 pub struct TableContentSpec {
+    /// Empty with `skip_columns`: leave the native columns alone
+    /// (row refresh — walk's SetModel does not touch them).
     pub columns: Vec<TableColumnSpec>,
     pub check_boxes: bool,
     pub multi_selection: bool,
     pub columns_orderable: bool,
     /// Display strings per row, already formatted by the model.
     pub rows: Vec<Vec<String>>,
+    pub skip_columns: bool,
 }
 
 /// One status bar item as the backends apply it (built portably

@@ -109,10 +109,25 @@ impl MainWindow {
     /// Shows the window and runs the message loop until the window is
     /// closed. Returns the exit code, as walk's `Form.Run`.
     pub fn run(&self) -> Result<i32> {
+        // walk's FormBase.Show: persistent state is restored
+        // before the window appears (the store is installed by the
+        // app, as in walk — none installed, nothing happens).
+        if let Some(store) = crate::settings::current() {
+            if let Some(state) = store.get(&self.name()) {
+                crate::settings::apply_window_state(&self.0, &state);
+            }
+            crate::settings::restore_widget_tree(&self.0);
+        }
         sys::set_active_form(self.0.id);
         self.set_visible(true);
         sys::focus_first_tabstop(self.0.id);
-        sys::run_message_loop()
+        let exit_code = sys::run_message_loop()?;
+        // Backstop for exits that skip WM_CLOSE (Application::exit):
+        // on the close path this already ran while the window was
+        // alive; here the table skips its native read and the
+        // geometry falls back to the core's frame.
+        crate::settings::save_window_persistence(&self.0);
+        Ok(exit_code)
     }
 }
 

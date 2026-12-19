@@ -77,6 +77,7 @@ mod gridlayout;
 mod icon;
 mod layout;
 mod menu;
+pub mod settings;
 mod sys;
 mod tableview;
 mod widgets;

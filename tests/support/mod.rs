@@ -17,6 +17,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 #[cfg(target_os = "windows")]
 mod windows;
 
+// Each test binary uses a different slice of the Windows helpers
+// (the settings tests only need the window finders), so the
+// re-export itself may go unused per crate.
+#[allow(unused_imports)]
 #[cfg(target_os = "windows")]
 pub use windows::*;
 
@@ -85,5 +89,160 @@ mod tests {
         drop(a);
         let b = super::UiTestLock::acquire();
         drop(b);
+    }
+}
+
+
+// ---------------------------------------------------------------------------
+// The walk-semantics settings store shared by the settings tests: expiring
+// records carry a day, `save` prunes them (walk's IniFileSettings does the
+// same with real dates).
+// ---------------------------------------------------------------------------
+
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+use std::rc::Rc;
+use std::time::Duration;
+
+use xui::settings::SettingsStore;
+
+/// walk's store semantics in memory: expiring records carry a day
+/// and `save` prunes them, as `IniFileSettings.Save` does.
+#[derive(Clone)]
+// Per-binary usage varies: the contract test never seeds or
+// dumps, the lifecycle test never round-trips through the trait.
+#[allow(dead_code)]
+pub struct MemoryStore {
+    inner: Rc<Inner>,
+}
+
+#[allow(dead_code)]
+struct Inner {
+    records: RefCell<HashMap<String, (String, Option<i64>)>>,
+    expire: Cell<Duration>,
+    /// Set by the test to inject a "today" for expiry.
+    today: Cell<i64>,
+}
+
+#[allow(dead_code)]
+impl MemoryStore {
+    pub fn new() -> MemoryStore {
+        MemoryStore {
+            inner: Rc::new(Inner {
+                records: RefCell::new(HashMap::new()),
+                expire: Cell::new(Duration::ZERO),
+                today: Cell::new(1_000),
+            }),
+        }
+    }
+
+    /// Seeds an expiring record as of `day` (walk's timestamps are
+    /// date-only; only the test needs to backdate them).
+    pub fn seed_expiring(&self, key: &str, value: &str, day: i64) {
+        self.inner
+            .records
+            .borrow_mut()
+            .insert(key.to_string(), (value.to_string(), Some(day)));
+    }
+
+    /// Seeds any record with an optional backdated day (test
+    /// setup: geometry uses `None`, expiring keys a past day).
+    pub fn seed(&self, key: &str, value: &str, day: Option<i64>) {
+        self.inner
+            .records
+            .borrow_mut()
+            .insert(key.to_string(), (value.to_string(), day));
+    }
+
+    /// Everything stored, sorted by key (what a `save` would keep
+    /// after pruning).
+    pub fn dump(&self) -> Vec<(String, String)> {
+        let mut entries: Vec<(String, String)> = self
+            .inner
+            .records
+            .borrow()
+            .iter()
+            .map(|(key, (value, _))| (key.clone(), value.clone()))
+            .collect();
+        entries.sort();
+        entries
+    }
+
+    pub fn has(&self, key: &str) -> bool {
+        self.inner.records.borrow().contains_key(key)
+    }
+
+    fn expired_at_save(&self, timestamp: i64, expire: Duration) -> bool {
+        // Timestamps are days; the window is a Duration — compare
+        // in seconds (walk compares time.Since to the duration).
+        let age_days = self.inner.today.get() - timestamp;
+        expire > Duration::ZERO && (age_days.max(0) as u64).saturating_mul(86_400) >= expire.as_secs()
+    }
+}
+
+impl SettingsStore for MemoryStore {
+    fn get(&self, key: &str) -> Option<String> {
+        self.inner
+            .records
+            .borrow()
+            .get(key)
+            .map(|(value, _)| value.clone())
+    }
+
+    fn put(&self, key: &str, value: &str) -> xui::Result<()> {
+        self.inner
+            .records
+            .borrow_mut()
+            .insert(key.to_string(), (value.to_string(), None));
+        Ok(())
+    }
+
+    fn put_expiring(&self, key: &str, value: &str) -> xui::Result<()> {
+        let day = self.inner.today.get();
+        self.inner
+            .records
+            .borrow_mut()
+            .insert(key.to_string(), (value.to_string(), Some(day)));
+        Ok(())
+    }
+
+    fn remove(&self, key: &str) {
+        self.inner.records.borrow_mut().remove(key);
+    }
+
+    fn expire_duration(&self) -> Duration {
+        self.inner.expire.get()
+    }
+
+    fn set_expire_duration(&self, duration: Duration) {
+        self.inner.expire.set(duration);
+    }
+
+    fn load(&self) -> xui::Result<()> {
+        Ok(())
+    }
+
+    fn save(&self) -> xui::Result<()> {
+        // walk's IniFileSettings.Save drops expired records when
+        // writing; the memory store models that by pruning.
+        let expire = self.inner.expire.get();
+        let today = self.inner.today.get();
+        let expired: Vec<String> = self
+            .inner
+            .records
+            .borrow()
+            .iter()
+            .filter(|(_, (_, timestamp))| {
+                timestamp
+                    .map(|day| self.expired_at_save(day, expire))
+                    .unwrap_or(false)
+            })
+            .map(|(key, _)| key.clone())
+            .collect();
+        let _ = today;
+        for key in expired {
+            self.inner.records.borrow_mut().remove(&key);
+        }
+        Ok(())
     }
 }

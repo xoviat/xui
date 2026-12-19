@@ -69,6 +69,11 @@ pub(crate) struct Geometry {
     pub bounds: Rectangle,
     /// Current client size, for containers.
     pub client_size: Size,
+    /// The window's last-known outer frame in screen coordinates
+    /// (settings persistence): recorded on WM_WINDOWPOSCHANGED and
+    /// read after the loop exits — walk reads its placement in
+    /// close(), before the window is disposed.
+    pub window_frame: Rectangle,
 }
 
 /// State shared by all widgets. See the module docs.
@@ -177,6 +182,9 @@ pub struct Core {
     /// The table selection changed (walk's
     /// `SelectedIndexesChanged`).
     pub(crate) table_selection_changed: Event,
+    /// The widget's persistent name — the key its state is saved
+    /// under (walk's `Name`, needed for settings persistence).
+    pub(crate) name: RefCell<String>,
     /// Files were dropped on the window (walk's `DropFiles`).
     pub(crate) drop_files: Event,
     /// The number edit's value and range (walk's
@@ -232,6 +240,7 @@ impl Core {
             current_page_changed: Event::new(),
             table: RefCell::new(crate::tableview::TableState::default()),
             table_selection_changed: Event::new(),
+            name: RefCell::new(String::new()),
             drop_files: Event::new(),
             current_drop_files: RefCell::new(Vec::new()),
             number_value: Cell::new(0.0),
@@ -380,6 +389,7 @@ impl Core {
             current_page_changed: Event::new(),
             table: RefCell::new(crate::tableview::TableState::default()),
             table_selection_changed: Event::new(),
+            name: RefCell::new(String::new()),
             drop_files: Event::new(),
             current_drop_files: RefCell::new(Vec::new()),
             number_value: Cell::new(0.0),
@@ -607,6 +617,21 @@ pub trait Widget {
         }
         core.geometry.borrow_mut().alignment = alignment;
         self.request_layout();
+    }
+
+    /// The widget's persistent name (walk's `Name`), used as its
+    /// settings key; empty means no state is kept for it.
+    fn name(&self) -> String {
+        self.core().name.borrow().clone()
+    }
+
+    /// Sets the persistent name (walk's `SetName`).
+    fn set_name(&self, name: &str) {
+        let core = self.core();
+        if core.name.borrow().as_str() == name {
+            return;
+        }
+        *core.name.borrow_mut() = name.to_string();
     }
 
     /// Whether the widget consumes space even while invisible.

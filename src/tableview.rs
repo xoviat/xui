@@ -99,6 +99,24 @@ pub(crate) struct TableState {
     pub check_boxes: bool,
     pub multi_selection: bool,
     pub columns_orderable: bool,
+    /// What the native control currently holds — column signatures
+    /// are compared so a row refresh does not rebuild columns
+    /// (walk's SetModel refreshes rows only, which is what keeps a
+    /// user's dragged widths and order intact).
+    built: Option<BuiltColumns>,
+    /// Whether saved column state has been applied (walk's
+    /// RestoreState runs once, when the window shows).
+    restored: bool,
+    /// The saved display order (insertion indexes), applied to the
+    /// native columns right after the first build.
+    pending_order: Option<Vec<usize>>,
+}
+
+#[derive(PartialEq, Eq)]
+struct BuiltColumns {
+    titles: Vec<String>,
+    widths: Vec<i32>,
+    config: (bool, bool, bool),
 }
 
 /// A multi-column list of rows, port of walk's `TableView`.
@@ -196,9 +214,32 @@ impl Widget for TableView {
 /// `SetModel` + column updates + style application in one, since
 /// v1 rebuilds content wholesale.
 pub(crate) fn apply(core: &Rc<Core>) -> Result<()> {
-    let state = core.table.borrow();
+    let mut state = core.table.borrow_mut();
+
+    let built = BuiltColumns {
+        titles: state
+            .columns
+            .iter()
+            .map(|column| column.title.clone())
+            .collect(),
+        widths: state.columns.iter().map(|column| column.width96).collect(),
+        config: (
+            state.check_boxes,
+            state.multi_selection,
+            state.columns_orderable,
+        ),
+    };
+    // Rows rebuild always; columns only when they changed (walk's
+    // SetModel leaves them alone — user drags survive a refresh —
+    // and a restore, which rewrites widths, counts as a change).
+    let rebuild_columns = state.built.as_ref() != Some(&built);
+    let pending_order = state.pending_order.take();
     let spec = crate::sys::TableContentSpec {
-        columns: state.columns.iter().map(|column| column.seam()).collect(),
+        columns: if rebuild_columns {
+            state.columns.iter().map(|column| column.seam()).collect()
+        } else {
+            Vec::new()
+        },
         check_boxes: state.check_boxes,
         multi_selection: state.multi_selection,
         columns_orderable: state.columns_orderable,
@@ -212,7 +253,135 @@ pub(crate) fn apply(core: &Rc<Core>) -> Result<()> {
                 .collect(),
             None => Vec::new(),
         },
+        skip_columns: !rebuild_columns,
     };
+    state.built = Some(built);
     drop(state);
-    sys::table_set_content(core.id, &spec)
+    sys::table_set_content(core.id, &spec)?;
+    if let Some(order) = pending_order {
+        sys::table_apply_order(core.id, &order)?;
+    }
+    Ok(())
+}
+
+/// Restores the saved column state under the widget's name —
+/// walk's `TableView.RestoreState`, called from the window's
+/// Show-time walk (all columns exist by then, unlike a lazy first
+/// apply).
+pub(crate) fn restore_state(core: &Rc<Core>) -> Result<()> {
+    {
+        let mut state = core.table.borrow_mut();
+        if state.restored {
+            return Ok(());
+        }
+        state.restored = true;
+        let name = core.name.borrow().clone();
+        if name.is_empty() {
+            return Ok(());
+        }
+        let Some(store) = crate::settings::current() else {
+            return Ok(());
+        };
+        let Some(encoded) = store.get(&name) else {
+            return Ok(());
+        };
+        let Some((order_titles, widths)) = decode_state(&encoded) else {
+                return Ok(());
+        };
+        // Widths were saved in 1/96 inch units (the column's own
+        // unit); the saved titles map to insertion indexes for the
+        // native order apply.
+        for (index, width) in widths.into_iter().enumerate() {
+            if let Some(column) = state.columns.get_mut(index) {
+                column.width96 = width;
+            }
+        }
+        let insertion: Vec<usize> = order_titles
+            .iter()
+            .filter_map(|title| {
+                state
+                    .columns
+                    .iter()
+                    .position(|column| &column.title == title)
+            })
+            .collect();
+        state.pending_order = Some(insertion);
+    }
+    apply(core)
+}
+
+/// The column state under the widget's name — walk's
+/// `TableView.SaveState` (its JSON: widths, display order, ...).
+/// One value: display-ordered titles, then the 1/96-inch widths
+/// by insertion order; std has no JSON, so the encoding is two
+/// separator-joined lists (titles never carry the separators).
+pub(crate) fn save_state(core: &Rc<Core>) -> Option<String> {
+    let store = crate::settings::current()?;
+    let name = core.name.borrow().clone();
+    if name.is_empty() {
+        return None;
+    }
+    // The loop can end after the window was destroyed — queries
+    // against the dead control would fabricate a state of zeros;
+    // skip instead (walk saves before dispose).
+    sys::window_frame(core.id)?;
+    let live = sys::table_live_state(core.id, core.table.borrow().columns.len());
+    if live.is_empty() {
+        return None;
+    }
+    let dpi = sys::dpi(core.id);
+    let state = core.table.borrow();
+    let titles: Vec<String> = state.columns.iter().map(|column| column.title.clone()).collect();
+    // live: (insertion, width-px) in display order — flip to
+    // (display position) per insertion for the width list, and
+    // titles in display order for the order list.
+    let mut widths = vec![0i32; titles.len()];
+    let mut order = Vec::with_capacity(titles.len());
+    for (display_position, (insertion, width_px)) in live.iter().enumerate() {
+        if let Some(width) = widths.get_mut(*insertion) {
+            *width = to_96dpi(*width_px, dpi);
+        }
+        if let Some(title) = titles.get(*insertion) {
+            order.push((display_position, title.clone()));
+        }
+    }
+    order.sort_by_key(|(position, _)| *position);
+    let encoded = format!(
+        "{}{}{}",
+        order
+            .into_iter()
+            .map(|(_, title)| title)
+            .collect::<Vec<_>>()
+            .join("\u{1e}"),
+        '\u{1f}',
+        widths
+            .iter()
+            .map(|width| width.to_string())
+            .collect::<Vec<_>>()
+            .join(",")
+    );
+    store.put_expiring(&name, &encoded).ok()?;
+    Some(encoded)
+}
+
+/// A native pixel width back into the column's 1/96 inch unit
+/// (the inverse of `geometry::int_from_96dpi`).
+fn to_96dpi(value: i32, dpi: u32) -> i32 {
+    if dpi == 0 {
+        return value;
+    }
+    (value * 96 + dpi as i32 / 2) / dpi as i32
+}
+
+/// The inverse of [`save_state`]: display-ordered titles and
+/// 1/96-inch widths by insertion order.
+fn decode_state(value: &str) -> Option<(Vec<String>, Vec<i32>)> {
+    let (order, widths) = value.split_once('\u{1f}')?;
+    let order = order.split('\u{1e}').map(str::to_string).collect();
+    let widths = widths
+        .split(',')
+        .filter(|part| !part.is_empty())
+        .map(|part| part.parse::<i32>().ok())
+        .collect::<Option<Vec<i32>>>()?;
+    Some((order, widths))
 }
