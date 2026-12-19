@@ -103,6 +103,16 @@ Three backends work end to end on CI (Windows, Linux, macOS):
   ported example (Go button instead of Enter — xui has no key
   events yet — and no `Bind`, so the address bar follows the
   navigation events).
+- **`raw-window-handle` interop** (the `raw-window-handle`
+  feature): `HasWindowHandle`/`HasDisplayHandle` for top-level
+  windows — the real HWND on Windows for `wgpu`-style
+  consumers, real `wl_surface`/`wl_display` on a Linux Wayland
+  session (the feature pulls in `gdk4-wayland`), and
+  `HandleError::Unavailable` on X11 (`gdk4-x11` is not pulled
+  in) and on macOS. Child widgets deliberately have no portable
+  raw handle,
+  and the window handle is valid while the window lives — not
+  after `close` destroys the native window.
 - **Typed bindings** (`xui::Property`, `Computed`, `Binding`,
   `DataBinder`): a small model layer for forms — observable
   typed values, two-way and one-way bindings through plain

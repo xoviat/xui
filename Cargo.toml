@@ -58,11 +58,19 @@ full-image-formats = ["image/default-formats"]
 # cost): WebView2 on Windows, WebKitGTK 6 on Linux; macOS
 # returns Unsupported and keeps a slot for WKWebView.
 webview = ["dep:webview2-com", "dep:webkit6", "dep:url", "dep:windows062"]
+# The standard raw-handle seam for graphics consumers (wgpu and
+# friends), top-level windows only — see `src/raw_handles.rs`.
+# The feature gates the handle crate itself and, on Linux, the
+# Wayland bindings that make a real handle possible.
+raw-window-handle = ["dep:raw-window-handle", "dep:gdk4-wayland"]
 
 [dependencies]
 # For `WebView::navigate_to_file`'s escaped file: URI (kept off
 # the public API — xui hands out and accepts plain strings).
 url = { version = "2.5", optional = true }
+# The optional raw-handle interop (REVIEW: a small, stable
+# ecosystem seam; consumers depend on it themselves).
+raw-window-handle = { version = "0.6", optional = true }
 image = { version = "0.25", default-features = false, features = [
     "png",
     "jpeg",
@@ -99,6 +107,9 @@ gtk4 = { version = "0.11", features = ["v4_10"] }
 # The webview feature's engine (WebKitGTK 6 matches the GTK4
 # stack; wry would drag in GTK3 — REVIEW: no second toolkit).
 webkit6 = { version = "0.6.1", optional = true }
+# Wayland raw handles for the raw-window-handle feature (pulled
+# in by it; X11 stays Unavailable until gdk4-x11 is wanted).
+gdk4-wayland = { version = "0.11", optional = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6.5"
