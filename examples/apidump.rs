@@ -235,6 +235,11 @@ impl Api {
         // TabPage has no inherent methods (its API is the shared
         // Container/Widget traits), so the method-empty check below
         // would drop it; its row still carries the platform gates.
+        // Sash is created by the Splitter, never constructed by
+        // an application — internal, no row.
+        if name == "Sash" {
+            return None;
+        }
         let special = matches!(
             name,
             "Action" | "Menu" | "MenuBar" | "FileDialog" | "msg_box" | "TabPage"

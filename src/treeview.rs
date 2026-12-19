@@ -23,8 +23,18 @@ use crate::error::Result;
 use crate::event::Event;
 use crate::sys;
 
+/// The concrete type behind a tree item (walk's type assertion
+/// `item.(*Directory)`): `downcast::<Directory>(&item)`.
+pub fn downcast<T: TreeItem>(item: &Rc<dyn TreeItem>) -> Option<&T> {
+    (item.as_ref() as &dyn std::any::Any).downcast_ref::<T>()
+}
+
 /// One node of a tree (walk's `TreeItem` interface).
-pub trait TreeItem: 'static {
+///
+/// The `Any` supertrait gives Rust walk's type assertion:
+/// `item.downcast_ref::<Directory>()` where walk writes
+/// `item.(*Directory)`.
+pub trait TreeItem: std::any::Any + 'static {
     /// The item's text (walk's `Text`).
     fn text(&self) -> String;
 
@@ -70,6 +80,26 @@ pub trait TreeModel: 'static {
     fn items_changed(&self) -> Event;
 }
 
+/// A weak handle to a [`TreeView`], for use in that view's own
+/// handlers — the events live inside it, so a strong capture
+/// would be the `Rc` cycle the widget docs describe (the
+/// [`NotifyIconWeak`](crate::NotifyIconWeak) pattern).
+#[derive(Clone)]
+pub struct TreeViewWeak {
+    core: Weak<Core>,
+}
+
+impl TreeViewWeak {
+    /// Re-upgrades while the view lives.
+    pub fn upgrade(&self) -> Option<TreeView> {
+        let core = self.core.upgrade()?;
+        Some(TreeView {
+            core,
+            model: RefCell::new(None),
+        })
+    }
+}
+
 /// A hierarchical item view (walk's `TreeView`).
 pub struct TreeView {
     core: Rc<Core>,
@@ -90,6 +120,14 @@ impl TreeView {
             core,
             model: RefCell::new(None),
         })
+    }
+
+    /// A weak handle for handlers attached to this view's events
+    /// (see [`TreeViewWeak`]).
+    pub fn downgrade(&self) -> TreeViewWeak {
+        TreeViewWeak {
+            core: Rc::downgrade(&self.core),
+        }
     }
 
     /// The model currently shown (walk's `Model`).

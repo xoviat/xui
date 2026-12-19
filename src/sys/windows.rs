@@ -459,6 +459,42 @@ fn dispatch(core: &Rc<Core>, msg: u32, wp: usize, lp: isize) -> Option<isize> {
         crate::widgets::notifyicon::tray_callback(core.id, lp as u32);
         return Some(0);
     }
+    // The widget mouse events (walk's MouseDown/Up/Move/DoubleClick
+    // on the widget): client coordinates in lParam, and the
+    // capture keeps move/up coming while a drag leaves the sash
+    // (walk's splitterHandle drag).
+    if matches!(
+        msg,
+        WM_LBUTTONDOWN | WM_LBUTTONUP | WM_LBUTTONDBLCLK | WM_RBUTTONDOWN
+            | WM_RBUTTONUP | WM_RBUTTONDBLCLK | WM_MOUSEMOVE
+    ) {
+        use crate::widgets::MouseButton;
+        use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture};
+        let x = (lp as u32 & 0xffff) as i16 as i32;
+        let y = ((lp as u32 >> 16) & 0xffff) as i16 as i32;
+        let button = if matches!(msg, WM_RBUTTONDOWN | WM_RBUTTONUP | WM_RBUTTONDBLCLK) {
+            MouseButton::Right
+        } else {
+            MouseButton::Left
+        };
+        let which = match msg {
+            WM_LBUTTONDOWN | WM_RBUTTONDOWN => 0,
+            WM_LBUTTONUP | WM_RBUTTONUP => 1,
+            WM_MOUSEMOVE => 2,
+            _ => 3,
+        };
+        if msg == WM_LBUTTONDOWN || msg == WM_RBUTTONDOWN {
+            unsafe {
+                let _ = SetCapture(HWND(core.id as *mut c_void));
+            }
+        }
+        if msg == WM_LBUTTONUP || msg == WM_RBUTTONUP {
+            unsafe {
+                let _ = ReleaseCapture();
+            }
+        }
+        core.raise_mouse(which, x, y, button);
+    }
     if msg == WM_GETDLGCODE
         && matches!(core.kind, Kind::TextEdit | Kind::LogView | Kind::TreeView)
     {
@@ -564,7 +600,7 @@ fn dispatch_form(core: &Rc<Core>, msg: u32, wp: usize, lp: isize) -> Option<isiz
         // — and forms record their frame for the settings save
         // (walk reads its WINDOWPLACEMENT in close(), after our
         // loop has already seen the destroy).
-        WM_WINDOWPOSCHANGED if matches!(core.kind, Kind::MainWindow | Kind::Dialog) => {
+        WM_WINDOWPOSCHANGED if matches!(core.kind, Kind::MainWindow | Kind::Dialog | Kind::Splitter) => {
             if let Some(frame) = window_frame(core.id) {
                 core.geometry.borrow_mut().window_frame = frame;
             }
@@ -1065,6 +1101,20 @@ pub(crate) fn create_widget(
                 COMPOSITE_CLASS,
                 WS_CHILD | WS_VISIBLE,
                 WS_EX_CONTROLPARENT,
+            ),
+            // The splitter is a plain container that positions
+            // its children itself (walk's splitterWindowClass is
+            // equally just a container); the sashes are its thin
+            // draggable children (walk's splitterHandle).
+            Kind::Splitter => (
+                COMPOSITE_CLASS,
+                WS_CHILD | WS_VISIBLE,
+                WS_EX_CONTROLPARENT,
+            ),
+            Kind::Sash => (
+                COMPOSITE_CLASS,
+                WS_CHILD | WS_VISIBLE,
+                Default::default(),
             ),
         };
 
@@ -3487,7 +3537,8 @@ pub(crate) fn measure(core: &Core) -> Measure {
         // 1/96" units — the custom widget's box, and walk's
         // `NewGreedyLayoutItem` for its LogView and TableView
         // (walk returns that item straight from tableview.go).
-        Kind::CustomWidget | Kind::LogView | Kind::TableView | Kind::TreeView => {
+        Kind::CustomWidget | Kind::LogView | Kind::TableView | Kind::TreeView
+            | Kind::Splitter | Kind::Sash => {
             let dpi = dpi(core.id) as i32;
             Measure {
                 min: Size::new(mul_div(50, dpi, 96), mul_div(50, dpi, 96)),
@@ -3672,6 +3723,22 @@ pub(crate) fn set_active_form(id: NativeId) {
 /// One drain of the message queue (walk has no counterpart —
 /// Win32 messages are processed synchronously; this is the
 /// no-loop pump the portable API promises).
+/// The logical drives, as walk's `DriveNames` returns them
+/// (`C:\`, `D:\`, ...).
+pub(crate) fn drive_names() -> Vec<String> {
+    use windows::Win32::Storage::FileSystem::GetLogicalDriveStringsW;
+    let mut buffer = vec![0u16; 256];
+    let len = unsafe { GetLogicalDriveStringsW(Some(&mut buffer)) };
+    if len == 0 || len as usize >= buffer.len() {
+        return Vec::new();
+    }
+    buffer[..len as usize]
+        .split(|&unit| unit == 0)
+        .filter(|slice| !slice.is_empty())
+        .map(String::from_utf16_lossy)
+        .collect()
+}
+
 pub(crate) fn pump_events() {
     unsafe {
         use windows::Win32::UI::WindowsAndMessaging::{

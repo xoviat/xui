@@ -28,7 +28,7 @@ Status of every walk example:
 | `drawing` | **ported** (`drawing.rs`) | — (adapted: the paint callback receives the full client area — walk reads `ClientBounds` — and the dash pattern comes from GDI+ on Windows and a width-scaled one on GTK) |
 | `dropfiles` | **ported** (`dropfiles.rs`) | — (adapted: the handler reads `current_drop_files()` — walk passes the slice to `OnDropFiles`) |
 | `externalwidgets` | blocked | widget subclassing from user code |
-| `filebrowser` | blocked | `Splitter`, `TableView`, `TreeView`, `WebView` |
+| `filebrowser` | **ported** (`filebrowser.rs`) | — (adapted: the WebView preview pane is dropped — webview is out of scope — so the splitter holds two panes and the table's selection handler went with it; `walk.DriveNames` is `xui::drive_names()`, the sorted reflect model is the `TableModel` trait formatting its own cells, item images are not ported yet) |
 | `gradientcomposite` | **ported** (`gradientcomposite.rs`) | — (adapted: walk's `Bind(...)` expressions are direct handlers — the databinding example is out of scope; the `Border` flag is not ported; the background paints on Windows and Linux, macOS has no widget background API) |
 | `imageicon` | **ported** (`imageicon.rs`) | — (adapted: `set_icon` applies on Windows only — GTK4 and macOS have no per-window icon API; walk's explicit icon disposal is unnecessary for pixel-data icons) |
 | `imageview` | **ported** (`imageview.rs`) | — (adapted: row boxes instead of `Grid{Columns: 2}`) |
