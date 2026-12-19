@@ -66,6 +66,19 @@ fn declarative_build_lookup_options_and_events() {
             "unexpected error: {err}"
         );
 
+        // The escape hatch: a custom child builds anything the
+        // widget API accepts, with no `Child` variant for it.
+        struct Probe(std::rc::Rc<std::cell::Cell<bool>>);
+        impl d::CustomChild for Probe {
+            fn build_child(self: Box<Self>, parent: &dyn xui::Container) -> xui::Result<()> {
+                let label = xui::Label::new(parent)?;
+                label.set_text("custom built")?;
+                self.0.set(true);
+                Ok(())
+            }
+        }
+        let built = std::rc::Rc::new(std::cell::Cell::new(false));
+
         let ui = d::MainWindow::new(TITLE)
             .size(Size::new(360, 560))
             .layout(d::Layout::vbox().spacing(6))
@@ -95,9 +108,11 @@ fn declarative_build_lookup_options_and_events() {
                 })
                 .max_size(Size::new(0, 60))
                 .into(),
+                d::Child::Custom(Box::new(Probe(built.clone()))),
             ])
             .build()
             .expect("declarative build");
+        assert!(built.get(), "the custom child built");
 
         // Lookup checks: unknown names and kind mismatches are
         // errors, not panics.

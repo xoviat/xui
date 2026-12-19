@@ -204,6 +204,7 @@ define_class!(
                     // A dialog's close ends its modal wait, not
                     // the app (the loop watches the widget map).
                     WIDGETS.with(|widgets| widgets.borrow_mut().remove(&id));
+                    crate::application::forget_window(id);
                 }
             }
             true
@@ -692,10 +693,21 @@ pub(crate) fn pump_events() {
     let _ = NSRunLoop::currentRunLoop().runMode_beforeDate(&mode, &until);
 }
 
-pub(crate) fn post_wake(id: NativeId) {
-    crate::widgets::drain_posted_text(id);
-    crate::progressindicator::drain(id);
-    crate::application::drain_synchronized();
+/// The window with this id is gone: this backend keeps no extra
+/// id-keyed maps beyond the portable ones (REVIEW: removal
+/// paths), so there is nothing to drop here.
+pub(crate) fn forget_native_window(_id: NativeId) {}
+
+pub(crate) fn post_wake(id: NativeId, generation: u32) {
+    // The macOS backend has no cross-thread post (AppKit runs on
+    // the main thread), so the wake drains in place — still
+    // generation-checked: a poke for a destroyed widget whose id
+    // was reused must not drain the new one.
+    if lookup(id).is_some_and(|core| core.generation == generation) {
+        crate::widgets::drain_posted_text(id, generation);
+        crate::progressindicator::drain(id);
+        crate::application::drain_synchronized(id);
+    }
 }
 
 pub(crate) fn canvas_fill_rect(_canvas: NativeId, _rect: Rectangle, _color: Color) {}

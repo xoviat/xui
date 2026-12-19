@@ -27,6 +27,13 @@ jobs:
         run: cargo clippy --all-targets -- -D warnings
       - name: Support matrix
         run: cargo run --example apidump -- --check
+      # REVIEW: enforce rustdoc warnings and cover the feature
+      # combinations (the default build has full-image-formats
+      # off; this checks the opt-in one).
+      - name: Doc
+        run: cargo doc --no-deps
+      - name: Feature check
+        run: cargo check --features full-image-formats --all-targets
 
   linux:
     name: Linux

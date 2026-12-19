@@ -54,7 +54,10 @@ impl LogView {
     /// [`Write`](std::io::Write); see also
     /// [`LogOutput::send`], walk's `PostAppendText`.
     pub fn output(&self) -> LogOutput {
-        LogOutput { id: self.0.id }
+        LogOutput {
+            id: self.0.id,
+            generation: self.0.generation,
+        }
     }
 
     /// The edit under the hood, for the shared append machinery.
@@ -76,14 +79,18 @@ impl Widget for LogView {
 #[derive(Clone, Copy, Debug)]
 pub struct LogOutput {
     id: sys::NativeId,
+    generation: u32,
 }
 
 impl LogOutput {
     /// Queues `text` for the UI thread to append (walk's
-    /// `LogView.PostAppendText`); safe from any thread.
+    /// `LogView.PostAppendText`); safe from any thread. The
+    /// generation rides along, so text queued for a destroyed
+    /// view is dropped rather than delivered to a new widget
+    /// that inherited the native id.
     pub fn send(&self, text: &str) {
-        sys::queue_posted_text(self.id, text);
-        sys::post_wake(self.id);
+        sys::queue_posted_text(self.id, self.generation, text);
+        sys::post_wake(self.id, self.generation);
     }
 }
 

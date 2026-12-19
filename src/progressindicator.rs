@@ -92,6 +92,7 @@ thread_local! {
 #[derive(Clone)]
 pub struct ProgressIndicator {
     id: NativeId,
+    generation: u32,
     shared: Arc<Shared>,
 }
 
@@ -103,10 +104,15 @@ impl ProgressIndicator {
     /// walk's `log.Print`s an error.
     pub fn new(form: &dyn Widget) -> Result<ProgressIndicator> {
         let id = form.core().id;
+        let generation = form.core().generation;
         sys::progress_attach(id)?;
         let shared = Arc::new(Shared::new(id));
         INDICATORS.with(|map| map.borrow_mut().insert(id, Arc::downgrade(&shared)));
-        Ok(ProgressIndicator { id, shared })
+        Ok(ProgressIndicator {
+            id,
+            generation,
+            shared,
+        })
     }
 
     /// The current state (walk's `State`).
@@ -161,6 +167,7 @@ impl ProgressIndicator {
     pub fn handle(&self) -> ProgressHandle {
         ProgressHandle {
             id: self.id,
+            generation: self.generation,
             shared: self.shared.clone(),
         }
     }
@@ -173,6 +180,7 @@ impl ProgressIndicator {
 #[derive(Clone)]
 pub struct ProgressHandle {
     id: NativeId,
+    generation: u32,
     shared: Arc<Shared>,
 }
 
@@ -181,7 +189,7 @@ impl ProgressHandle {
     /// `SetState` from a goroutine).
     pub fn set_state(&self, state: ProgressState) -> Result<()> {
         *self.shared.state.lock().expect("progress state mutex") = state;
-        sys::post_wake(self.id);
+        sys::post_wake(self.id, self.generation);
         Ok(())
     }
 
@@ -195,7 +203,7 @@ impl ProgressHandle {
     /// `SetCompleted` from a goroutine).
     pub fn set_completed(&self, completed: u64) -> Result<()> {
         self.shared.completed.store(completed, Ordering::SeqCst);
-        sys::post_wake(self.id);
+        sys::post_wake(self.id, self.generation);
         Ok(())
     }
 
@@ -204,7 +212,7 @@ impl ProgressHandle {
     pub fn set_overlay_icon(&self, icon: Option<&Icon>, description: &str) -> Result<()> {
         *self.shared.overlay.lock().expect("progress overlay mutex") =
             Some((icon.cloned(), description.to_string()));
-        sys::post_wake(self.id);
+        sys::post_wake(self.id, self.generation);
         Ok(())
     }
 }

@@ -47,7 +47,7 @@ impl MainWindow {
     /// closure and wakes the window; it runs when the wakeup is
     /// processed. Safe from any thread; `f` must be `Send`.
     pub fn synchronize<F: FnOnce() + Send + 'static>(&self, f: F) {
-        crate::application::synchronize(self.0.id, Box::new(f));
+        crate::application::synchronize(self.0.id, self.0.generation, Box::new(f));
     }
 
     /// Registers a handler that runs on this window's thread at
@@ -59,7 +59,7 @@ impl MainWindow {
     /// split so the closure is created where its captures are
     /// legal.
     pub fn on_wake<F: Fn() + 'static>(&self, f: F) {
-        crate::application::add_wake_handler(self.0.id, Box::new(f));
+        crate::application::add_wake_handler(self.0.id, self.0.generation, Box::new(f));
     }
 
     /// A `Send`/`Copy` poke for this window — keep one in a
@@ -68,6 +68,7 @@ impl MainWindow {
     pub fn wake_handle(&self) -> crate::WakeHandle {
         crate::WakeHandle {
             window: self.0.id,
+            generation: self.0.generation,
         }
     }
 
