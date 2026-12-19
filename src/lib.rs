@@ -77,6 +77,7 @@ mod gridlayout;
 mod icon;
 mod layout;
 mod menu;
+pub mod progressindicator;
 pub mod settings;
 mod sys;
 mod tableview;
@@ -92,6 +93,7 @@ pub use error::{Error, Result};
 pub use event::{Event, Subscription};
 pub use gridlayout::GridLayout;
 pub use icon::Icon;
+pub use progressindicator::{ProgressHandle, ProgressIndicator, ProgressState};
 pub use geometry::{
     int_from_96dpi, int_to_96dpi, margins_from_96dpi, size_from_96dpi, size_to_96dpi,
     Alignment1D, Alignment2D, Margins, Point, Rectangle, Size,

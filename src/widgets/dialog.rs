@@ -47,7 +47,10 @@ impl Dialog {
 #[derive(Clone)]
 pub struct Dialog {
     core: Rc<Core>,
-    owner: Rc<Core>,
+    /// The owning form (walk's `FormBase.owner`); `None` for
+    /// [`Dialog::new_without_owner`] — no centering, no owner to
+    /// disable.
+    owner: Option<Rc<Core>>,
     // Shared, not plain Cells: a handler's `Dialog` clone (the
     // accept/cancel pattern) must set the same result `run` reads.
     result: Rc<Cell<i32>>,
@@ -58,9 +61,20 @@ impl Dialog {
     /// Creates a dialog owned by `owner` (walk's `NewDialog`).
     /// Not shown until [`show`](Self::show) or [`run`](Self::run).
     pub fn new(owner: &MainWindow) -> Result<Dialog> {
+        Dialog::create(Some(owner))
+    }
+
+    /// Creates a dialog with no owner (walk's `NewDialog(nil)`,
+    /// as the progressindicator example passes): nothing to
+    /// center in, no owner to disable during the modal run.
+    pub fn new_without_owner() -> Result<Dialog> {
+        Dialog::create(None)
+    }
+
+    fn create(owner: Option<&MainWindow>) -> Result<Dialog> {
         let id = sys::create_widget(
             Kind::Dialog,
-            Some(owner.core().id),
+            owner.map(|owner| owner.core().id),
             "",
             crate::layout::Orientation::Horizontal,
         )?;
@@ -73,10 +87,10 @@ impl Dialog {
         // as a dialog (the role oleacc reports for #32770).
         sys::set_accessible_role(id, AccRole::DIALOG)?;
         Ok(Dialog {
+            owner: owner.map(|owner| owner.core().clone()),
             core,
-            owner: owner.core().clone(),
             result: Rc::new(Cell::new(0)),
-            center_in_owner: Rc::new(Cell::new(true)),
+            center_in_owner: Rc::new(Cell::new(owner.is_some())),
         })
     }
 
@@ -152,8 +166,9 @@ impl Dialog {
     /// `Show`): centered in the owner, focused, laid out.
     pub fn show(&self) -> Result<()> {
         if self.center_in_owner.get()
+            && let Some(owner) = &self.owner
             && let (Some(owner_frame), Some(my_frame)) = (
-                sys::window_frame(self.owner.id),
+                sys::window_frame(owner.id),
                 sys::window_frame(self.core.id),
             )
         {
@@ -173,9 +188,13 @@ impl Dialog {
     /// dialog.
     pub fn run(&self) -> Result<i32> {
         self.show()?;
-        let _ = sys::run_modal_loop(self.core.id, Some(self.owner.id))?;
-        // Back to the owner for the messages after the dialog.
-        sys::set_active_form(self.owner.id);
+        let owner = self.owner.as_ref().map(|owner| owner.id);
+        let _ = sys::run_modal_loop(self.core.id, owner)?;
+        // Back to the owner for the messages after the dialog (or
+        // nowhere in particular without one).
+        if let Some(owner) = owner {
+            sys::set_active_form(owner);
+        }
         Ok(self.result.get())
     }
 
