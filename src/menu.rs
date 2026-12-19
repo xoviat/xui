@@ -255,7 +255,7 @@ impl Menu {
         self
     }
 
-    fn nodes(&self) -> Vec<MenuNode> {
+    pub(crate) fn nodes(&self) -> Vec<MenuNode> {
         self.entries
             .iter()
             .map(|entry| match entry {

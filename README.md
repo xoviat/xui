@@ -153,6 +153,7 @@ alignment) and stretch factors.
 | `ListBox` | current_index, items | current_index_changed, item_activated | — | ✓ | ✓ | gated |
 | `LogView` | — | — | append_text, output, text | ✓ | ✓ | gated |
 | `MainWindow` | client_size, icon, menu, size, title | drop_files | build, child, children, current_drop_files, layout, run | ✓ | ✓ | ✓ |
+| `NotifyIcon` | context_menu, icon, tool_tip, visible | activated, message_clicked, mouse_down, mouse_up, mouse_double_click | current_mouse_event, dispose, downgrade, show_custom, show_error, show_info, show_message, show_warning | ✓ | ✓ | ✓ |
 | `NumberEdit` | increment, range, value | value_changed | — | ✓ | ✓ | gated |
 | `ProgressBar` | range, value | — | max_value, min_value | ✓ | ✓ | gated |
 | `PushButton` | text | clicked | — | ✓ | ✓ | ✓ |
@@ -212,6 +213,8 @@ platform yet (walk's per-platform porting order).
 | `tests/tableview_linux.rs` | — | ✓ | — | portable contracts: columns, refresh with and without a model, selection round-trips with once-per-set events. Native rendering is a Windows-only stage limit |
 | `tests/settings.rs` | ✓ | ✓ | — | the `SettingsStore` contract on a memory store: geometry save/restore round-trip, a named child's table state surviving a store swap, the WM_CLOSE/loop-exit save shapes |
 | `tests/settings_windows.rs` | ✓ | — | — | geometry (100 50 640 480) restored before show and saved back, plus the TableView's column order and widths surviving a real run — read back through the live control at close time |
+| `tests/notifyicon.rs` | ✓ | ✓ | ✓ | the portable `NotifyIcon` contract: hidden start, deduplicating setters, balloons, one-icon-per-window, dispose and the weak handle — the shell is optional (a session whose job object blocks the shell skips with a note, like an environmental Gtk-WARNING) |
+| `tests/notifyicon_windows.rs` | ✓ | — | — | the tray callback as the shell delivers it: a fabricated WM_APP+2 with NIN_SELECT/NIN_KEYSELECT, the balloon click and the mouse codes publish exactly the walk events, and nothing fires after dispose |
 
 - **`settings`** is a trait-based persistence layer (`SettingsStore`):
   install one with `settings::set_settings` (walk's `App().SetSettings`),
@@ -229,6 +232,23 @@ platform yet (walk's per-platform porting order).
   format is walk's: `key[|YYYY-MM-DD]=value`). Deviation: the store is
   a trait rather than walk's concrete type, so an app can persist to
   anything (a file, a registry, a test's memory).
+
+- **`NotifyIcon`** (walk's tray icon) is real on Windows —
+  `Shell_NotifyIcon` add/modify/delete, the v3 callback message
+  (walk's `notifyIconMessageId` → WM_APP+2) routed to the portable
+  `activated`/`message_clicked`/mouse events, balloons, and a
+  context menu that reuses the menu plumbing (commands arrive as
+  WM_COMMAND, like the menu bar). One icon per window, matching
+  walk's single message slot. GTK4 removed the tray API and macOS
+  has none, so `set_icon`/`set_visible`/… are documented no-ops
+  there — the object exists everywhere (the matrix shows ✓✓✓),
+  the shell calls only do work on Windows. Handlers on the icon's
+  own events capture a [`NotifyIconWeak`] (the event lives inside
+  the icon — the `Rc` cycle rule). In a session whose job object
+  blocks the shell (harness sandboxes; `JOB_OBJECT_UILIMIT_HANDLES`),
+  `NotifyIcon::new` reports the shell error and the integration
+  tests skip with a note — the dispatch itself is covered by
+  shell-free unit tests.
 
 The cross-backend scenario (one nested tree, the same visibility,
 enablement and event checks) lives in `tests/support/scenario.rs`
