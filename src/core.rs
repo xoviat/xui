@@ -48,6 +48,7 @@ pub enum Kind {
     TreeView,
     Splitter,
     Sash,
+    External,
 }
 
 impl Kind {

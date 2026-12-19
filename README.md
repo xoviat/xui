@@ -144,10 +144,12 @@ alignment) and stretch factors.
 | `Splitter` | fixed, handle_width | — | is_fixed, orientation, with_orientation | ✓ | ✓ | gated |
 | `TableView` | check_boxes, columns_orderable, model, multi_selection, selected_indexes | selection_changed | add_column, columns, refresh | ✓ | ✓ | gated |
 | `TreeView` | current_item, expanded, model | current_item_changed, item_activated, expanded_changed | downgrade, ensure_visible, expanded_item | ✓ | ✓ | gated |
+| `register_window_class` | — | — | register_window_class | ✓ | ✓ | ✓ |
 | `CheckBox` | checked, text | checked_changed, clicked | — | ✓ | ✓ | gated |
 | `Composite` | — | — | child, children, layout | ✓ | ✓ | ✓ |
 | `CustomWidget` | invalidates_on_resize, paint_mode | — | invalidate | ✓ | ✓ | gated |
 | `Dialog` | cancel_button, center_in_owner, client_size, default_button, title | — | accept, cancel, close, new_without_owner, result, run, show | ✓ | ✓ | ✓ |
+| `ExternalWidget` | — | — | — | ✓ | ✓ | ✓ |
 | `GradientComposite` | color1, color2, vertical | — | on_color1_changed, on_color2_changed, on_vertical_changed | ✓ | ✓ | ✓ |
 | `GroupBox` | title | — | child, children, layout | ✓ | ✓ | gated |
 | `HSpacer` | — | — | — | ✓ | ✓ | gated |
@@ -228,6 +230,7 @@ platform yet (walk's per-platform porting order).
 | `tests/treeview.rs` | ✓ | ✓ | — | the model traits with lazy children (child_count proven untouched until the first expansion), selection through current_item, the expansion state and event payload — one test function per file (gtk4-rs pins GTK to the first test thread) |
 | `tests/splitter.rs` | ✓ | ✓ | — | sashes inserted between children, the row filling the client exactly (children + 2×handle), fixed children keeping their size through a re-layout, and the orientation/handle-width API |
 | `tests/listbox_ownerdrawing.rs` | ✓ | ✓ | — | the styler switch (a fixed-height styler's `item_height` runs per row), appended rows reading back through `item_text`, and the visibility pair after a pump |
+| `tests/externalwidgets.rs` | ✓ | ✓ | — | class registration (twice is fine), children of a registered class with name/background round-trips, and — on Windows — a real WM_LBUTTONDOWN arriving through our window procedure |
 
 - **`settings`** is a trait-based persistence layer (`SettingsStore`):
   install one with `settings::set_settings` (walk's `App().SetSettings`),
@@ -381,6 +384,18 @@ platform yet (walk's per-platform porting order).
   is created on the UI thread (where `Rc` captures are legal)
   and a background thread only pokes the window — plus
   `MainWindow::synchronize` for plain `Send` closures.
+
+- **`ExternalWidget`** + **`register_window_class`** (walk's
+  `InitWidget`/`MustRegisterWindowClass`): a child of a class
+  the application registers — the class uses our window
+  procedure, so mouse events, the stage-34 background and the
+  layout all work on it (walk instead subclasses every system
+  class; xui only needs that for controls it does not own, which
+  the events cover). `InitWrapperWindow` (wrapping an existing
+  control with a custom `WndProc`) is not ported — the example's
+  `MyPushButton` logs through `on_clicked` instead. Outside
+  Windows the class name means nothing: the widget is a plain
+  container/view with the same API (documented).
 
 The cross-backend scenario (one nested tree, the same visibility,
 enablement and event checks) lives in `tests/support/scenario.rs`

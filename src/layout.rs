@@ -761,7 +761,8 @@ fn leaf_layout_flags(core: &Core) -> LayoutFlags {
         | Kind::MainWindow
         | Kind::Dialog
         | Kind::Splitter
-        | Kind::Sash => LayoutFlags::NONE,
+        | Kind::Sash
+        | Kind::External => LayoutFlags::NONE,
         // walk's linkLabelLayoutItem: flags zero.
         Kind::LinkLabel => LayoutFlags::NONE,
         // walk's numberEditLayoutItem: flags zero (its sizes come

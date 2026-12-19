@@ -1200,6 +1200,14 @@ pub(crate) fn create_widget(
                 WS_CHILD | WS_VISIBLE,
                 Default::default(),
             ),
+            // An external widget brings its own (registered)
+            // class — the create path below uses `external_class`
+            // instead of the table's class.
+            Kind::External => (
+                PCWSTR::null(),
+                WS_CHILD | WS_VISIBLE,
+                Default::default(),
+            ),
         };
 
         let hwnd = if matches!(kind, Kind::MainWindow | Kind::Dialog) {
@@ -1244,6 +1252,13 @@ pub(crate) fn create_widget(
             let parent = parent
                 .map(|id| HWND(id as *mut c_void))
                 .ok_or_else(|| Error::Invalid("child widget without parent".into()))?;
+            let external = PENDING_CLASS.with(|pending| pending.borrow_mut().take());
+            let external_wide: Option<Vec<u16>> = external
+                .as_ref()
+                .map(|name| name.encode_utf16().chain(std::iter::once(0)).collect());
+            let class = external_wide
+                .as_ref()
+                .map_or(class, |wide| PCWSTR(wide.as_ptr()));
             CreateWindowExW(
                 exstyle,
                 class,
@@ -3622,7 +3637,7 @@ pub(crate) fn measure(core: &Core) -> Measure {
         // `NewGreedyLayoutItem` for its LogView and TableView
         // (walk returns that item straight from tableview.go).
         Kind::CustomWidget | Kind::LogView | Kind::TableView | Kind::TreeView
-            | Kind::Splitter | Kind::Sash => {
+            | Kind::Splitter | Kind::Sash | Kind::External => {
             let dpi = dpi(core.id) as i32;
             Measure {
                 min: Size::new(mul_div(50, dpi, 96), mul_div(50, dpi, 96)),
@@ -4347,6 +4362,54 @@ pub(crate) fn progress_set_overlay(
 
 /// view -> (handle as usize -> item)
 type TreeItemMap = HashMap<usize, Rc<dyn crate::treeview::TreeItem>>;
+
+thread_local! {
+    /// The class name staged for the next `Kind::External`
+    /// create (the seam carries a `Kind`, so the name travels
+    /// beside it; the create is synchronous, one at a time).
+    static PENDING_CLASS: RefCell<Option<String>> = const { RefCell::new(None) };
+}
+
+/// Registers a window class that uses our window procedure —
+/// walk's `MustRegisterWindowClass` (an already-registered
+/// class is fine, as walk's `registeredWindowClasses` map
+/// allows).
+pub(crate) fn register_window_class(name: &str) -> Result<()> {
+    use windows::Win32::Foundation::ERROR_CLASS_ALREADY_EXISTS;
+    use windows::Win32::UI::WindowsAndMessaging::{RegisterClassExW, CS_HREDRAW, CS_VREDRAW, WNDCLASSEXW};
+    ensure_window_classes()?;
+    let wide: Vec<u16> = name.encode_utf16().chain(std::iter::once(0)).collect();
+    let class = WNDCLASSEXW {
+        cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
+        style: CS_HREDRAW | CS_VREDRAW,
+        lpfnWndProc: Some(wnd_proc),
+        hInstance: HINSTANCE(
+            unsafe { GetModuleHandleW(PCWSTR::null()) }
+                .map_err(|e| Error::Platform(format!("GetModuleHandleW: {e}")))?
+                .0 as isize as *mut c_void,
+        ),
+        lpszClassName: PCWSTR(wide.as_ptr()),
+        ..Default::default()
+    };
+    let atom = unsafe { RegisterClassExW(&class) };
+    if atom == 0 {
+        let last = unsafe { windows::Win32::Foundation::GetLastError() };
+        if last != ERROR_CLASS_ALREADY_EXISTS {
+            return Err(Error::Platform(format!("RegisterClassExW: {last:?}")));
+        }
+    }
+    Ok(())
+}
+
+/// Creates a child window with an arbitrary (registered) class —
+/// walk's `InitWindow` for external widgets. The class is
+/// staged for the create because the seam carries a `Kind`.
+pub(crate) fn create_with_class(kind: Kind, parent: NativeId, class: &str) -> Result<NativeId> {
+    PENDING_CLASS.with(|pending| *pending.borrow_mut() = Some(class.to_string()));
+    let created = create_widget(kind, Some(parent), "", Orientation::Horizontal);
+    PENDING_CLASS.with(|pending| *pending.borrow_mut() = None);
+    created
+}
 
 thread_local! {
     static TREE_MODELS: RefCell<HashMap<NativeId, Rc<dyn crate::treeview::TreeModel>>> =

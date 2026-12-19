@@ -5,6 +5,7 @@
 mod button;
 mod checkbox;
 mod composite;
+mod externalwidget;
 mod customwidget;
 mod dialog;
 mod gradientcomposite;
@@ -30,6 +31,7 @@ mod toolbar;
 pub use button::PushButton;
 pub use checkbox::CheckBox;
 pub use composite::Composite;
+pub use externalwidget::{register_window_class, ExternalWidget};
 pub use customwidget::CustomWidget;
 pub use dialog::Dialog;
 pub use gradientcomposite::GradientComposite;
