@@ -9,6 +9,15 @@ repository = "https://github.com/xoviat/xui"
 readme = "README.md"
 
 [target.'cfg(windows)'.dependencies]
+# The webview feature's engine — its own `windows` 0.62
+# generation stays inside the webview backend module.
+webview2-com = { version = "0.39.1", optional = true }
+# webview2-com's own `windows` generation, renamed: its HWND and
+# RECT cross into the webview module only (two semver-incompatible
+# versions coexist; no type mixes between them — REVIEW).
+windows062 = { package = "windows", version = "0.62", optional = true, features = [
+    "Win32_Foundation",
+] }
 windows = { version = "0.101", features = [
     "Win32_Foundation",
     "Win32_Graphics_Gdi",
@@ -44,8 +53,16 @@ windows = { version = "0.101", features = [
 # one opt-in feature away.
 [features]
 full-image-formats = ["image/default-formats"]
+# The browser widget, off by default (REVIEW: users who do not
+# need a browser pay neither the Rust nor the system dependency
+# cost): WebView2 on Windows, WebKitGTK 6 on Linux; macOS
+# returns Unsupported and keeps a slot for WKWebView.
+webview = ["dep:webview2-com", "dep:webkit6", "dep:url", "dep:windows062"]
 
 [dependencies]
+# For `WebView::navigate_to_file`'s escaped file: URI (kept off
+# the public API — xui hands out and accepts plain strings).
+url = { version = "2.5", optional = true }
 image = { version = "0.25", default-features = false, features = [
     "png",
     "jpeg",
@@ -79,6 +96,9 @@ jiff = "1"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 gtk4 = { version = "0.11", features = ["v4_10"] }
+# The webview feature's engine (WebKitGTK 6 matches the GTK4
+# stack; wry would drag in GTK3 — REVIEW: no second toolkit).
+webkit6 = { version = "0.6.1", optional = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6.5"
@@ -91,6 +111,12 @@ name = "xui"
 
 [[example]]
 name = "hello"
+
+# The browser example needs the engine dependencies; cargo skips
+# it in the default (feature-less) build.
+[[example]]
+name = "webview"
+required-features = ["webview"]
 
 # The macOS UI test is a custom harness: AppKit requires the main
 # thread, which libtest's worker threads cannot provide.

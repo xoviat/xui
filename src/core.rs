@@ -50,6 +50,10 @@ pub enum Kind {
     Sash,
     External,
     MdiChild,
+    /// The browser widget — only constructed with the `webview`
+    /// feature (the portable module is gated with it).
+    #[cfg_attr(not(feature = "webview"), allow(dead_code))]
+    WebView,
 }
 
 impl Kind {
@@ -101,6 +105,12 @@ pub struct Core {
     /// window's wake (REVIEW: generation-tag id-keyed delivery).
     pub(crate) generation: u32,
     pub(crate) kind: Kind,
+    /// The browser widget's grouped state (REVIEW: grouped
+    /// per-kind state instead of scattered fields). Only with
+    /// the `webview` feature; the events live here so the/// backend publishes through the same portable surface as
+    /// every other widget.
+    #[cfg(feature = "webview")]
+    pub(crate) webview: RefCell<crate::webview::WebViewState>,
     /// Parent link. Weak, so that the tree is owned top-down and the
     /// registry (which holds weak references) cannot form cycles.
     pub(crate) parent: RefCell<Weak<Core>>,
@@ -279,6 +289,8 @@ impl Core {
             id,
             generation: next_generation(),
             kind,
+            #[cfg(feature = "webview")]
+            webview: RefCell::new(crate::webview::WebViewState::new()),
             parent: RefCell::new(Weak::new()),
             children: RefCell::new(Vec::new()),
             layout: RefCell::new(None),
@@ -480,6 +492,8 @@ impl Core {
             id: 0,
             generation: next_generation(),
             kind: Kind::Label,
+            #[cfg(feature = "webview")]
+            webview: RefCell::new(crate::webview::WebViewState::new()),
             parent: RefCell::new(Weak::new()),
             children: RefCell::new(Vec::new()),
             layout: RefCell::new(None),

@@ -715,6 +715,15 @@ fn leaf_layout_flags(core: &Core) -> LayoutFlags {
                     | LayoutFlags::GREEDY_VERT
             }
         }
+        // The browser fills its box like walk's greedy item —
+        // the engine never gets a say in the size (REVIEW: no
+        // unconstrained "ideal" from web content).
+        Kind::WebView => LayoutFlags::SHRINKABLE_HORZ
+            | LayoutFlags::SHRINKABLE_VERT
+            | LayoutFlags::GROWABLE_HORZ
+            | LayoutFlags::GROWABLE_VERT
+            | LayoutFlags::GREEDY_HORZ
+            | LayoutFlags::GREEDY_VERT,
         // walk: ShrinkableHorz | GrowableHorz, plus GreedyHorz while
         // MaxLength exceeds lineEditGreedyLimit (29); the default
         // limit of 32767 is greedy.

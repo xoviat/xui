@@ -147,7 +147,11 @@ impl Api {
                     }
                     if matches!(
                         name.as_str(),
-                        "set_menu" | "msg_box" | "show_file_dialog" | "mdi_create_client"
+                        "set_menu"
+                            | "msg_box"
+                            | "show_file_dialog"
+                            | "mdi_create_client"
+                            | "webview_create"
                     ) {
                         let gated = is_unsupported_only(&item_fn.block);
                         self.gated.insert(format!("{backend}:{name}"), gated);
@@ -244,7 +248,10 @@ impl Api {
             name,
             "Action" | "Menu" | "MenuBar" | "FileDialog" | "msg_box" | "TabPage"
                 | "NotifyIcon" | "ProgressIndicator" | "GradientComposite"
-                | "register_window_class" | "MdiMainWindow" | "MdiChildWindow"
+                | "register_window_class"
+                | "MdiMainWindow"
+                | "MdiChildWindow"
+                | "WebView"
         );
         if !self.widgets.contains(name) && !special {
             return None;
@@ -303,8 +310,12 @@ impl Api {
         // The MDI frame derives from MainWindow and documents
         // are MDI children — the kind-derived columns would say
         // ✓ everywhere, but the API is Unsupported off Windows.
-        if matches!(name, "MdiMainWindow" | "MdiChildWindow") {
-            let entry = "mdi_create_client";
+        if matches!(name, "MdiMainWindow" | "MdiChildWindow" | "WebView") {
+            let entry = if name == "WebView" {
+                "webview_create"
+            } else {
+                "mdi_create_client"
+            };
             return (
                 mark(!self.is_gated("windows", entry)),
                 mark(!self.is_gated("linux", entry)),
@@ -374,6 +385,9 @@ impl Api {
             "ProgressIndicator" => Some("progress_attach"),
             // MDI: the client create is Unsupported off Windows.
             "MdiMainWindow" | "MdiChildWindow" => Some("mdi_create_client"),
+            // The browser: created through the feature-gated
+            // engine entry (Unsupported on macOS).
+            "WebView" => Some("webview_create"),
             _ => None,
         };
         let Some(entry) = entry else {

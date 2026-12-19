@@ -75,7 +75,7 @@ use windows::Win32::UI::Shell::{
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, GetFocus, IsWindowEnabled, SetFocus, VK_RETURN};
 use windows::Win32::UI::WindowsAndMessaging::*;
-use windows::Win32::UI::WindowsAndMessaging::{WM_DRAWITEM, WM_MEASUREITEM};
+use windows::Win32::UI::WindowsAndMessaging::{WM_DRAWITEM, WM_MEASUREITEM, WM_SETFOCUS};
 use windows::core::{BOOL, PCWSTR, PWSTR, w};
 
 use super::{Measure, lookup};
@@ -183,6 +183,33 @@ fn next_id() -> NativeId {
 /// a message to the control's parent, which carries our window
 /// procedure (or the control itself if the parent is not ours,
 /// which the drain tolerates).
+/// The window with this id is gone: close the browser
+/// controller keyed by it (REVIEW: removal paths).
+pub(crate) fn forget_webview(id: NativeId) {
+    #[cfg(feature = "webview")]
+    super::webview_windows::shutdown(id);
+    #[cfg(not(feature = "webview"))]
+    let _ = id;
+}
+
+/// Starts the WebView2 engine for the host window (walk has no
+/// counterpart — IE was created with the control). Feature-gated
+/// with the portable module; the class is registered on demand.
+#[cfg(feature = "webview")]
+pub(crate) fn webview_create(host: NativeId) -> Result<()> {
+    super::webview_windows::start(host)
+}
+
+#[cfg(feature = "webview")]
+pub(crate) fn webview_navigate(id: NativeId, uri: &str) -> Result<()> {
+    super::webview_windows::navigate(id, uri)
+}
+
+#[cfg(feature = "webview")]
+pub(crate) fn webview_load_html(id: NativeId, html: &str) -> Result<()> {
+    super::webview_windows::load_html(id, html)
+}
+
 /// The window with this id is gone: drop this backend's maps
 /// keyed by it (the portable registries go through
 /// `application::forget_window`).
@@ -215,6 +242,7 @@ pub(crate) fn post_wake(id: NativeId, generation: u32) {
     }
 }
 const COMPOSITE_CLASS: PCWSTR = w!("XUI_Composite_Class");
+const WEBVIEW_CLASS: PCWSTR = w!("XUI_WebView_Class");
 const CUSTOM_WIDGET_CLASS: PCWSTR = w!("XUI_CustomWidget_Class");
 
 /// Default top-level window size, in 1/96 inch units.
@@ -296,6 +324,14 @@ fn ensure_window_classes() -> Result<()> {
             ..class
         };
         let _ = RegisterClassW(&custom_widget);
+
+        // The browser host class: the same wnd_proc — bounds and
+        // focus for a WebView are kind-specific in dispatch.
+        let webview = WNDCLASSW {
+            lpszClassName: WEBVIEW_CLASS,
+            ..class
+        };
+        let _ = RegisterClassW(&webview);
     }
 
     let _ = REGISTERED.set(());
@@ -620,6 +656,14 @@ fn dispatch(core: &Rc<Core>, msg: u32, wp: usize, lp: isize) -> Option<isize> {
         }
         core.raise_mouse(which, x, y, button);
     }
+    if msg == WM_SETFOCUS && core.kind == Kind::WebView {
+        // The browser child takes keyboard focus through its
+        // controller (REVIEW: focus needs the native operation).
+        #[cfg(feature = "webview")]
+        super::webview_windows::on_focus(core.id);
+        return Some(0);
+    }
+
     if msg == WM_GETDLGCODE
         && matches!(core.kind, Kind::TextEdit | Kind::LogView | Kind::TreeView)
     {
@@ -728,6 +772,12 @@ fn dispatch_form(core: &Rc<Core>, msg: u32, wp: usize, lp: isize) -> Option<isiz
         // generation tag already stops stale wakes; this frees
         // the memory and this backend's menu-bar entry.
         crate::application::forget_window(core.id);
+        // Close the browser controller with its host so late
+        // callbacks find nothing to touch (REVIEW).
+        #[cfg(feature = "webview")]
+        if core.kind == Kind::WebView {
+            super::webview_windows::shutdown(core.id);
+        }
     }
     match msg {
         // An MDI child died: the portable frame drops it from
@@ -1313,6 +1363,15 @@ pub(crate) fn create_widget(
                 WS_CHILD | WS_VISIBLE,
                 Default::default(),
             ),
+            // The browser host: a child of our own class (the
+            // controller is created inside it once WebView2
+            // initializes). Never reached feature-less —
+            // `WebView::new` fails first.
+            Kind::WebView => (
+                WEBVIEW_CLASS,
+                WS_CHILD | WS_VISIBLE | WS_TABSTOP,
+                Default::default(),
+            ),
         };
 
         let hwnd = if matches!(kind, Kind::MainWindow | Kind::Dialog) {
@@ -1580,6 +1639,10 @@ pub(crate) fn show(id: NativeId, visible: bool) {
     unsafe {
         let _ = ShowWindow(hwnd, if visible { SW_SHOW } else { SW_HIDE });
     }
+    // The controller mirrors visibility (REVIEW: visibility needs
+    // the native operation, not just the host HWND).
+    #[cfg(feature = "webview")]
+    super::webview_windows::set_visible(id, visible);
 }
 
 pub(crate) fn set_enabled(id: NativeId, enabled: bool) {
@@ -3463,6 +3526,10 @@ pub(crate) fn set_bounds(id: NativeId, bounds: Rectangle) {
             SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_NOZORDER,
         );
     }
+    // The controller follows the host's client area (REVIEW:
+    // controller bounds, not merely the host HWND).
+    #[cfg(feature = "webview")]
+    super::webview_windows::sync_bounds(id);
     // A group box's frame is chrome: it always covers the widget.
     if let Some(frame) = FRAMES.with(|frames| frames.borrow().get(&id).copied()) {
         unsafe {
@@ -3580,6 +3647,8 @@ pub(crate) fn set_size_pixels(id: NativeId, size: Size) {
             SWP_NOMOVE | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_NOZORDER,
         );
     }
+    #[cfg(feature = "webview")]
+    super::webview_windows::sync_bounds(id);
 }
 
 pub(crate) fn client_size(id: NativeId) -> Size {
@@ -3910,7 +3979,15 @@ pub(crate) fn run_message_loop() -> Result<i32> {
             }
 
             let active = ACTIVE_FORM.with(|form| form.get());
-            if active != 0 && IsDialogMessageW(HWND(active as _), &msg).as_bool() {
+            // Browser keys (arrows, edit shortcuts, Tab inside the
+            // page) must reach WebView2: while focus sits in a
+            // browser host, skip the dialog-key translation
+            // (REVIEW: keyboard routing vs IsDialogMessage).
+            #[cfg(feature = "webview")]
+            let in_browser = super::webview_windows::focus_is_inside();
+            #[cfg(not(feature = "webview"))]
+            let in_browser = false;
+            if active != 0 && !in_browser && IsDialogMessageW(HWND(active as _), &msg).as_bool() {
                 continue;
             }
 

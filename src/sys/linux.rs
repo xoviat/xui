@@ -155,7 +155,7 @@ struct Native {
     value_changed: Option<glib::SignalHandlerId>,
 }
 
-fn widget(id: NativeId) -> Result<gtk4::Widget> {
+pub(crate) fn widget(id: NativeId) -> Result<gtk4::Widget> {
     WIDGETS.with(|widgets| {
         widgets
             .borrow()
@@ -583,6 +583,13 @@ pub(crate) fn create_widget(
         // no child windows inside a window) — never created
         // here; the arm keeps the match total.
         Kind::MdiChild => (Fixed::new().upcast(), None, None),
+        // The browser: WebKitGTK's view directly in our Fixed
+        // hierarchy (REVIEW: xui keeps controlling allocation).
+        // Never reached feature-less — WebView::new fails first.
+        #[cfg(feature = "webview")]
+        Kind::WebView => (super::webview_linux::new_widget(), None, None),
+        #[cfg(not(feature = "webview"))]
+        Kind::WebView => (Fixed::new().upcast(), None, None),
         Kind::GroupBox => (Fixed::new().upcast(), None, None),
         // GTK has no status bar control (walk's
         // msctls_statusbar32): a plain box whose children the
@@ -749,6 +756,30 @@ pub(crate) fn pump_events() {
 /// id-keyed maps beyond the portable ones (REVIEW: removal
 /// paths), so there is nothing to drop here.
 pub(crate) fn forget_native_window(_id: NativeId) {}
+
+/// The window with this id is gone: drop the browser engine
+/// keyed by it (REVIEW: removal paths).
+pub(crate) fn forget_webview(id: NativeId) {
+    #[cfg(feature = "webview")]
+    super::webview_linux::forget_engine(id);
+    #[cfg(not(feature = "webview"))]
+    let _ = id;
+}
+
+#[cfg(feature = "webview")]
+pub(crate) fn webview_create(host: NativeId) -> Result<()> {
+    super::webview_linux::start(host)
+}
+
+#[cfg(feature = "webview")]
+pub(crate) fn webview_navigate(id: NativeId, uri: &str) -> Result<()> {
+    super::webview_linux::navigate(id, uri)
+}
+
+#[cfg(feature = "webview")]
+pub(crate) fn webview_load_html(id: NativeId, html: &str) -> Result<()> {
+    super::webview_linux::load_html(id, html)
+}
 
 pub(crate) fn post_wake(id: NativeId, generation: u32) {
     let _ = glib::idle_add(move || {

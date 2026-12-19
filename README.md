@@ -29,7 +29,7 @@ Three backends work end to end on CI (Windows, Linux, macOS):
   `RadioButton` (with walk's group
   semantics), `ProgressBar`, `Slider` (horizontal and vertical),
   `ListBox` (string items, selection and activation), `ImageView`
-  (six modes, file images, background color), `StatusBar` (items,
+  (six modes, decoded images, background color), `StatusBar` (items,
   tooltips, clicks), `TabWidget`/`TabPage` (pages, switching),
   `ToolBar` (buttons sharing the menu's actions, horizontal and
   vertical), file drops on the main window (`on_drop_files`),
@@ -85,6 +85,24 @@ Three backends work end to end on CI (Windows, Linux, macOS):
   Win32 uses `MessageBoxW` and the common dialogs; GTK spins the
   main context around `AlertDialog`/`FileDialog`; both are gated
   on macOS.
+- **WebView** (`xui::WebView`, behind the `webview` feature —
+  off by default so non-browser users pay neither the Rust nor
+  the system dependency): navigate, navigate to a local `file:`
+  URI (properly escaped, for local PDFs and pages), or load
+  HTML; a lifecycle phase (`Initializing`/`Ready`/`Failed`)
+  with queued requests before readiness, plus
+  completion/failure events that carry the engine's `uri()` and
+  `title()`. Windows hosts WebView2 (asynchronous — the
+  WebView2 Runtime must already be installed; the library never
+  installs it), Linux hosts WebKitGTK 6 (an extra system
+  package beyond GTK4; PDF display depends on the
+  distribution's WebKit build shipping PDF.js), and macOS
+  reports `Unsupported` with a WKWebView slot reserved. The
+  profile directory defaults under the user's data directory,
+  never beside the executable; `examples/webview.rs` is the
+  ported example (Go button instead of Enter — xui has no key
+  events yet — and no `Bind`, so the address bar follows the
+  navigation events).
 - **Accelerator text**: `&` marks a mnemonic (and `&&` a literal
   `&`) everywhere — Windows renders that natively, GTK stores
   mnemonics as `_` in labels, buttons, check boxes and menus
@@ -138,6 +156,7 @@ alignment) and stretch factors.
 | `ProgressIndicator` | completed, overlay_icon, state, total | — | handle | ✓ | ✓ | ✓ |
 | `msg_box` | — | — | msg_box | ✓ | ✓ | gated (`msg_box`) |
 | `FileDialog` | file_path, filter, filter_index, initial_dir_path, title | — | file_paths, show_browse_folder, show_open, show_open_multiple, show_save | ✓ | ✓ | gated (`show_file_dialog`) |
+| `WebView` | — | navigation_completed, navigation_failed | load_html, navigate, navigate_to_file, navigation_error, phase, title, uri | ✓ | ✓ | gated (`webview_create`) |
 | `Action` | checkable, checked, enabled, text, visible | triggered | — | ✓ | ✓ | gated (`set_menu`) |
 | `Menu` | — | — | action, separator, submenu | ✓ | ✓ | gated (`set_menu`) |
 | `MenuBar` | — | — | menu | ✓ | ✓ | gated (`set_menu`) |
