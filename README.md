@@ -103,6 +103,14 @@ Three backends work end to end on CI (Windows, Linux, macOS):
   ported example (Go button instead of Enter — xui has no key
   events yet — and no `Bind`, so the address bar follows the
   navigation events).
+- **Windows-native extension** (`xui::platform::windows`): a
+  borrowed, non-zero HWND accessor for widgets — `NonZeroIsize`,
+  so no `windows-rs` type or generation crosses into xui's API.
+  This is the deliberate escape route for advanced Win32
+  integration that native-windows-gui users want; a scoped
+  raw-message/subclass hook is the designed next step (kept out
+  of the portable `Widget` trait), and NWG-style style flags
+  stay behind this module, never in the common API.
 - **`raw-window-handle` interop** (the `raw-window-handle`
   feature): `HasWindowHandle`/`HasDisplayHandle` for top-level
   windows — the real HWND on Windows for `wgpu`-style
