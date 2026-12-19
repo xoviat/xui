@@ -302,6 +302,21 @@ pub(crate) fn create_widget(
 
             Native::Window { window, delegate }
         }
+        // The class name is a Windows concept — a plain view
+        // (documented), the same widget API everywhere.
+        Kind::External => {
+            let view = NSView::initWithFrame(
+                NSView::alloc(mtm),
+                NSRect {
+                    origin: NSPoint { x: 0.0, y: 0.0 },
+                    size: NSSize {
+                        width: 0.0,
+                        height: 0.0,
+                    },
+                },
+            );
+            Native::View(view)
+        }
         Kind::Composite => {
             let view = NSView::initWithFrame(
                 NSView::alloc(mtm),
@@ -1079,6 +1094,17 @@ pub(crate) fn tree_set_expanded(
 // exist so the portable API completes the seam (the table_* and
 // list_* stubs above behave the same way).
 // ---------------------------------------------------------------------------
+
+/// Window classes are a Windows concept — no-op here.
+pub(crate) fn register_window_class(_name: &str) -> Result<()> {
+    Ok(())
+}
+
+/// Creates with the given class — ignored on macOS (a plain
+/// view, see `Kind::External`).
+pub(crate) fn create_with_class(kind: Kind, parent: NativeId, _class: &str) -> Result<NativeId> {
+    create_widget(kind, Some(parent), "", Orientation::Horizontal)
+}
 
 pub(crate) fn measure_text(_core: &Core, _text: &str, _max_width: i32, _word_break: bool) -> Size {
     Size::default()

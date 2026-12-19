@@ -573,6 +573,10 @@ pub(crate) fn create_widget(
             fixed.add_controller(click);
             (fixed.upcast(), None, None)
         }
+        // An external widget: the class name is a Windows
+        // concept — GTK makes a plain container (documented),
+        // the same widget API everywhere.
+        Kind::External => (Fixed::new().upcast(), None, None),
         Kind::GroupBox => (Fixed::new().upcast(), None, None),
         // GTK has no status bar control (walk's
         // msctls_statusbar32): a plain box whose children the
@@ -2655,7 +2659,7 @@ pub(crate) fn measure(core: &Core) -> Measure {
     // TableView.
     if matches!(
         core.kind,
-        Kind::CustomWidget | Kind::LogView | Kind::TableView | Kind::TreeView | Kind::Splitter | Kind::Sash
+        Kind::CustomWidget | Kind::LogView | Kind::TableView | Kind::TreeView | Kind::Splitter | Kind::Sash | Kind::External
     ) {
         if let Ok(widget) = widget(core.id) {
             widget.set_size_request(-1, -1);
@@ -3336,6 +3340,18 @@ pub(crate) fn tree_set_expanded(
 // into row size requests; the owner-draw canvas is Windows-only
 // in v1 (GTK keeps native row rendering — documented).
 // ---------------------------------------------------------------------------
+
+/// Window classes are a Windows concept — registering is a
+/// no-op here (the widget API is the same everywhere).
+pub(crate) fn register_window_class(_name: &str) -> Result<()> {
+    Ok(())
+}
+
+/// Creates with the given class — ignored on GTK (the widget
+/// becomes a plain container, see `Kind::External`).
+pub(crate) fn create_with_class(kind: Kind, parent: NativeId, _class: &str) -> Result<NativeId> {
+    create_widget(kind, Some(parent), "", Orientation::Horizontal)
+}
 
 pub(crate) fn measure_text(core: &Core, text: &str, max_width: i32, word_break: bool) -> Size {
     let label = gtk4::Label::new(Some(text));

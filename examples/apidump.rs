@@ -244,6 +244,7 @@ impl Api {
             name,
             "Action" | "Menu" | "MenuBar" | "FileDialog" | "msg_box" | "TabPage"
                 | "NotifyIcon" | "ProgressIndicator" | "GradientComposite"
+                | "register_window_class"
         );
         if !self.widgets.contains(name) && !special {
             return None;
@@ -308,6 +309,9 @@ impl Api {
                 // Composite subclasses: same native kind, their
                 // own portable type.
                 "TabPage" | "GradientComposite" => "Kind::Composite".to_string(),
+                // ExternalWidget creates with the user's class
+                // under Kind::External.
+                "ExternalWidget" => "Kind::External".to_string(),
                 // HSpacer/VSpacer are one widget (walk's two
                 // constructors) distinguished by orientation.
                 "HSpacer" | "VSpacer" => "Kind::Spacer".to_string(),

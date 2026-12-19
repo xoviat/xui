@@ -114,8 +114,8 @@ pub use splitter::Splitter;
 pub use tableview::{TableModel, TableView, TableViewColumn};
 pub use treeview::{downcast, TreeItem, TreeModel, TreeView, TreeViewWeak};
 pub use widgets::{
-    BalloonKind, CheckBox, Composite, CustomWidget, Dialog, GradientComposite, GroupBox, HSpacer,
-    ItemStyler, ListItemStyle, TextMeasurer,
+    register_window_class, BalloonKind, CheckBox, Composite, CustomWidget, Dialog,
+    ExternalWidget, GradientComposite, GroupBox, HSpacer, ItemStyler, ListItemStyle, TextMeasurer,
     ImageView, ImageViewMode, Label, LineEdit, LinkLabel, LinkLabelLink, ListBox, LogOutput,
     LogView, MainWindow, MouseButton, NotifyIcon, NotifyIconWeak, NumberEdit, ProgressBar,
     PushButton, RadioButton, Slider, StatusBar, StatusBarItem, StatusBarItems, TabPage, TabWidget,
