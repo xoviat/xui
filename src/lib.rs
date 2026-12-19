@@ -117,7 +117,8 @@ pub use widgets::{
     register_window_class, BalloonKind, CheckBox, Composite, CustomWidget, Dialog,
     ExternalWidget, GradientComposite, GroupBox, HSpacer, ItemStyler, ListItemStyle, TextMeasurer,
     ImageView, ImageViewMode, Label, LineEdit, LinkLabel, LinkLabelLink, ListBox, LogOutput,
-    LogView, MainWindow, MouseButton, NotifyIcon, NotifyIconWeak, NumberEdit, ProgressBar,
+    LogView, MainWindow, MdiChildWindow, MdiMainWindow, MouseButton, NotifyIcon, NotifyIconWeak,
+    NumberEdit, ProgressBar,
     PushButton, RadioButton, Slider, StatusBar, StatusBarItem, StatusBarItems, TabPage, TabWidget,
     TextEdit, ToolBar, VSpacer,
 };

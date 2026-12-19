@@ -290,7 +290,10 @@ impl Default for ItemInfo {
 pub(crate) fn request_layout(core: &Rc<Core>) {
     let mut current = core.clone();
     loop {
-        if matches!(current.kind, Kind::MainWindow | Kind::Dialog | Kind::Splitter) {
+        if matches!(
+            current.kind,
+            Kind::MainWindow | Kind::Dialog | Kind::Splitter | Kind::MdiChild
+        ) {
             if current.visible.get() {
                 start_layout(&current);
             }
@@ -318,7 +321,7 @@ pub(crate) fn request_layout(core: &Rc<Core>) {
 pub(crate) fn start_layout(form: &Rc<Core>) {
     debug_assert!(matches!(
         form.kind,
-        Kind::MainWindow | Kind::Dialog | Kind::Splitter
+        Kind::MainWindow | Kind::Dialog | Kind::Splitter | Kind::MdiChild
     ));
     if form.in_layout.replace(true) {
         // A nested resize message arrived while growing the window;
@@ -762,7 +765,8 @@ fn leaf_layout_flags(core: &Core) -> LayoutFlags {
         | Kind::Dialog
         | Kind::Splitter
         | Kind::Sash
-        | Kind::External => LayoutFlags::NONE,
+        | Kind::External
+        | Kind::MdiChild => LayoutFlags::NONE,
         // walk's linkLabelLayoutItem: flags zero.
         Kind::LinkLabel => LayoutFlags::NONE,
         // walk's numberEditLayoutItem: flags zero (its sizes come

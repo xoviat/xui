@@ -577,6 +577,10 @@ pub(crate) fn create_widget(
         // concept — GTK makes a plain container (documented),
         // the same widget API everywhere.
         Kind::External => (Fixed::new().upcast(), None, None),
+        // MDI is Windows-only (the multiplatform note: GTK has
+        // no child windows inside a window) — never created
+        // here; the arm keeps the match total.
+        Kind::MdiChild => (Fixed::new().upcast(), None, None),
         Kind::GroupBox => (Fixed::new().upcast(), None, None),
         // GTK has no status bar control (walk's
         // msctls_statusbar32): a plain box whose children the
@@ -3345,6 +3349,70 @@ pub(crate) fn tree_set_expanded(
 /// no-op here (the widget API is the same everywhere).
 pub(crate) fn register_window_class(_name: &str) -> Result<()> {
     Ok(())
+}
+
+// MDI (walk's mdi.go) is Windows-only: GTK has no child
+// windows inside a window (walk's multiplatform note) — the
+// whole seam reports Unsupported, so MdiMainWindow::new fails
+// cleanly on this platform.
+
+pub(crate) fn mdi_supported() -> bool {
+    false
+}
+
+pub(crate) fn mdi_create_client(_frame: NativeId) -> Result<NativeId> {
+    Err(Error::Unsupported("MdiMainWindow"))
+}
+
+pub(crate) fn mdi_set_window_menu(
+    _frame: NativeId,
+    _client: NativeId,
+    _nodes: &[crate::menu::MenuNode],
+) -> Result<()> {
+    Err(Error::Unsupported("mdi_set_window_menu"))
+}
+
+pub(crate) fn mdi_arrange(_client: NativeId, _command: u8) -> Result<()> {
+    Err(Error::Unsupported("mdi_arrange"))
+}
+
+pub(crate) fn mdi_create_child(_frame: NativeId, _title: &str) -> Result<NativeId> {
+    Err(Error::Unsupported("mdi_create_child"))
+}
+
+pub(crate) fn mdi_child_added(_frame: NativeId, _child: NativeId) {}
+
+pub(crate) fn mdi_set_child_title(
+    _frame: NativeId,
+    _client: NativeId,
+    _child: NativeId,
+    _title: &str,
+) -> Result<()> {
+    Err(Error::Unsupported("mdi_set_child_title"))
+}
+
+pub(crate) fn mdi_destroy_child(_client: NativeId, _child: NativeId) {}
+
+pub(crate) fn mdi_activate_child(_client: NativeId, _child: NativeId) {}
+
+pub(crate) fn mdi_active_child(_client: NativeId) -> NativeId {
+    0
+}
+
+pub(crate) fn mdi_activate_sibling(_client: NativeId, _previous: bool) {}
+
+pub(crate) fn mdi_maximize(_client: NativeId, _child: NativeId) {}
+
+pub(crate) fn mdi_restore(_client: NativeId, _child: NativeId) {}
+
+pub(crate) fn mdi_minimize(_child: NativeId) {}
+
+pub(crate) fn mdi_is_maximized(_child: NativeId) -> bool {
+    false
+}
+
+pub(crate) fn mdi_is_minimized(_child: NativeId) -> bool {
+    false
 }
 
 /// Creates with the given class — ignored on GTK (the widget
