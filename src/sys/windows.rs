@@ -479,9 +479,15 @@ fn dispatch(core: &Rc<Core>, msg: u32, wp: usize, lp: isize) -> Option<isize> {
         return Some((COLOR_WINDOW.0 + 1) as isize);
     }
 
-    if matches!(core.kind, Kind::CustomWidget | Kind::ImageView) {
-        // The self-drawn widget's messages (walk's CustomWidget
-        // WndProc; an ImageView is a CustomWidget subclass there).
+    // The self-drawn widgets' messages (walk's CustomWidget
+    // WndProc; an ImageView is a CustomWidget subclass there) —
+    // and any widget that carries a background, which is painted
+    // through the same path (walk fills SetBackground before the
+    // callback runs).
+    let self_drawn = matches!(core.kind, Kind::CustomWidget | Kind::ImageView);
+    let has_background =
+        BACKGROUNDS.with(|backgrounds| backgrounds.borrow().contains_key(&core.id));
+    if self_drawn || has_background {
         match msg {
             WM_PAINT => {
                 paint_custom_widget(core, wp);
@@ -489,8 +495,13 @@ fn dispatch(core: &Rc<Core>, msg: u32, wp: usize, lp: isize) -> Option<isize> {
             }
             WM_ERASEBKGND => {
                 // walk: anything but PaintNormal skips the system's
-                // erase — the callback owns the background.
-                return if core.paint_mode.get() == PaintMode::Normal {
+                // erase — the callback owns the background — and a
+                // set background is painted by us too (in
+                // WM_PAINT), so never let the system erase over
+                // it.
+                let has_background = BACKGROUNDS
+                    .with(|backgrounds| backgrounds.borrow().contains_key(&core.id));
+                return if core.paint_mode.get() == PaintMode::Normal && !has_background {
                     None
                 } else {
                     Some(1)
@@ -1346,6 +1357,16 @@ fn paint_custom_widget(core: &Rc<Core>, wp: usize) {
             client.bottom - client.top,
         );
 
+        // The background (walk fills it before the callback runs)
+        // — stretched from the canonical raster.
+        let background = BACKGROUNDS.with(|backgrounds| {
+            backgrounds.borrow().get(&core.id).cloned()
+        });
+        if let Some(background) = &background {
+            canvas_draw_image(hdc.0 as isize, background, bounds);
+        }
+
+
         if core.paint_mode.get() == PaintMode::Buffered {
             buffered_paint(core, hdc, bounds);
         } else {
@@ -1442,6 +1463,27 @@ fn gdiplus_startup() {
             ..GdiplusStartupInput::default()
         };
         let _ = GdiplusStartup(&mut token, &input, std::ptr::null_mut());
+    });
+}
+
+thread_local! {
+    /// The rendered background per widget (walk's background
+    /// brush, kept as the canonical raster to stretch at paint).
+    static BACKGROUNDS: RefCell<HashMap<NativeId, image::RgbaImage>> =
+        RefCell::new(HashMap::new());
+}
+
+pub(crate) fn set_background_image(id: NativeId, image: Option<&image::RgbaImage>) {
+    BACKGROUNDS.with(|backgrounds| {
+        let mut backgrounds = backgrounds.borrow_mut();
+        match image {
+            Some(image) => {
+                backgrounds.insert(id, image.clone());
+            }
+            None => {
+                backgrounds.remove(&id);
+            }
+        }
     });
 }
 

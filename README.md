@@ -146,6 +146,7 @@ alignment) and stretch factors.
 | `Composite` | — | — | child, children, layout | ✓ | ✓ | ✓ |
 | `CustomWidget` | invalidates_on_resize, paint_mode | — | invalidate | ✓ | ✓ | gated |
 | `Dialog` | cancel_button, center_in_owner, client_size, default_button, title | — | accept, cancel, close, new_without_owner, result, run, show | ✓ | ✓ | ✓ |
+| `GradientComposite` | color1, color2, vertical | — | on_color1_changed, on_color2_changed, on_vertical_changed | ✓ | ✓ | ✓ |
 | `GroupBox` | title | — | child, children, layout | ✓ | ✓ | gated |
 | `HSpacer` | — | — | — | ✓ | ✓ | gated |
 | `ImageView` | background, image, margin, mode | image_changed, margin_changed | clear_image, image_path, invalidate | ✓ | ✓ | gated |
@@ -220,6 +221,8 @@ platform yet (walk's per-platform porting order).
 | `tests/dialog_modal_windows.rs` | ✓ | — | — | the modal round trip: run blocks with the owner disabled, the default button's real BM_CLICK accepts (Dialog::OK), a fabricated IDCANCEL presses the cancel button (Dialog::CANCEL), and the owner is re-enabled and keeps its loop |
 | `tests/dialog_linux.rs` | — | ✓ | — | the result protocol (accept/cancel/close, the descendant rule) and the nested-loop wait: run blocks until a scheduled accept destroys the dialog, then reports the result — one test function, because gtk4-rs pins GTK to the first test thread |
 | `tests/progressindicator.rs` | ✓ | ✓ | — | the state machine (walk's PIState/total/completed) and the `ProgressHandle` sharing state with a worker thread's write; skips with a note where the taskbar object cannot be created (environmental) |
+| `tests/gradientcomposite.rs` | ✓ | ✓ | — | the three properties with deduped change events, the gradient background appearing on a color change, and the solid/clear round-trip through `Widget::set_background` |
+| `tests/gradientcomposite_windows.rs` | ✓ | — | — | the backgrounds reach the pixels: a solid red fill and a white-to-blue gradient read back through PrintWindow (tolerance-matched — the GDI+ + capture round trip is off by a few points per channel) |
 
 - **`settings`** is a trait-based persistence layer (`SettingsStore`):
   install one with `settings::set_settings` (walk's `App().SetSettings`),
@@ -287,6 +290,27 @@ platform yet (walk's per-platform porting order).
   is a real release; from a worker thread the backend's
   thread-local lookup misses by design, never crossing
   apartments.
+
+- **Backgrounds and `GradientBrush`** (walk's `brush.go`
+  gradient types + the `Background` property): any widget takes
+  `set_background(Some(Background::Solid(..) | Background::Gradient(..)))`.
+  A brush is a triangle mesh over colored vertexes
+  (`GradientBrush::new`) or a two-color linear gradient built as
+  a strip (`GradientBrush::horizontal`/`vertical`); coordinates
+  are normalized unless they exceed 1 (walk's absolute rule).
+  The mesh is rasterized portably with barycentric
+  interpolation at a canonical size and the backend stretches
+  it — Windows paints it in the widget's `WM_PAINT` (the
+  self-drawn path, extended to any widget that carries a
+  background) and suppresses the system erase; Linux ships it
+  to GTK as a per-widget CSS `background-image` data URI;
+  macOS has no widget background API (documented no-op — walk's
+  gradient code is `//go:build windows` too).
+  **`GradientComposite`** (walk's widget of the same name) wraps
+  a composite with `vertical`/`color1`/`color2` and their change
+  events, rebuilding the gradient on every change — the
+  gradientcomposite example drives it by hand where walk uses
+  `Bind` expressions.
 
 The cross-backend scenario (one nested tree, the same visibility,
 enablement and event checks) lives in `tests/support/scenario.rs`

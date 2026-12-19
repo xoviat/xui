@@ -77,6 +77,7 @@ mod gridlayout;
 mod icon;
 mod layout;
 mod menu;
+pub mod brush;
 pub mod progressindicator;
 pub mod settings;
 mod sys;
@@ -86,6 +87,7 @@ mod widgets;
 pub use accessibility::{AccLiveSetting, AccRole, AccState};
 pub use application::Application;
 pub use bitmap::Bitmap;
+pub use brush::{Background, GradientBrush, GradientStop, GradientTriangle, GradientVertex};
 pub use canvas::{Canvas, Font, LineDash, PaintFunc, PaintMode};
 pub use color::Color;
 pub use core::{Container, RadioButtonGroup, Widget};
@@ -106,9 +108,9 @@ pub use dialog::{
 pub use menu::{Action, Menu, MenuBar, MenuNode};
 pub use tableview::{TableModel, TableView, TableViewColumn};
 pub use widgets::{
-    BalloonKind, CheckBox, Composite, CustomWidget, Dialog, GroupBox, HSpacer, ImageView,
-    ImageViewMode, Label, LineEdit, LinkLabel, LinkLabelLink, ListBox, LogOutput, LogView,
-    MainWindow, MouseButton, NotifyIcon, NotifyIconWeak, NumberEdit, ProgressBar, PushButton,
-    RadioButton, Slider, StatusBar, StatusBarItem, StatusBarItems, TabPage, TabWidget, TextEdit,
-    ToolBar, VSpacer,
+    BalloonKind, CheckBox, Composite, CustomWidget, Dialog, GradientComposite, GroupBox, HSpacer,
+    ImageView, ImageViewMode, Label, LineEdit, LinkLabel, LinkLabelLink, ListBox, LogOutput,
+    LogView, MainWindow, MouseButton, NotifyIcon, NotifyIconWeak, NumberEdit, ProgressBar,
+    PushButton, RadioButton, Slider, StatusBar, StatusBarItem, StatusBarItems, TabPage, TabWidget,
+    TextEdit, ToolBar, VSpacer,
 };

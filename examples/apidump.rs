@@ -238,7 +238,7 @@ impl Api {
         let special = matches!(
             name,
             "Action" | "Menu" | "MenuBar" | "FileDialog" | "msg_box" | "TabPage"
-                | "NotifyIcon" | "ProgressIndicator"
+                | "NotifyIcon" | "ProgressIndicator" | "GradientComposite"
         );
         if !self.widgets.contains(name) && !special {
             return None;
@@ -300,7 +300,9 @@ impl Api {
             // the composite's.
             let kind = match name {
                 // A TabPage is a Composite with a title...
-                "TabPage" => "Kind::Composite".to_string(),
+                // Composite subclasses: same native kind, their
+                // own portable type.
+                "TabPage" | "GradientComposite" => "Kind::Composite".to_string(),
                 // HSpacer/VSpacer are one widget (walk's two
                 // constructors) distinguished by orientation.
                 "HSpacer" | "VSpacer" => "Kind::Spacer".to_string(),

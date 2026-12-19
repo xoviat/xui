@@ -1007,3 +1007,10 @@ pub(crate) fn progress_set_overlay(
 ) -> Result<()> {
     Ok(())
 }
+
+// ---------------------------------------------------------------------------
+// Backgrounds: AppKit has no widget background paint for this —
+// documented no-op (walk's gradient code is Windows-only too).
+// ---------------------------------------------------------------------------
+
+pub(crate) fn set_background_image(_id: NativeId, _image: Option<&image::RgbaImage>) {}

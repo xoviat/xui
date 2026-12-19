@@ -101,6 +101,11 @@ thread_local! {
     /// Escape handler reads it when the key arrives).
     static DIALOG_CANCEL: RefCell<HashMap<NativeId, NativeId>> = RefCell::new(HashMap::new());
 
+    /// The background CSS provider per widget — kept alive with
+    /// the widget until the background is cleared or replaced.
+    static BACKEND_CSS: RefCell<HashMap<NativeId, gtk4::CssProvider>> =
+        RefCell::new(HashMap::new());
+
     /// The exit code for the message loop, plus whether an exit was
     /// requested — also before the loop started, like a queued
     /// `WM_QUIT` on Windows.
@@ -2868,6 +2873,85 @@ pub(crate) fn progress_set_overlay(
     _description: &str,
 ) -> Result<()> {
     Ok(())
+}
+
+
+// ---------------------------------------------------------------------------
+// Backgrounds (walk's SetBackground): a per-widget CSS provider
+// with the canonical raster as a stretched background-image —
+// GTK4 has no programmatic background paint outside CSS.
+// ---------------------------------------------------------------------------
+
+pub(crate) fn set_background_image(id: NativeId, image: Option<&image::RgbaImage>) {
+    use gtk4::prelude::*;
+    use gtk4::CssProvider;
+
+    let Ok(widget) = widget(id) else {
+        return;
+    };
+    // One provider per widget, keyed by a unique class so the
+    // selector matches only this widget; the old provider (if
+    // any) is detached from the display first.
+    let class_name = format!("xui-bg-{id}");
+    widget.remove_css_class(&class_name);
+    if let Some(old) = BACKEND_CSS.with(|css| css.borrow_mut().remove(&id)) {
+        gtk4::style_context_remove_provider_for_display(&widget.display(), &old);
+    }
+    let Some(image) = image else {
+        return;
+    };
+    let mut png = Vec::new();
+    let encoder = image::codecs::png::PngEncoder::new(&mut png);
+    if image.write_with_encoder(encoder).is_err() {
+        return;
+    }
+    let encoded = base64(&png);
+    let css = format!(
+        ".{class_name} {{
+            background-image: url(data:image/png;base64,{encoded});
+            background-size: 100% 100%;
+            background-repeat: no-repeat;
+        }}"
+    );
+    let provider = CssProvider::new();
+    provider.load_from_data(&css);
+    widget.add_css_class(&class_name);
+    gtk4::style_context_add_provider_for_display(
+        &widget.display(),
+        &provider,
+        gtk4::STYLE_PROVIDER_PRIORITY_APPLICATION,
+    );
+    // Keep the provider alive with the widget's data.
+    BACKEND_CSS.with(|css| css.borrow_mut().insert(id, provider));
+}
+
+/// Minimal base64 for the CSS data URI (the only user of base64
+/// in the crate — the `image` crate encodes the PNG itself).
+fn base64(bytes: &[u8]) -> String {
+    const ALPHABET: &[u8; 64] =
+        b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let b = [
+            chunk[0],
+            *chunk.get(1).unwrap_or(&0),
+            *chunk.get(2).unwrap_or(&0),
+        ];
+        let n = ((b[0] as u32) << 16) | ((b[1] as u32) << 8) | b[2] as u32;
+        out.push(ALPHABET[(n >> 18) as usize & 63] as char);
+        out.push(ALPHABET[(n >> 12) as usize & 63] as char);
+        out.push(if chunk.len() > 1 {
+            ALPHABET[(n >> 6) as usize & 63] as char
+        } else {
+            '='
+        });
+        out.push(if chunk.len() > 2 {
+            ALPHABET[n as usize & 63] as char
+        } else {
+            '='
+        });
+    }
+    out
 }
 
 #[cfg(test)]
