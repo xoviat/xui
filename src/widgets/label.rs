@@ -49,6 +49,8 @@ impl Label {
     }
 }
 
+impl crate::core::sealed::Sealed for Label {}
+
 impl Widget for Label {
     fn core(&self) -> &Rc<Core> {
         &self.0

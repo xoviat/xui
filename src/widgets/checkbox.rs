@@ -75,6 +75,8 @@ impl CheckBox {
     }
 }
 
+impl crate::core::sealed::Sealed for CheckBox {}
+
 impl Widget for CheckBox {
     fn core(&self) -> &Rc<Core> {
         &self.0

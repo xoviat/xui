@@ -67,6 +67,8 @@ impl CustomWidget {
     }
 }
 
+impl crate::core::sealed::Sealed for CustomWidget {}
+
 impl Widget for CustomWidget {
     fn core(&self) -> &Rc<Core> {
         &self.0

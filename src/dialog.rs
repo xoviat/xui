@@ -66,7 +66,10 @@ pub enum FileDialogKind {
 
 /// The plain-data description of a file dialog that crosses the
 /// sys seam (no toolkit types).
-pub struct FileDialogSpec<'a> {
+// Written on every platform; read where the dialogs exist
+// (macOS gates `show_file_dialog`).
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+pub(crate) struct FileDialogSpec<'a> {
     pub title: &'a str,
     pub file_path: &'a std::path::Path,
     pub initial_dir_path: &'a std::path::Path,

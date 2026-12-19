@@ -212,6 +212,8 @@ impl TreeView {
     }
 }
 
+impl crate::core::sealed::Sealed for TreeView {}
+
 impl Widget for TreeView {
     fn core(&self) -> &Rc<Core> {
         &self.core

@@ -66,6 +66,8 @@ impl LogView {
     }
 }
 
+impl crate::core::sealed::Sealed for LogView {}
+
 impl Widget for LogView {
     fn core(&self) -> &Rc<Core> {
         &self.0

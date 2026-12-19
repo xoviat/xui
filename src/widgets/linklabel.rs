@@ -111,6 +111,8 @@ impl LinkLabel {
     }
 }
 
+impl crate::core::sealed::Sealed for LinkLabel {}
+
 impl Widget for LinkLabel {
     fn core(&self) -> &Rc<Core> {
         &self.0

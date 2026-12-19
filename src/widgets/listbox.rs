@@ -260,6 +260,8 @@ impl ListBox {
     }
 }
 
+impl crate::core::sealed::Sealed for ListBox {}
+
 impl Widget for ListBox {
     fn core(&self) -> &Rc<Core> {
         &self.0

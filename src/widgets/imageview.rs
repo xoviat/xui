@@ -222,6 +222,8 @@ impl ImageView {
     }
 }
 
+impl crate::core::sealed::Sealed for ImageView {}
+
 impl Widget for ImageView {
     fn core(&self) -> &Rc<Core> {
         &self.0

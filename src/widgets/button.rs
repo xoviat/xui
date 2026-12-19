@@ -51,6 +51,8 @@ impl PushButton {
     }
 }
 
+impl crate::core::sealed::Sealed for PushButton {}
+
 impl Widget for PushButton {
     fn core(&self) -> &Rc<Core> {
         &self.0

@@ -160,6 +160,8 @@ impl Splitter {
     }
 }
 
+impl crate::core::sealed::Sealed for Splitter {}
+
 impl Widget for Splitter {
     fn core(&self) -> &Rc<Core> {
         &self.core

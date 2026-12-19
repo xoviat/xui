@@ -91,6 +91,15 @@ pub(crate) struct Geometry {
     pub window_frame: Rectangle,
 }
 
+/// Sealing for the public traits: `Widget` and `Container` are
+/// implemented by xui's widgets only. Downstream code *uses*
+/// the traits (calling them on handles); it cannot implement
+/// them, so the object model can evolve without a semver break
+/// (REVIEW: a small, implementation-free public trait surface).
+pub(crate) mod sealed {
+    pub trait Sealed {}
+}
+
 /// State shared by all widgets. See the module docs.
 ///
 /// The struct is public only so that it can appear in the [`Widget`]
@@ -691,8 +700,12 @@ impl RadioButtonGroup {
 }
 
 /// Common behavior of all widgets, port of walk's `Widget` interface.
-pub trait Widget {
+pub trait Widget: sealed::Sealed {
     /// The shared state behind this handle.
+    ///
+    /// An implementation detail: `Core` is not part of the
+    /// promised API (REVIEW: hide implementation transport).
+    #[doc(hidden)]
     fn core(&self) -> &Rc<Core>;
 
     /// Shows or hides the widget. Hidden widgets take no space in
@@ -953,6 +966,11 @@ pub trait Widget {
 pub trait Container: Widget {
     /// Adds a child widget. Called by widget constructors after the
     /// native child window has been created.
+    ///
+    /// An implementation operation, not application API
+    /// (REVIEW): the constructors and the declarative builder
+    /// are the intended callers.
+    #[doc(hidden)]
     fn add_child(&self, child: &Rc<Core>) -> Result<()> {
         let core = self.core();
         *child.parent.borrow_mut() = Rc::downgrade(core);
@@ -1009,6 +1027,10 @@ pub trait Container: Widget {
     }
 
     /// Returns the child widgets, in creation order.
+    ///
+    /// An implementation detail returning `Rc<Core>` (REVIEW:
+    /// hide the Core-returning enumeration).
+    #[doc(hidden)]
     fn children(&self) -> Vec<Rc<Core>> {
         self.core().children.borrow().clone()
     }

@@ -28,6 +28,8 @@ impl HSpacer {
     }
 }
 
+impl crate::core::sealed::Sealed for HSpacer {}
+
 impl Widget for HSpacer {
     fn core(&self) -> &Rc<Core> {
         &self.0
@@ -47,6 +49,8 @@ impl VSpacer {
         Ok(VSpacer(core))
     }
 }
+
+impl crate::core::sealed::Sealed for VSpacer {}
 
 impl Widget for VSpacer {
     fn core(&self) -> &Rc<Core> {

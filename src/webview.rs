@@ -167,6 +167,8 @@ impl WebView {
     }
 }
 
+impl crate::core::sealed::Sealed for WebView {}
+
 impl Widget for WebView {
     fn core(&self) -> &Rc<Core> {
         &self.0

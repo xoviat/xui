@@ -219,13 +219,20 @@ impl Default for Action {
 
 /// The portable menu command a backend builds from — plain data,
 /// so no toolkit type crosses the sys seam.
-pub enum MenuNode {
+// Read by the Win32 and GTK menu builders; macOS gates
+// `set_menu`, so nothing reads the nodes there.
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+pub(crate) enum MenuNode {
     /// A menu item bound to an action.
     Item {
         id: NativeId,
         text: String,
         enabled: bool,
         checked: bool,
+        /// Read by the GTK backend (it builds toggle menu items
+        /// natively); Win32 shows the checked state and lets the
+        /// portable action do the toggling.
+        #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
         checkable: bool,
         visible: bool,
     },
