@@ -1117,6 +1117,10 @@ pub(crate) fn register_window_class(_name: &str) -> Result<()> {
 
 // MDI is Windows-only (see the Linux stubs' note).
 
+pub(crate) fn mdi_supported() -> bool {
+    false
+}
+
 pub(crate) fn mdi_create_client(_frame: NativeId) -> Result<NativeId> {
     Err(Error::Unsupported("MdiMainWindow"))
 }

@@ -4960,6 +4960,11 @@ thread_local! {
     static MDI_CHILDREN: RefCell<HashMap<NativeId, NativeId>> = RefCell::new(HashMap::new());
 }
 
+/// MDI exists here.
+pub(crate) fn mdi_supported() -> bool {
+    true
+}
+
 /// Creates the system MDICLIENT inside the frame (walk's
 /// `NewMdiMainWindowWithCfg`): `CLIENTCREATESTRUCT` with walk's
 /// first-child id, the styles walk uses (MDIS_ALLCHILDSTYLES so

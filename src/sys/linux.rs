@@ -3356,6 +3356,10 @@ pub(crate) fn register_window_class(_name: &str) -> Result<()> {
 // whole seam reports Unsupported, so MdiMainWindow::new fails
 // cleanly on this platform.
 
+pub(crate) fn mdi_supported() -> bool {
+    false
+}
+
 pub(crate) fn mdi_create_client(_frame: NativeId) -> Result<NativeId> {
     Err(Error::Unsupported("MdiMainWindow"))
 }

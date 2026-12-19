@@ -52,6 +52,13 @@ impl MdiMainWindow {
     /// `NewMdiMainWindow`). Fails with
     /// [`Error::Unsupported`] outside Windows.
     pub fn new() -> Result<MdiMainWindow> {
+        // Probe before creating anything: off Windows this is
+        // Unsupported, and on macOS creating a window off the
+        // main thread would fail first (libtest's worker
+        // threads) — the error must stay the honest one.
+        if !sys::mdi_supported() {
+            return Err(crate::error::Error::Unsupported("MdiMainWindow"));
+        }
         let window = MainWindow::new()?;
         let client = sys::mdi_create_client(window.core().id)?;
         let frame = MdiMainWindow {
