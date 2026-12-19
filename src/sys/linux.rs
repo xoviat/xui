@@ -579,8 +579,13 @@ pub(crate) fn create_widget(
     let under_notebook = parent
         .and_then(lookup)
         .is_some_and(|parent| parent.kind == Kind::TabWidget);
+    // Top-level windows are not put in a container: a dialog's
+    // `parent` argument is its owner (transient_for on GTK, the
+    // owner HWND on Windows), not a parent widget.
+    let toplevel = matches!(kind, Kind::MainWindow | Kind::Dialog);
     if let Some(parent_id) = parent
         && !under_notebook
+        && !toplevel
     {
         let parent_widget = widget(parent_id)?;
         // A form's children live in the form's fixed container.
@@ -676,8 +681,13 @@ pub(crate) fn destroy(id: NativeId) {
             .try_with(|widgets| widgets.borrow_mut().remove(&frame_id))
             .unwrap_or(None)
     });
+    // `root()` guard: a window destroyed earlier already unrooted
+    // its subtree, and unparenting a rootless widget trips GTK's
+    // `gtk_widget_unroot` assertion (children can outlive the
+    // window — a test holds them past the close).
     if let Some(frame) = frame
         && frame.widget.parent().is_some()
+        && frame.widget.root().is_some()
     {
         frame.widget.unparent();
     }
@@ -693,10 +703,21 @@ pub(crate) fn destroy(id: NativeId) {
     };
     let widget = native.widget;
     if let Ok(window) = widget.clone().downcast::<Window>() {
-        window.destroy();
-    } else if widget.parent().is_some() {
-        // Children are unparented with their container; only do it
-        // when still attached.
+        // Only a realized window goes through `gtk_window_destroy`:
+        // that path unroots the child, and a window that was never
+        // shown has a child whose root was never set (the root
+        // propagates on realize) — `gtk_widget_unroot` then asserts.
+        // An unrealized window needs no destroy call: dropping our
+        // reference finalizes it, and GTK's own dispose handles the
+        // unrealized subtree.
+        if window.is_realized() {
+            window.destroy();
+        }
+    } else if widget.parent().is_some() && widget.root().is_some() {
+        // Children are unparented with their container; only while
+        // still attached AND rooted — after the window is gone the
+        // subtree is already rootless, and `unparent` would assert
+        // (gtk_widget_unroot requires a root).
         widget.unparent();
     }
 }
