@@ -10,7 +10,7 @@ use std::thread;
 use std::time::Duration;
 
 use support::UiTestLock;
-use xui::{Background, Color, GradientComposite, MainWindow, Rectangle, Size, Widget};
+use xui::{Background, Color, GradientComposite, MainWindow, Rectangle, Size96, Widget};
 
 // The capture packs colors as 0x00BBGGRR (COLORREF), as in the
 // drawing tests — the assertions unpack them in `rgb`.
@@ -35,7 +35,7 @@ fn solid_and_gradient_backgrounds_paint() {
     let app = thread::spawn(move || {
         let mw = MainWindow::new().expect("MainWindow::new");
         mw.set_title("xui gradient test").expect("set_title");
-        mw.set_size(Size::new(320, 240));
+        mw.set_size(Size96::new(320, 240));
         // No layout: the children keep the bounds they are given.
         mw.set_background(Some(Background::Solid(Color::rgb(255, 0, 0))));
 

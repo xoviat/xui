@@ -17,7 +17,7 @@ use std::thread;
 use std::time::Duration;
 
 use xui::{
-    Dialog, ProgressIndicator, ProgressState, PushButton, Rectangle, Size, Widget,
+    Dialog, ProgressIndicator, ProgressState, PushButton, Rectangle, Size, Size96, Widget,
 };
 
 fn main() -> xui::Result<()> {
@@ -29,7 +29,7 @@ fn run_my_dialog() -> xui::Result<()> {
     // "Dialog", absolute bounds for the buttons (no layout — the
     // children keep the bounds they are given).
     let dlg = Dialog::new_without_owner()?;
-    dlg.set_client_size(Size::new(598, 300));
+    dlg.set_client_size(Size96::new(598, 300));
     dlg.set_title("Dialog")?;
 
     let progress = ProgressIndicator::new(&dlg)?;

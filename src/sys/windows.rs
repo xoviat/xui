@@ -85,7 +85,7 @@ use crate::core::{Core, Kind};
 use crate::dialog::{FileDialogKind, FileDialogSpec};
 use crate::error::{Error, Result};
 use crate::geometry::{
-    Alignment2D, HAlign, Margins, Point, Rectangle, Size, VAlign, int_from_96dpi,
+    Alignment2D, HAlign, Margins, Point, Rectangle, Size, Size96, VAlign, int_from_96dpi,
     size_from_96dpi,
 };
 use crate::layout::Orientation;
@@ -246,7 +246,7 @@ const WEBVIEW_CLASS: PCWSTR = w!("XUI_WebView_Class");
 const CUSTOM_WIDGET_CLASS: PCWSTR = w!("XUI_CustomWidget_Class");
 
 /// Default top-level window size, in 1/96 inch units.
-const DEFAULT_WINDOW_SIZE: Size = Size::new(800, 600);
+const DEFAULT_WINDOW_SIZE: Size96 = Size96::new(800, 600);
 
 // The form whose dialog keys (Tab, Enter, ...) `IsDialogMessage`
 // translates. Walk tracks this with window groups; with the forms of
@@ -3804,7 +3804,7 @@ pub(crate) fn measure(core: &Core) -> Measure {
             } else {
                 Measure {
                     min: unsafe { dialog_base_units_to_pixels(core.id, Size::new(20, 12)) },
-                    ideal: size_from_96dpi(Size::new(100, 100), dpi),
+                    ideal: size_from_96dpi(Size96::new(100, 100), dpi),
                 }
             }
         }

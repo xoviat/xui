@@ -16,7 +16,7 @@ use std::cell::RefCell;
 use std::rc::{Rc, Weak};
 
 use xui::{
-    downcast, Alignment1D, BoxLayout, Container, Event, MainWindow, Size, Splitter, TableModel,
+    downcast, Alignment1D, BoxLayout, Container, Event, MainWindow, Size, Size96, Splitter, TableModel,
     TableView, TableViewColumn, TreeItem, TreeModel, TreeView, Widget, drive_names,
 };
 
@@ -272,7 +272,7 @@ fn main() -> xui::Result<()> {
     let mw = MainWindow::new()?;
     mw.set_title("xui File Browser Example")?;
     mw.set_min_max_size(Size::new(600, 400), Size::new(16_777_215, 16_777_215));
-    mw.set_size(Size::new(1024, 640));
+    mw.set_size(Size96::new(1024, 640));
     let layout = BoxLayout::horizontal();
     layout.set_margins(xui::Margins::new(0, 0, 0, 0));
     mw.set_layout(layout);

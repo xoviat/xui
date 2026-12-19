@@ -16,7 +16,7 @@ use std::rc::Rc;
 use xui::declarative as d;
 use xui::d;
 use xui::{
-    msg_box, Action, Application, Menu, MenuBar, MsgBoxStyle, Size,
+    msg_box, Action, Application, Menu, MenuBar, MsgBoxStyle, Size96,
 };
 
 fn open_dialog() {
@@ -30,7 +30,7 @@ fn open_dialog() {
 fn main() -> xui::Result<()> {
     let ui = d! {
         MainWindow("Walk Actions Example") {
-            size: Size::new(300, 200),
+            size: Size96::new(300, 200),
             layout: d::Layout::vbox(),
             children: vec![
                 d!(CheckBox("enabledCB", "Open / Special Enabled")).into(),

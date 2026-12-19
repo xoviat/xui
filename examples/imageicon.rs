@@ -11,7 +11,7 @@
 use std::cell::Cell;
 
 use image::RgbaImage;
-use xui::{Alignment2D, BoxLayout, Container, Icon, MainWindow, PushButton, Size};
+use xui::{Alignment2D, BoxLayout, Container, Icon, MainWindow, PushButton, Size96};
 
 /// walk's hexdigits: the seven-segment patterns for 0..F.
 const HEXDIGITS: [u8; 16] = [
@@ -107,7 +107,7 @@ fn make_digit_image(mut n: u32) -> RgbaImage {
 fn main() -> xui::Result<()> {
     let mw = MainWindow::new()?;
     mw.set_title("Walk Image Icon Example")?;
-    mw.set_size(Size::new(300, 150));
+    mw.set_size(Size96::new(300, 150));
     // walk: Layout: HBox with HSpacer on both sides — a centered
     // row.
     let layout = BoxLayout::horizontal();

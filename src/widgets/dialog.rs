@@ -18,7 +18,7 @@ use std::rc::Rc;
 
 use crate::accessibility::AccRole;
 use crate::core::{Core, Kind, Widget};
-use crate::geometry::Size;
+use crate::geometry::{Size, Size96};
 use crate::sys;
 use crate::widgets::{MainWindow, PushButton};
 use crate::Result;
@@ -203,9 +203,9 @@ impl Dialog {
         sys::set_title(self.core.id, title)
     }
 
-    /// Sets the client size in 1/96 inch units (walk's
-    /// `SetClientSize`).
-    pub fn set_client_size(&self, size: Size) {
+    /// Sets the client size in 1/96 inch units ([`Size96`])
+    /// (walk's `SetClientSize`).
+    pub fn set_client_size(&self, size: Size96) {
         let dpi = sys::dpi(self.core.id);
         let client = Size::new(
             crate::geometry::int_from_96dpi(size.width, dpi),

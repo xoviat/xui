@@ -11,7 +11,7 @@ use std::thread;
 use std::time::Duration;
 
 use support::UiTestLock;
-use xui::{BoxLayout, Color, Container, ImageView, ImageViewMode, MainWindow, Size};
+use xui::{BoxLayout, Color, Container, ImageView, ImageViewMode, MainWindow, Size96};
 
 /// walk's example background: `RGB(255, 191, 0)` → COLORREF
 /// `0x0000BFFF`.
@@ -56,7 +56,7 @@ fn imageview_draws_background_and_stretched_image() {
 
     let app = thread::spawn(move || {
         let mw = MainWindow::new().expect("MainWindow::new");
-        mw.set_size(Size::new(300, 300));
+        mw.set_size(Size96::new(300, 300));
         mw.set_layout(BoxLayout::vertical());
 
         let view = ImageView::new(&mw).expect("ImageView::new");

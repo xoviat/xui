@@ -21,7 +21,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use xui::{
-    Color, Container, ItemStyler, ListItemStyle, ListBox, MainWindow, Rectangle, Size, TextMeasurer,
+    Color, Container, ItemStyler, ListItemStyle, ListBox, MainWindow, Rectangle, Size, Size96, TextMeasurer,
     Widget,
 };
 
@@ -209,7 +209,7 @@ fn main() -> xui::Result<()> {
     let mw = MainWindow::new()?;
     mw.set_title("xui ListBox Owner Drawing Example")?;
     mw.set_min_max_size(Size::new(200, 200), Size::new(16_777_215, 16_777_215));
-    mw.set_size(Size::new(800, 600));
+    mw.set_size(Size96::new(800, 600));
     mw.set_layout(xui::BoxLayout::vertical());
 
     let model = Rc::new(LogModel::new());

@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use support::UiTestLock;
 use windows::Win32::UI::Controls::{NMUPDOWN, UDN_DELTAPOS};
-use xui::{BoxLayout, Container, Label, MainWindow, NumberEdit, Size};
+use xui::{BoxLayout, Container, Label, MainWindow, NumberEdit, Size96};
 
 #[test]
 fn numberedit_values_ranges_and_delta() {
@@ -21,7 +21,7 @@ fn numberedit_values_ranges_and_delta() {
 
     let app = thread::spawn(move || {
         let mw = MainWindow::new().expect("MainWindow::new");
-        mw.set_size(Size::new(300, 200));
+        mw.set_size(Size96::new(300, 200));
         mw.set_layout(BoxLayout::vertical());
 
         let status = Label::new(&mw).expect("Label::new");

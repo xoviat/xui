@@ -4,7 +4,7 @@ use std::rc::Rc;
 
 use crate::core::{Container, Core, Kind, Widget};
 use crate::error::Result;
-use crate::geometry::{int_from_96dpi, Size};
+use crate::geometry::{int_from_96dpi, Size, Size96};
 use crate::layout::Orientation;
 use crate::event::Event;
 use crate::sys;
@@ -120,16 +120,16 @@ impl MainWindow {
         sys::set_menu(self.0.id, &menu.nodes())
     }
 
-    /// Sets the outer size of the window, in 1/96 inch units, as in
-    /// walk's `SetSize`.
-    pub fn set_size(&self, size: Size) {
+    /// Sets the outer size of the window, in 1/96 inch units
+    /// ([`Size96`]), as in walk's `SetSize`.
+    pub fn set_size(&self, size: Size96) {
         let dpi = sys::dpi(self.0.id);
         sys::set_size_pixels(self.0.id, int_from_96dpi_size(size, dpi));
     }
 
-    /// Sets the client size of the window, in 1/96 inch units, as in
-    /// walk's `SetClientSize`.
-    pub fn set_client_size(&self, size: Size) {
+    /// Sets the client size of the window, in 1/96 inch units
+    /// ([`Size96`]), as in walk's `SetClientSize`.
+    pub fn set_client_size(&self, size: Size96) {
         let dpi = sys::dpi(self.0.id);
         let client = int_from_96dpi_size(size, dpi);
         let outer = sys::outer_size_from_client(self.0.id, client);
@@ -161,7 +161,7 @@ impl MainWindow {
     }
 }
 
-fn int_from_96dpi_size(size: Size, dpi: u32) -> Size {
+fn int_from_96dpi_size(size: Size96, dpi: u32) -> Size {
     Size::new(
         int_from_96dpi(size.width, dpi),
         int_from_96dpi(size.height, dpi),

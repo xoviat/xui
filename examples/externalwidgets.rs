@@ -15,7 +15,7 @@
 
 use xui::{
     register_window_class, Background, BoxLayout, Color, Container, ExternalWidget, MainWindow,
-    PushButton, Size, Widget,
+    PushButton, Size96, Widget,
 };
 
 fn main() -> xui::Result<()> {
@@ -24,7 +24,7 @@ fn main() -> xui::Result<()> {
 
     let mw = MainWindow::new()?;
     mw.set_title("xui External Widgets Example")?;
-    mw.set_size(Size::new(400, 300));
+    mw.set_size(Size96::new(400, 300));
     mw.set_layout(BoxLayout::horizontal());
 
     for name in ["a", "b", "c"] {

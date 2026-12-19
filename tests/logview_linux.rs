@@ -11,7 +11,7 @@ use std::thread;
 use std::time::Duration;
 
 use support::UiTestLock;
-use xui::{Application, BoxLayout, Container, LogView, MainWindow, Size};
+use xui::{Application, BoxLayout, Container, LogView, MainWindow, Size96};
 
 #[test]
 fn written_output_appends_from_another_thread() {
@@ -20,7 +20,7 @@ fn written_output_appends_from_another_thread() {
 
     let app = thread::spawn(move || {
         let mw = MainWindow::new().expect("MainWindow::new");
-        mw.set_size(Size::new(300, 200));
+        mw.set_size(Size96::new(300, 200));
         mw.set_layout(BoxLayout::vertical());
 
         // walk: NewLogView(mw) — read-only (user edits must not

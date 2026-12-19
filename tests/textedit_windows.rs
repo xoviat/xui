@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use support::UiTestLock;
 use windows::Win32::UI::WindowsAndMessaging::{DLGC_WANTALLKEYS, WM_GETDLGCODE};
-use xui::{BoxLayout, Container, Label, MainWindow, Size, TextEdit};
+use xui::{BoxLayout, Container, Label, MainWindow, Size96, TextEdit};
 
 const TITLE: &str = "xui textedit test";
 
@@ -57,7 +57,7 @@ fn textedit_events_readonly_and_compact_height() {
 
     let app = thread::spawn(|| {
         let mw = MainWindow::new().expect("MainWindow::new");
-        mw.set_size(Size::new(320, 420));
+        mw.set_size(Size96::new(320, 420));
         mw.set_layout(BoxLayout::vertical());
 
         let label = Label::new(&mw).expect("Label::new");

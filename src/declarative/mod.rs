@@ -22,10 +22,10 @@
 //!
 //! ```no_run
 //! use xui::declarative as d;
-//! use xui::Size;
+//! use xui::Size96;
 //!
 //! let ui = d::MainWindow::new("Hello")
-//!     .size(Size::new(480, 240))
+//!     .size(Size96::new(480, 240))
 //!     .layout(d::Layout::vbox())
 //!     .children(vec![
 //!         d::Label::new("status", "Hello, xui!").into(),
@@ -53,7 +53,7 @@ use std::rc::Rc;
 use crate::canvas::PaintFunc;
 use crate::core::{Container, Core, Kind, Widget};
 use crate::error::{Error, Result};
-use crate::geometry::{Alignment2D, Margins, Size};
+use crate::geometry::{Alignment2D, Margins, Size, Size96};
 use crate::layout::{BoxLayout, Orientation};
 
 // The runtime handles share their names with the declarations in
@@ -166,13 +166,15 @@ macro_rules! options_accessors {
                     self
                 }
 
-                /// Sets the minimum size (zero means no minimum).
+                /// Sets the minimum size in native pixels (zero
+                /// means no minimum).
                 pub fn min_size(mut self, min_size: Size) -> Self {
                     self.options.min_size = Some(min_size);
                     self
                 }
 
-                /// Sets the maximum size (zero means no maximum).
+                /// Sets the maximum size in native pixels (zero
+                /// means no maximum).
                 pub fn max_size(mut self, max_size: Size) -> Self {
                     self.options.max_size = Some(max_size);
                     self
@@ -199,7 +201,8 @@ macro_rules! options_accessors {
 /// [`build`](MainWindow::build), which owns the result.
 pub struct MainWindow {
     title: String,
-    size: Option<Size>,
+
+    size: Option<Size96>,
     layout: Option<Layout>,
     children: Vec<Child>,
 }
@@ -215,8 +218,10 @@ impl MainWindow {
         }
     }
 
-    /// Sets the window size (outer size in pixels).
-    pub fn size(mut self, size: Size) -> Self {
+    /// Sets the window size (outer size in 1/96 inch units,
+    /// [`Size96`] — walk's declarative `Size`;
+    /// forwarded to `MainWindow::set_size`).
+    pub fn size(mut self, size: Size96) -> Self {
         self.size = Some(size);
         self
     }
@@ -969,11 +974,11 @@ use crate::widgets::Slider as Slider_runtime;
 /// ```no_run
 /// use xui::declarative as d;
 /// use xui::d;
-/// use xui::Size;
+/// use xui::Size96;
 ///
 /// let ui = xui::d! {
 ///     MainWindow("Hello") {
-///         size: Size::new(480, 240),
+///         size: Size96::new(480, 240),
 ///         layout: d::Layout::vbox(),
 ///         children: vec![
 ///             d!(Label("status", "Hello, xui!")).into(),

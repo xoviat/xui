@@ -30,7 +30,7 @@ use support::UiTestLock;
 use xui::{
     AccRole, AccState, Alignment2D, Application, BoxLayout, CheckBox, Color, Container,
     CustomWidget, GroupBox, Label, LineEdit, MainWindow, PaintMode, ProgressBar, PushButton,
-    RadioButton, Rectangle, Size, Slider, Widget,
+    RadioButton, Rectangle, Size96, Slider, Widget,
 };
 
 /// Shared state of the in-loop check.
@@ -196,7 +196,7 @@ fn form_shows_and_lays_out() {
 
     let app = thread::spawn(move || {
         let mw = MainWindow::new().expect("MainWindow::new");
-        mw.set_size(Size::new(320, 560));
+        mw.set_size(Size96::new(320, 560));
         mw.set_layout(BoxLayout::vertical());
 
         let label = Label::new(&mw).expect("Label::new");

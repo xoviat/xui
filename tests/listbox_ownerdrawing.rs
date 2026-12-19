@@ -15,7 +15,7 @@ use std::rc::Rc;
 
 use support::UiTestLock;
 use xui::{
-    Container, ItemStyler, ListItemStyle, ListBox, MainWindow, Size, TextMeasurer, Widget,
+    Container, ItemStyler, ListItemStyle, ListBox, MainWindow, Size96, TextMeasurer, Widget,
 };
 
 /// A styler with fixed heights: proves the trait runs (the
@@ -49,7 +49,7 @@ fn owner_draw_styler_and_rows() {
 
     let mw = MainWindow::new().expect("MainWindow::new");
     mw.set_title("xui owner drawing test").expect("set_title");
-    mw.set_size(Size::new(320, 240));
+    mw.set_size(Size96::new(320, 240));
     mw.set_layout(xui::BoxLayout::vertical());
 
     let list = ListBox::new(&mw).expect("ListBox::new");

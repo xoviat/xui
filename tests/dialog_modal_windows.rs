@@ -13,7 +13,7 @@ use std::thread;
 use std::time::Duration;
 
 use support::UiTestLock;
-use xui::{Dialog, MainWindow, PushButton, Size, Widget};
+use xui::{Dialog, MainWindow, PushButton, Size96, Widget};
 
 static RESULT: AtomicI32 = AtomicI32::new(-999);
 
@@ -44,7 +44,7 @@ fn dialog_runs_modally_and_reports_the_result() {
         mw.set_title("xui dialog owner").expect("set_title");
         let dlg = Dialog::new(&mw).expect("Dialog::new");
         dlg.set_title("xui dialog test").expect("set_title");
-        dlg.set_client_size(Size::new(320, 160));
+        dlg.set_client_size(Size96::new(320, 160));
 
         let yes = PushButton::new(&dlg).expect("PushButton::new");
         yes.set_text("Yes").expect("set_text");

@@ -17,7 +17,7 @@ use windows::Win32::UI::Controls::{
     LVIF_TEXT,
 };
 use xui::{
-    Alignment1D, BoxLayout, Container, Label, MainWindow, PushButton, Size, TableModel,
+    Alignment1D, BoxLayout, Container, Label, MainWindow, PushButton, Size96, TableModel,
     TableView, TableViewColumn,
 };
 
@@ -43,7 +43,7 @@ fn tableview_columns_rows_and_selection() {
 
     let app = thread::spawn(move || {
         let mw = MainWindow::new().expect("MainWindow::new");
-        mw.set_size(Size::new(600, 400));
+        mw.set_size(Size96::new(600, 400));
         mw.set_layout(BoxLayout::vertical());
 
         let status = Label::new(&mw).expect("Label::new");

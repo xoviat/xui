@@ -1,12 +1,12 @@
 //! The smallest complete xui program: a window with a label and a
 //! push button, using walk's box layout.
 
-use xui::{BoxLayout, Container, Label, MainWindow, PushButton, Size};
+use xui::{BoxLayout, Container, Label, MainWindow, PushButton, Size96};
 
 fn main() -> xui::Result<()> {
     let mw = MainWindow::new()?;
     mw.set_title("xui hello")?;
-    mw.set_size(Size::new(480, 240));
+    mw.set_size(Size96::new(480, 240));
     mw.set_layout(BoxLayout::vertical());
 
     let label = Label::new(&mw)?;

@@ -14,7 +14,7 @@ use std::time::Duration;
 
 use support::UiTestLock;
 use xui::{
-    Alignment1D, Application, BoxLayout, Container, MainWindow, Size, TableModel, TableView,
+    Alignment1D, Application, BoxLayout, Container, MainWindow, Size96, TableModel, TableView,
     TableViewColumn,
 };
 
@@ -39,7 +39,7 @@ fn tableview_portable_contracts() {
 
     let app = thread::spawn(move || {
         let mw = MainWindow::new().expect("MainWindow::new");
-        mw.set_size(Size::new(600, 400));
+        mw.set_size(Size96::new(600, 400));
         mw.set_layout(BoxLayout::vertical());
 
         let view = TableView::new(&mw).expect("TableView::new");

@@ -13,7 +13,7 @@ use std::thread;
 use std::time::Duration;
 
 use support::UiTestLock;
-use xui::{Application, BoxLayout, Container, MainWindow, Size, WebView, Widget};
+use xui::{Application, BoxLayout, Container, MainWindow, Size96, WebView, Widget};
 
 #[test]
 fn webview_lifecycle_without_network() {
@@ -48,7 +48,7 @@ fn webview_lifecycle_without_network() {
         // to find, and the stage timeout joins this thread to
         // report the error.
         mw.set_title("webview test")?;
-        mw.set_size(Size::new(480, 360));
+        mw.set_size(Size96::new(480, 360));
         mw.set_layout(BoxLayout::vertical());
 
         let view = WebView::new(&mw)?;
@@ -76,7 +76,7 @@ fn webview_lifecycle_without_network() {
                     step.set(2);
                     // Resize mid-session: the controller must
                     // follow the host's client area (REVIEW).
-                    mw.set_size(Size::new(520, 400));
+                    mw.set_size(Size96::new(520, 400));
                     let _ = reader.load_html("<html><body>two</body></html>");
                 }
                 2 => {

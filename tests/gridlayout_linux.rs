@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use support::UiTestLock;
 use xui::{
-    Application, BoxLayout, Composite, Container, GridLayout, Label, MainWindow, Size, Slider,
+    Application, BoxLayout, Composite, Container, GridLayout, Label, MainWindow, Size96, Slider,
     VSpacer,
 };
 
@@ -23,7 +23,7 @@ fn grid_flow_ranges_and_errors() {
 
     let app = thread::spawn(move || {
         let mw = MainWindow::new().expect("MainWindow::new");
-        mw.set_size(Size::new(420, 400));
+        mw.set_size(Size96::new(420, 400));
         mw.set_layout(BoxLayout::vertical());
 
         let grid_composite = Composite::new(&mw).expect("Composite::new");

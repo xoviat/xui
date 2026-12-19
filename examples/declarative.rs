@@ -2,11 +2,11 @@
 //! it, look handles up by name, attach events, run.
 
 use xui::declarative as d;
-use xui::Size;
+use xui::{Size96};
 
 fn main() -> xui::Result<()> {
     let ui = d::MainWindow::new("Hello")
-        .size(Size::new(480, 240))
+        .size(Size96::new(480, 240))
         .layout(d::Layout::vbox())
         .children(vec![
             d::Label::new("status", "Hello, xui!").into(),

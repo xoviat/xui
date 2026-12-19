@@ -17,7 +17,7 @@ use windows::Win32::UI::Controls::{
 };
 use windows::Win32::UI::WindowsAndMessaging::IsWindowVisible;
 use xui::{
-    Action, BoxLayout, Container, Label, MainWindow, Size, TabWidget, ToolBar,
+    Action, BoxLayout, Container, Label, MainWindow, Size96, TabWidget, ToolBar,
 };
 
 #[test]
@@ -27,7 +27,7 @@ fn tabs_and_toolbar_route_to_actions() {
 
     let app = thread::spawn(move || {
         let mw = MainWindow::new().expect("MainWindow::new");
-        mw.set_size(Size::new(400, 300));
+        mw.set_size(Size96::new(400, 300));
         mw.set_layout(BoxLayout::vertical());
 
         let status = Label::new(&mw).expect("Label::new");

@@ -12,7 +12,7 @@ use std::thread;
 use std::time::Duration;
 
 use support::UiTestLock;
-use xui::{Application, BoxLayout, Container, MainWindow, Size, StatusBar, StatusBarItem, Widget};
+use xui::{Application, BoxLayout, Container, MainWindow, Size96, StatusBar, StatusBarItem, Widget};
 
 #[test]
 fn statusbar_list_contracts() {
@@ -21,7 +21,7 @@ fn statusbar_list_contracts() {
 
     let app = thread::spawn(move || {
         let mw = MainWindow::new().expect("MainWindow::new");
-        mw.set_size(Size::new(400, 240));
+        mw.set_size(Size96::new(400, 240));
         mw.set_layout(BoxLayout::vertical());
 
         let bar = StatusBar::new(&mw).expect("StatusBar::new");

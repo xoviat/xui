@@ -55,7 +55,7 @@ fn main() {
 
 fn run(frame: MdiMainWindow) -> xui::Result<()> {
     frame.set_title("xui MDI Example")?;
-    frame.set_size(xui::Size::new(800, 600));
+    frame.set_size(xui::Size96::new(800, 600));
 
     // The Window menu: Windows appends the child list to it and
     // marks the active one (walk's SetWindowMenu).

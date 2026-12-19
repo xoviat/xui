@@ -12,7 +12,7 @@ use std::thread;
 use std::time::Duration;
 
 use support::UiTestLock;
-use xui::{Application, BoxLayout, Container, LinkLabel, MainWindow, Size};
+use xui::{Application, BoxLayout, Container, LinkLabel, MainWindow, Size96};
 
 const WALK_TEXT: &str = "I can contain multiple links like <a id=\"this\" href=\"https://golang.org\">this</a> or <a id=\"that\" href=\"https://github.com/lxn/walk\">that one</a>.";
 
@@ -23,7 +23,7 @@ fn linklabel_markup_roundtrips() {
 
     let app = thread::spawn(move || {
         let mw = MainWindow::new().expect("MainWindow::new");
-        mw.set_size(Size::new(400, 300));
+        mw.set_size(Size96::new(400, 300));
         mw.set_layout(BoxLayout::vertical());
 
         let label = LinkLabel::new(&mw).expect("LinkLabel::new");

@@ -23,7 +23,7 @@ use std::rc::Rc;
 use crate::core::{Container, Core, Widget};
 use crate::error::Result;
 use crate::event::Event;
-use crate::geometry::{Rectangle, Size};
+use crate::geometry::{Rectangle, Size96};
 use crate::menu::Menu;
 use crate::sys::{self, NativeId};
 use crate::widgets::MainWindow;
@@ -80,8 +80,8 @@ impl MdiMainWindow {
         self.inner.window.set_title(title)
     }
 
-    /// Sets the frame size (walk's declarative `Size`).
-    pub fn set_size(&self, size: Size) {
+    /// Sets the frame size in 1/96 inch units ([`Size96`]).
+    pub fn set_size(&self, size: Size96) {
         self.inner.window.set_size(size)
     }
 

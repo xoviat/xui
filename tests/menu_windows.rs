@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use support::UiTestLock;
 use windows::Win32::UI::WindowsAndMessaging::WM_COMMAND;
-use xui::{Action, Container, Label, MainWindow, Menu, MenuBar, Size};
+use xui::{Action, Container, Label, MainWindow, Menu, MenuBar, Size96};
 
 const TITLE: &str = "xui menu test";
 
@@ -27,7 +27,7 @@ fn menu_actions_trigger_and_states_apply() {
 
     let app = thread::spawn(|| {
         let mw = MainWindow::new().expect("MainWindow::new");
-        mw.set_size(Size::new(320, 240));
+        mw.set_size(Size96::new(320, 240));
         mw.set_layout(xui::BoxLayout::vertical());
 
         let label = Label::new(&mw).expect("Label::new");

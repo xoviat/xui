@@ -15,7 +15,7 @@ use windows::Win32::System::Memory::{
     GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE, GMEM_ZEROINIT,
 };
 use windows::Win32::UI::WindowsAndMessaging::WM_DROPFILES;
-use xui::{BoxLayout, Container, MainWindow, Size, TextEdit};
+use xui::{BoxLayout, Container, MainWindow, Size96, TextEdit};
 
 #[test]
 fn dropped_files_reach_the_handler() {
@@ -24,7 +24,7 @@ fn dropped_files_reach_the_handler() {
 
     let app = thread::spawn(move || {
         let mw = MainWindow::new().expect("MainWindow::new");
-        mw.set_size(Size::new(320, 240));
+        mw.set_size(Size96::new(320, 240));
         mw.set_layout(BoxLayout::vertical());
 
         let edit = TextEdit::new(&mw).expect("TextEdit::new");

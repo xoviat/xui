@@ -9,7 +9,7 @@
 //! (public domain, see `examples/img/README`).
 
 use xui::{
-    BoxLayout, Color, Composite, Container, ImageView, ImageViewMode, Label, MainWindow, Size,
+    BoxLayout, Color, Composite, Container, ImageView, ImageViewMode, Label, MainWindow, Size96,
 };
 
 /// walk: `walk.Resources.SetRootDirPath("../img")` + `Image:
@@ -28,7 +28,7 @@ fn main() -> xui::Result<()> {
 
     let mw = MainWindow::new()?;
     mw.set_title("Walk ImageView Example")?;
-    mw.set_size(Size::new(400, 600));
+    mw.set_size(Size96::new(400, 600));
     mw.set_layout(BoxLayout::vertical());
 
     for (mode, name) in modes {

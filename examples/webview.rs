@@ -16,7 +16,7 @@
 //! Windows, WebKitGTK on Linux; macOS reports Unsupported.
 
 use xui::{
-    BoxLayout, Composite, Container, LineEdit, MainWindow, Margins, PushButton, Size, WebView,
+    BoxLayout, Composite, Container, LineEdit, MainWindow, Margins, PushButton, Size96, WebView,
 };
 
 const HOME: &str = "https://github.com/xoviat/xui";
@@ -24,7 +24,7 @@ const HOME: &str = "https://github.com/xoviat/xui";
 fn main() -> xui::Result<()> {
     let mw = MainWindow::new()?;
     mw.set_title("xui WebView Example")?;
-    mw.set_size(Size::new(800, 600));
+    mw.set_size(Size96::new(800, 600));
     let layout = BoxLayout::vertical();
     layout.set_margins(Margins::new(0, 0, 0, 0));
     mw.set_layout(layout);

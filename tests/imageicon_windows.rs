@@ -13,7 +13,7 @@ use std::time::Duration;
 use support::UiTestLock;
 use windows::Win32::Graphics::Gdi::{DeleteObject, GetObjectW, BITMAP, HGDIOBJ};
 use windows::Win32::UI::WindowsAndMessaging::{GetIconInfo, WM_GETICON, ICON_BIG, ICONINFO};
-use xui::{BoxLayout, Container, Icon, MainWindow, Size};
+use xui::{BoxLayout, Container, Icon, MainWindow, Size96};
 
 #[test]
 fn icons_reach_the_window() {
@@ -22,7 +22,7 @@ fn icons_reach_the_window() {
 
     let app = thread::spawn(move || {
         let mw = MainWindow::new().expect("MainWindow::new");
-        mw.set_size(Size::new(300, 150));
+        mw.set_size(Size96::new(300, 150));
         mw.set_layout(BoxLayout::vertical());
 
         // A solid red 16x16 icon (the example draws digits; the

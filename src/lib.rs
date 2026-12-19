@@ -7,8 +7,9 @@
 //!
 //! The API follows walk: widgets are cheap `Clone` handles, layouts
 //! are box layouts with margins and spacing in 1/96 inch units, and
-//! sizes passed to top-level windows are in 1/96 inch units while
-//! widget geometry is in native pixels.
+//! sizes passed to top-level windows use [`Size96`] (1/96 inch)
+//! while widget geometry is in native pixels ([`Size`]) — two
+//! types, so the unit systems cannot be mixed at a call site.
 //!
 //! ```no_run
 //! use xui::{BoxLayout, Container, Label, MainWindow, PushButton};
@@ -107,7 +108,7 @@ pub use icon::Icon;
 pub use progressindicator::{ProgressHandle, ProgressIndicator, ProgressState};
 pub use geometry::{
     int_from_96dpi, int_to_96dpi, margins_from_96dpi, size_from_96dpi, size_to_96dpi,
-    Alignment1D, Alignment2D, Margins, Point, Rectangle, Size,
+    Alignment1D, Alignment2D, Margins, Point, Rectangle, Size, Size96,
 };
 pub use layout::{BoxLayout, LayoutFlags, Orientation};
 pub use dialog::{

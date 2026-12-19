@@ -16,7 +16,7 @@ use std::time::Duration;
 
 use support::UiTestLock;
 use xui::declarative as d;
-use xui::{Application, Color, Size, Widget};
+use xui::{Application, Color, Size96, Widget};
 
 const TITLE: &str = "xui declarative test";
 
@@ -59,7 +59,7 @@ fn declarative_build_lookup_options_and_events() {
         let built = std::rc::Rc::new(std::cell::Cell::new(false));
 
         let ui = d::MainWindow::new(TITLE)
-            .size(Size::new(320, 400))
+            .size(Size96::new(320, 400))
             .layout(d::Layout::vbox().spacing(6))
             .children(vec![
                 d::Label::new("status", "declared").into(),

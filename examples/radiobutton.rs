@@ -9,12 +9,12 @@
 //! radio siblings in one parent, and the labels between the two
 //! groups break the run, so "A/B/C" and "1/2/3" stay separate.
 
-use xui::{BoxLayout, Container, Label, MainWindow, RadioButton, Size, Widget};
+use xui::{BoxLayout, Container, Label, MainWindow, RadioButton, Size96, Widget};
 
 fn main() -> xui::Result<()> {
     let mw = MainWindow::new()?;
     mw.set_title("Walk RadioButton Example")?;
-    mw.set_size(Size::new(320, 240));
+    mw.set_size(Size96::new(320, 240));
     mw.set_layout(BoxLayout::vertical());
 
     // Group one: A/B/C over the labels "A"/"B"/"C". walk's data

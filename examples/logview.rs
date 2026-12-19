@@ -16,7 +16,7 @@ use std::time::Duration;
 
 use log::{info, LevelFilter, Log, Metadata, Record};
 use std::io::Write;
-use xui::{Container, LogOutput, LogView, MainWindow, Size, Widget};
+use xui::{Container, LogOutput, LogView, MainWindow, Size, Size96, Widget};
 
 /// walk: `log.SetOutput(lv)` — the logger writes every record into
 /// the view, from whichever thread logs.
@@ -46,7 +46,7 @@ fn set_output(view: &LogView) {
 fn main() -> xui::Result<()> {
     let mw = MainWindow::new()?;
     mw.set_title("Walk LogView Example")?;
-    mw.set_size(Size::new(400, 600));
+    mw.set_size(Size96::new(400, 600));
     mw.set_min_max_size(Size::new(320, 240), Size::default());
     let layout = xui::BoxLayout::vertical();
     layout.set_margins(xui::Margins::new(0, 0, 0, 0));
