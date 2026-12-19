@@ -48,7 +48,7 @@ fn control_events_work() {
         // A layout property change relayouts through the container's
         // layout (exercise the contract; the exact gap has no
         // assertion).
-        mw.layout().expect("layout").set_spacing(8);
+        mw.layout().expect("layout").set_spacing(8).expect("spacing");
 
         let label = Label::new(&mw).expect("Label::new");
         label.set_text("before").expect("label.set_text");

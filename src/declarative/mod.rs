@@ -113,7 +113,7 @@ impl Layout {
         self
     }
 
-    fn build(&self) -> BoxLayout {
+    fn build(&self) -> Result<BoxLayout> {
         let layout = match self.orientation {
             Orientation::Horizontal => BoxLayout::horizontal(),
             Orientation::Vertical => BoxLayout::vertical(),
@@ -122,12 +122,12 @@ impl Layout {
             layout.set_margins(margins);
         }
         if let Some(spacing) = self.spacing {
-            layout.set_spacing(spacing);
+            layout.set_spacing(spacing)?;
         }
         if let Some(alignment) = self.alignment {
             layout.set_alignment(alignment);
         }
-        layout
+        Ok(layout)
     }
 }
 
@@ -258,9 +258,8 @@ impl MainWindow {
         if let Some(size) = self.size {
             window.set_size(size);
         }
-        let layout = self.layout.as_ref().map(Layout::build);
-        if let Some(layout) = layout {
-            window.set_layout(layout);
+        if let Some(layout_decl) = self.layout.as_ref() {
+            window.set_layout(layout_decl.build()?);
         }
         for child in self.children {
             child.build_into(&window, &mut ctx)?;
@@ -666,10 +665,10 @@ impl Child {
         match self {
             Child::Composite(decl) => {
                 let runtime = Composite_runtime::new(parent)?;
-                if let Some(layout) = decl.layout.as_ref().map(Layout::build) {
-                    runtime.set_layout(layout);
+                if let Some(layout_decl) = decl.layout.as_ref() {
+                    runtime.set_layout(layout_decl.build()?);
                 }
-                apply_options(&runtime, &decl.options, parent);
+                apply_options(&runtime, &decl.options, parent)?;
                 ctx.insert(&decl.name, runtime.core().clone())?;
                 for child in decl.children {
                     child.build_into(&runtime, ctx)?;
@@ -678,10 +677,10 @@ impl Child {
             Child::GroupBox(decl) => {
                 let runtime = GroupBox_runtime::new(parent)?;
                 runtime.set_title(&decl.title)?;
-                if let Some(layout) = decl.layout.as_ref().map(Layout::build) {
-                    runtime.set_layout(layout);
+                if let Some(layout_decl) = decl.layout.as_ref() {
+                    runtime.set_layout(layout_decl.build()?);
                 }
-                apply_options(&runtime, &decl.options, parent);
+                apply_options(&runtime, &decl.options, parent)?;
                 ctx.insert(&decl.name, runtime.core().clone())?;
                 for child in decl.children {
                     child.build_into(&runtime, ctx)?;
@@ -690,19 +689,19 @@ impl Child {
             Child::Label(decl) => {
                 let runtime = Label_runtime::new(parent)?;
                 runtime.set_text(&decl.text)?;
-                apply_options(&runtime, &decl.options, parent);
+                apply_options(&runtime, &decl.options, parent)?;
                 ctx.insert(&decl.name, runtime.core().clone())?;
             }
             Child::PushButton(decl) => {
                 let runtime = PushButton_runtime::new(parent)?;
                 runtime.set_text(&decl.text)?;
-                apply_options(&runtime, &decl.options, parent);
+                apply_options(&runtime, &decl.options, parent)?;
                 ctx.insert(&decl.name, runtime.core().clone())?;
             }
             Child::LineEdit(decl) => {
                 let runtime = LineEdit_runtime::new(parent)?;
                 runtime.set_text(&decl.text)?;
-                apply_options(&runtime, &decl.options, parent);
+                apply_options(&runtime, &decl.options, parent)?;
                 ctx.insert(&decl.name, runtime.core().clone())?;
             }
             Child::TextEdit(decl) => {
@@ -712,19 +711,19 @@ impl Child {
                 if decl.read_only {
                     runtime.set_read_only(true)?;
                 }
-                apply_options(&runtime, &decl.options, parent);
+                apply_options(&runtime, &decl.options, parent)?;
                 ctx.insert(&decl.name, runtime.core().clone())?;
             }
             Child::CheckBox(decl) => {
                 let runtime = CheckBox_runtime::new(parent)?;
                 runtime.set_text(&decl.text)?;
-                apply_options(&runtime, &decl.options, parent);
+                apply_options(&runtime, &decl.options, parent)?;
                 ctx.insert(&decl.name, runtime.core().clone())?;
             }
             Child::RadioButton(decl) => {
                 let runtime = RadioButton_runtime::new(parent)?;
                 runtime.set_text(&decl.text)?;
-                apply_options(&runtime, &decl.options, parent);
+                apply_options(&runtime, &decl.options, parent)?;
                 ctx.insert(&decl.name, runtime.core().clone())?;
             }
             Child::ProgressBar(decl) => {
@@ -735,7 +734,7 @@ impl Child {
                 if let Some(value) = decl.value {
                     runtime.set_value(value);
                 }
-                apply_options(&runtime, &decl.options, parent);
+                apply_options(&runtime, &decl.options, parent)?;
                 ctx.insert(&decl.name, runtime.core().clone())?;
             }
             Child::Slider(decl) => {
@@ -746,12 +745,12 @@ impl Child {
                 if let Some(value) = decl.value {
                     runtime.set_value(value);
                 }
-                apply_options(&runtime, &decl.options, parent);
+                apply_options(&runtime, &decl.options, parent)?;
                 ctx.insert(&decl.name, runtime.core().clone())?;
             }
             Child::CustomWidget(decl) => {
                 let runtime = CustomWidget_runtime::new(parent, decl.paint)?;
-                apply_options(&runtime, &decl.options, parent);
+                apply_options(&runtime, &decl.options, parent)?;
                 ctx.insert(&decl.name, runtime.core().clone())?;
             }
             Child::Custom(child) => {
@@ -786,7 +785,11 @@ impl BuildContext {
 
 /// Applies the common options; the stretch factor goes through the
 /// parent's box layout, which must already exist.
-fn apply_options<W: Widget>(widget: &W, options: &WidgetOptions, parent: &dyn Container) {
+fn apply_options<W: Widget>(
+    widget: &W,
+    options: &WidgetOptions,
+    parent: &dyn Container,
+) -> Result<()> {
     if let Some(visible) = options.visible {
         widget.set_visible(visible);
     }
@@ -807,8 +810,9 @@ fn apply_options<W: Widget>(widget: &W, options: &WidgetOptions, parent: &dyn Co
     {
         // Applied after the child exists, as the spec requires;
         // BoxLayout relayouts on stretch changes.
-        layout.set_stretch_factor(widget, factor);
+        layout.set_stretch_factor(widget, factor)?;
     }
+    Ok(())
 }
 
 /// A built declarative tree: owns the main window and provides
