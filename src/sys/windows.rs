@@ -92,6 +92,9 @@ const MAIN_WINDOW_CLASS: PCWSTR = w!("XUI_MainWindow_Class");
 /// controls keep their system window procedure, so it is sent to
 /// the parent, whose procedure is ours.
 const WM_XUI_POSTED_TEXT: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 1;
+// The tray callback (walk's notifyIconMessageId): the shell posts
+// it to the owner window with the mouse/NIN code in lParam.
+const WM_XUI_TRAY: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 2;
 
 /// `SBT_CENTER`/`SBT_RIGHT`, which windows-rs does not generate:
 /// the style bits of `SB_SETTEXT` (0x0200/0x0400, or'd with the
@@ -441,6 +444,10 @@ fn dispatch(core: &Rc<Core>, msg: u32, wp: usize, lp: isize) -> Option<isize> {
     // control that queued it.
     if msg == WM_XUI_POSTED_TEXT {
         crate::widgets::drain_posted_text(lp as NativeId);
+        return Some(0);
+    }
+    if msg == WM_XUI_TRAY && core.kind == Kind::MainWindow {
+        crate::widgets::notifyicon::tray_callback(core.id, lp as u32);
         return Some(0);
     }
     if msg == WM_GETDLGCODE
@@ -3522,4 +3529,233 @@ pub(crate) fn focus_first_tabstop(id: NativeId) {
             let _ = SetFocus(Some(found));
         }
     }
+}
+
+// ---------------------------------------------------------------------------
+// NotifyIcon (walk's notifyicon.go): the shell's notification area.
+// ---------------------------------------------------------------------------
+
+thread_local! {
+    /// The HICON each window's tray icon currently holds — its own
+    /// copy, destroyed on replace or delete (like WINDOW_ICONS).
+    static TRAY_ICONS: RefCell<HashMap<NativeId, HICON>> = RefCell::new(HashMap::new());
+}
+
+/// The NOTIFYICONDATA walk builds: the v3 layout (cbSize stops
+/// before guidItem/hBalloonIcon) with `NOTIFYICON_VERSION`, so the
+/// callback carries the mouse message directly in lParam.
+fn tray_data(window: NativeId) -> windows::Win32::UI::Shell::NOTIFYICONDATAW {
+    use windows::Win32::UI::Shell::NOTIFYICONDATAW;
+    let mut nid = NOTIFYICONDATAW {
+        hWnd: HWND(window as *mut c_void),
+        uID: 0,
+        ..Default::default()
+    };
+    // The current struct size: the shell accepts it for every
+    // NOTIFYICON_VERSION and reads only what the version defines.
+    nid.cbSize = std::mem::size_of::<NOTIFYICONDATAW>() as u32;
+    nid
+}
+
+fn tray_modify(nid: &mut windows::Win32::UI::Shell::NOTIFYICONDATAW) -> Result<()> {
+    use windows::Win32::UI::Shell::{Shell_NotifyIconW, NIM_MODIFY};
+    let ok = unsafe { Shell_NotifyIconW(NIM_MODIFY, nid) };
+    if ok.as_bool() {
+        Ok(())
+    } else {
+        Err(crate::error::Error::Invalid(
+            "Shell_NotifyIcon (modify) failed".into(),
+        ))
+    }
+}
+
+pub(crate) fn tray_add(window: NativeId) -> Result<()> {
+    use windows::Win32::UI::Shell::{
+        Shell_NotifyIconW, NIF_MESSAGE, NIF_STATE, NIM_ADD, NIM_SETVERSION, NIS_HIDDEN,
+        NOTIFYICON_VERSION,
+    };
+    let mut nid = tray_data(window);
+    nid.uFlags = NIF_MESSAGE | NIF_STATE;
+    nid.dwState = NIS_HIDDEN;
+    nid.dwStateMask = NIS_HIDDEN;
+    nid.uCallbackMessage = WM_XUI_TRAY;
+    let added = unsafe { Shell_NotifyIconW(NIM_ADD, &nid) };
+    if !added.as_bool() {
+        let last = unsafe { windows::Win32::Foundation::GetLastError() };
+        return Err(crate::error::Error::Invalid(format!(
+            "Shell_NotifyIcon (add) failed: {last:?} ({:#x})",
+            last.0
+        )));
+    }
+    // XP-compatible message behavior (walk's version choice):
+    // lParam carries the mouse/NIN code directly.
+    nid.Anonymous.uVersion = NOTIFYICON_VERSION;
+    let _ = unsafe { Shell_NotifyIconW(NIM_SETVERSION, &nid) };
+    Ok(())
+}
+
+pub(crate) fn tray_set_icon(window: NativeId, icon: Option<&crate::icon::Icon>) -> Result<()> {
+    use windows::Win32::UI::Shell::NIF_ICON;
+    use windows::Win32::UI::WindowsAndMessaging::DestroyIcon;
+
+    let mut nid = tray_data(window);
+    nid.uFlags = NIF_ICON;
+    let previous = TRAY_ICONS.with(|icons| icons.borrow_mut().remove(&window));
+    match icon {
+        Some(icon) => {
+            let Some(hicon) = create_icon(&icon.pixels) else {
+                return Err(crate::error::Error::Invalid(
+                    "cannot create the tray icon".into(),
+                ));
+            };
+            nid.hIcon = hicon;
+            TRAY_ICONS.with(|icons| icons.borrow_mut().insert(window, hicon));
+        }
+        None => {
+            nid.hIcon = HICON::default();
+        }
+    }
+    if let Err(error) = tray_modify(&mut nid) {
+        // Put the old handle back: the modify failed, so the
+        // shell still shows the previous icon.
+        if let Some(previous) = previous {
+            TRAY_ICONS.with(|icons| icons.borrow_mut().insert(window, previous));
+        }
+        return Err(error);
+    }
+    if let Some(previous) = previous {
+        unsafe {
+            let _ = DestroyIcon(previous);
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn tray_set_tool_tip(window: NativeId, tool_tip: &str) -> Result<()> {
+    use windows::Win32::UI::Shell::NIF_TIP;
+    let mut nid = tray_data(window);
+    nid.uFlags = NIF_TIP;
+    // v3's szTip holds 128 units including the terminator.
+    let mut tip: Vec<u16> = tool_tip.encode_utf16().collect();
+    tip.truncate(127);
+    tip.push(0);
+    for (slot, unit) in nid.szTip.iter_mut().zip(tip) {
+        *slot = unit;
+    }
+    tray_modify(&mut nid)
+}
+
+pub(crate) fn tray_set_visible(window: NativeId, visible: bool) -> Result<()> {
+    use windows::Win32::UI::Shell::{NIF_STATE, NIS_HIDDEN};
+    let mut nid = tray_data(window);
+    nid.uFlags = NIF_STATE;
+    nid.dwStateMask = NIS_HIDDEN;
+    if !visible {
+        nid.dwState = NIS_HIDDEN;
+    }
+    tray_modify(&mut nid)
+}
+
+pub(crate) fn tray_show_message(
+    window: NativeId,
+    title: &str,
+    info: &str,
+    kind: crate::widgets::BalloonKind,
+    icon: Option<&crate::icon::Icon>,
+) -> Result<()> {
+    use windows::Win32::UI::Shell::{
+        NIF_ICON, NIF_INFO, NIIF_ERROR, NIIF_INFO, NIIF_NONE, NIIF_USER, NIIF_WARNING,
+    };
+    let mut nid = tray_data(window);
+    nid.uFlags = NIF_INFO;
+    nid.dwInfoFlags = match kind {
+        crate::widgets::BalloonKind::None => NIIF_NONE,
+        crate::widgets::BalloonKind::Info => NIIF_INFO,
+        crate::widgets::BalloonKind::Warning => NIIF_WARNING,
+        crate::widgets::BalloonKind::Error => NIIF_ERROR,
+        crate::widgets::BalloonKind::Custom => NIIF_USER,
+    };
+    if kind == crate::widgets::BalloonKind::Custom
+        && let Some(icon) = icon
+    {
+        let Some(hicon) = create_icon(&icon.pixels) else {
+            return Err(crate::error::Error::Invalid(
+                "cannot create the balloon icon".into(),
+            ));
+        };
+        nid.hIcon = hicon;
+        nid.uFlags |= NIF_ICON;
+    }
+    let mut title16: Vec<u16> = title.encode_utf16().collect();
+    title16.truncate(63);
+    title16.push(0);
+    for (slot, unit) in nid.szInfoTitle.iter_mut().zip(title16) {
+        *slot = unit;
+    }
+    let mut info16: Vec<u16> = info.encode_utf16().collect();
+    info16.truncate(255);
+    info16.push(0);
+    for (slot, unit) in nid.szInfo.iter_mut().zip(info16) {
+        *slot = unit;
+    }
+    tray_modify(&mut nid)
+}
+
+pub(crate) fn tray_delete(window: NativeId) -> Result<()> {
+    use windows::Win32::UI::Shell::{Shell_NotifyIconW, NIM_DELETE};
+    use windows::Win32::UI::WindowsAndMessaging::DestroyIcon;
+    let nid = tray_data(window);
+    let removed = unsafe { Shell_NotifyIconW(NIM_DELETE, &nid) };
+    if let Some(icon) = TRAY_ICONS.with(|icons| icons.borrow_mut().remove(&window)) {
+        unsafe {
+            let _ = DestroyIcon(icon);
+        }
+    }
+    if removed.as_bool() {
+        Ok(())
+    } else {
+        Err(crate::error::Error::Invalid(
+            "Shell_NotifyIcon (delete) failed".into(),
+        ))
+    }
+}
+
+pub(crate) fn tray_show_context_menu(window: NativeId, nodes: &[MenuNode]) -> Result<()> {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        TrackPopupMenuEx, TPM_NOANIMATION, TPM_RIGHTBUTTON, WM_NULL,
+    };
+    let hwnd = HWND(window as *mut c_void);
+    let (x, y) = cursor_position();
+    unsafe {
+        let menu = CreatePopupMenu().map_err(|e| Error::Platform(format!("CreatePopupMenu: {e}")))?;
+        build_menu(menu, nodes)?;
+        // The foreground call and the WM_NULL follow are the
+        // TrackPopupMenu contract (walk does the same) so the
+        // menu dismisses cleanly when focus moves away.
+        let _ = SetForegroundWindow(hwnd);
+        // No TPM_RETURNCMD: the items arrive as WM_COMMAND on the
+        // owner window, exactly like the menu bar, and the normal
+        // dispatch raises the actions (walk's own wndproc routes
+        // them itself, which is why it asks for the id instead).
+        let _ = TrackPopupMenuEx(
+            menu,
+            (TPM_NOANIMATION | TPM_RIGHTBUTTON).0,
+            x,
+            y,
+            hwnd,
+            None,
+        );
+        let _ = PostMessageW(Some(hwnd), WM_NULL, WPARAM(0), LPARAM(0));
+        let _ = DestroyMenu(menu);
+    }
+    Ok(())
+}
+
+pub(crate) fn cursor_position() -> (i32, i32) {
+    use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
+    let mut point = POINT::default();
+    unsafe {
+        let _ = GetCursorPos(&mut point);
+    }
+    (point.x, point.y)
 }

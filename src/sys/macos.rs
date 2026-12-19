@@ -859,3 +859,52 @@ pub(crate) fn set_value(_id: NativeId, _value: i32) {}
 pub(crate) fn value(_id: NativeId) -> i32 {
     0
 }
+
+
+// ---------------------------------------------------------------------------
+// NotifyIcon: no tray on this platform (GTK4 removed the tray icon
+// API; walk's tray is Windows-only). The calls are no-ops — the
+// object exists, the shell calls do nothing, the events never fire.
+// ---------------------------------------------------------------------------
+
+pub(crate) fn tray_add(_window: NativeId) -> Result<()> {
+    Ok(())
+}
+
+pub(crate) fn tray_set_icon(_window: NativeId, _icon: Option<&crate::icon::Icon>) -> Result<()> {
+    Ok(())
+}
+
+pub(crate) fn tray_set_tool_tip(_window: NativeId, _tool_tip: &str) -> Result<()> {
+    Ok(())
+}
+
+pub(crate) fn tray_set_visible(_window: NativeId, _visible: bool) -> Result<()> {
+    Ok(())
+}
+
+pub(crate) fn tray_show_message(
+    _window: NativeId,
+    _title: &str,
+    _info: &str,
+    _kind: crate::widgets::BalloonKind,
+    _icon: Option<&crate::icon::Icon>,
+) -> Result<()> {
+    Ok(())
+}
+
+pub(crate) fn tray_delete(_window: NativeId) -> Result<()> {
+    Ok(())
+}
+
+// Only the tray dispatch calls these — a Windows-only path (the
+// unit tests keep it alive in test builds).
+#[allow(dead_code)]
+pub(crate) fn tray_show_context_menu(_window: NativeId, _nodes: &[crate::menu::MenuNode]) -> Result<()> {
+    Ok(())
+}
+
+#[allow(dead_code)]
+pub(crate) fn cursor_position() -> (i32, i32) {
+    (0, 0)
+}

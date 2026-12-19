@@ -238,6 +238,7 @@ impl Api {
         let special = matches!(
             name,
             "Action" | "Menu" | "MenuBar" | "FileDialog" | "msg_box" | "TabPage"
+                | "NotifyIcon"
         );
         if !self.widgets.contains(name) && !special {
             return None;
@@ -335,6 +336,9 @@ impl Api {
             "Action" | "Menu" | "MenuBar" => Some("set_menu"),
             "FileDialog" => Some("show_file_dialog"),
             "msg_box" => Some("msg_box"),
+            // The tray: added on every backend (the no-op side is
+            // documented, not gated).
+            "NotifyIcon" => Some("tray_add"),
             _ => None,
         };
         let Some(entry) = entry else {
