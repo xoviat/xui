@@ -82,6 +82,7 @@ pub mod progressindicator;
 pub mod settings;
 mod sys;
 mod tableview;
+mod treeview;
 mod widgets;
 
 pub use accessibility::{AccLiveSetting, AccRole, AccState};
@@ -107,6 +108,7 @@ pub use dialog::{
 };
 pub use menu::{Action, Menu, MenuBar, MenuNode};
 pub use tableview::{TableModel, TableView, TableViewColumn};
+pub use treeview::{TreeItem, TreeModel, TreeView};
 pub use widgets::{
     BalloonKind, CheckBox, Composite, CustomWidget, Dialog, GradientComposite, GroupBox, HSpacer,
     ImageView, ImageViewMode, Label, LineEdit, LinkLabel, LinkLabelLink, ListBox, LogOutput,

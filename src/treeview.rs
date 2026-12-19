@@ -1,0 +1,190 @@
+//! TreeView — a hierarchical item view, port of walk's
+//! `treeview.go` and the `TreeItem`/`TreeModel` interfaces from
+//! `models.go`.
+//!
+//! The model is a pair of object-safe traits: items expose their
+//! text and children (lazily — a model may populate on first
+//! count, as the filebrowser example's `Directory` does), and
+//! the model exposes its roots plus one change event. walk has
+//! four fine-grained model events (`ItemsReset`, `ItemChanged`,
+//! `ItemInserted`, `ItemRemoved`); v1 collapses them to
+//! [`TreeModel::items_changed`], which reloads the view — the
+//! filebrowser example publishes none of them for the tree.
+//!
+//! Item images (walk's optional `Image()`) are not ported yet;
+//! neither are `ItemAt`/`ItemHeight`/`TVN_GETDISPINFO`-style lazy
+//! text — the text is read when an item is inserted.
+
+use std::cell::RefCell;
+use std::rc::{Rc, Weak};
+
+use crate::core::{Core, Kind, Widget};
+use crate::error::Result;
+use crate::event::Event;
+use crate::sys;
+
+/// One node of a tree (walk's `TreeItem` interface).
+pub trait TreeItem: 'static {
+    /// The item's text (walk's `Text`).
+    fn text(&self) -> String;
+
+    /// The parent item, `None` for roots (walk's `Parent` —
+    /// walk returns a nil interface there).
+    fn parent(&self) -> Option<Weak<dyn TreeItem>>;
+
+    /// The number of children (walk's `ChildCount`). Lazy models
+    /// may populate here on first call, as walk's filebrowser
+    /// `Directory` does.
+    fn child_count(&self) -> usize;
+
+    /// The child at `index` (walk's `ChildAt`).
+    fn child_at(&self, index: usize) -> Option<Rc<dyn TreeItem>>;
+
+    /// Whether the item has children — the expander's
+    /// visibility. The default asks [`child_count`](Self::child_count);
+    /// a model that can answer cheaper without populating
+    /// overrides it (walk's optional `HasChilder`).
+    fn has_child(&self) -> bool {
+        self.child_count() > 0
+    }
+}
+
+/// The data a [`TreeView`] shows (walk's `TreeModel` interface).
+pub trait TreeModel: 'static {
+    /// Whether the model prefers on-demand population (walk's
+    /// `LazyPopulation`) — informational for the view; children
+    /// are read lazily either way.
+    fn lazy_population(&self) -> bool {
+        false
+    }
+
+    /// The number of root items (walk's `RootCount`).
+    fn root_count(&self) -> usize;
+
+    /// The root at `index` (walk's `RootAt`).
+    fn root_at(&self, index: usize) -> Option<Rc<dyn TreeItem>>;
+
+    /// Published when the structure changed — the view reloads
+    /// (walk's `ItemsReset`/`ItemChanged`/`ItemInserted`/
+    /// `ItemRemoved`, collapsed to one refresh event for v1).
+    fn items_changed(&self) -> Event;
+}
+
+/// A hierarchical item view (walk's `TreeView`).
+pub struct TreeView {
+    core: Rc<Core>,
+    model: RefCell<Option<Rc<dyn TreeModel>>>,
+}
+
+impl TreeView {
+    /// Creates a tree view under `parent` (walk's
+    /// `NewTreeView`).
+    pub fn new(parent: &dyn crate::core::Container) -> Result<TreeView> {
+        let core = crate::widgets::create_child(
+            Kind::TreeView,
+            parent.core(),
+            crate::layout::Orientation::Vertical,
+        )?;
+        parent.add_child(&core)?;
+        Ok(TreeView {
+            core,
+            model: RefCell::new(None),
+        })
+    }
+
+    /// The model currently shown (walk's `Model`).
+    pub fn model(&self) -> Option<Rc<dyn TreeModel>> {
+        self.model.borrow().clone()
+    }
+
+    /// Sets the model and (re)builds the roots (walk's
+    /// `SetModel`). `None` clears the view.
+    pub fn set_model(&self, model: Option<Rc<dyn TreeModel>>) -> Result<()> {
+        *self.model.borrow_mut() = model.clone();
+        sys::tree_set_model(self.core.id, model.as_ref())
+    }
+
+    /// The selected item (walk's `CurrentItem`); `None` when
+    /// nothing is selected.
+    pub fn current_item(&self) -> Option<Rc<dyn TreeItem>> {
+        sys::tree_current_item(self.core.id)
+    }
+
+    /// Selects `item`, inserting and expanding its ancestors if
+    /// the model has not populated them yet (walk's
+    /// `SetCurrentItem`).
+    pub fn set_current_item(&self, item: &Rc<dyn TreeItem>) -> Result<()> {
+        sys::tree_select_item(self.core.id, item)
+    }
+
+    /// Scrolls the item into view (walk's `EnsureVisible`).
+    pub fn ensure_visible(&self, item: &Rc<dyn TreeItem>) -> Result<()> {
+        sys::tree_ensure_visible(self.core.id, item)
+    }
+
+    /// Whether `item` is expanded (walk's `Expanded`).
+    pub fn expanded(&self, item: &Rc<dyn TreeItem>) -> bool {
+        sys::tree_expanded(self.core.id, item)
+    }
+
+    /// Expands or collapses `item` (walk's `SetExpanded`).
+    pub fn set_expanded(&self, item: &Rc<dyn TreeItem>, expanded: bool) -> Result<()> {
+        sys::tree_set_expanded(self.core.id, item, expanded)
+    }
+
+    /// Published when the selection changes; read the new item
+    /// with [`current_item`](Self::current_item) (walk passes it
+    /// to `CurrentItemChanged` handlers directly).
+    pub fn current_item_changed(&self) -> Event {
+        self.core.tree_current_item_changed.clone()
+    }
+
+    /// Convenience for [`current_item_changed`](Self::current_item_changed).
+    pub fn on_current_item_changed<F: Fn() + 'static>(&self, handler: F) {
+        self.core.tree_current_item_changed.attach(handler);
+    }
+
+    /// Published when an item is activated (double click or
+    /// Enter; walk's `ItemActivated`).
+    pub fn item_activated(&self) -> Event {
+        self.core.tree_item_activated.clone()
+    }
+
+    /// Convenience for [`item_activated`](Self::item_activated).
+    pub fn on_item_activated<F: Fn() + 'static>(&self, handler: F) {
+        self.core.tree_item_activated.attach(handler);
+    }
+
+    /// Published when an item was expanded or collapsed; the item
+    /// is [`expanded_item`](Self::expanded_item) (walk's
+    /// `ExpandedChanged` carries it).
+    pub fn expanded_changed(&self) -> Event {
+        self.core.tree_expanded_changed.clone()
+    }
+
+    /// Convenience for [`expanded_changed`](Self::expanded_changed).
+    pub fn on_expanded_changed<F: Fn() + 'static>(&self, handler: F) {
+        self.core.tree_expanded_changed.attach(handler);
+    }
+
+    /// The item of the last [`expanded_changed`](Self::expanded_changed)
+    /// publish.
+    pub fn expanded_item(&self) -> Option<Rc<dyn TreeItem>> {
+        self.core.tree_expanded_item.borrow().clone()
+    }
+}
+
+impl Widget for TreeView {
+    fn core(&self) -> &Rc<Core> {
+        &self.core
+    }
+}
+
+/// The backends publish the three view events through the core
+/// (the registry lookup gives them the `TreeView`'s slot); the
+/// expansion payload lands here first, walk's `TreeItemEvent`.
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+pub(crate) fn raise_expanded_changed(core: &Core, item: Rc<dyn TreeItem>) {
+    *core.tree_expanded_item.borrow_mut() = Some(item);
+    core.raise_tree_expanded_changed();
+}

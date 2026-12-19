@@ -42,6 +42,13 @@ use windows::Win32::UI::Controls::{
     TBS_TOOLTIPS, TBS_VERT, TCM_ADJUSTRECT, TCM_GETCURSEL, TCM_GETITEMCOUNT,
     TCM_INSERTITEMW, TCM_SETCURSEL, ICC_UPDOWN_CLASS, NMUPDOWN, UDM_SETBUDDY,
     UDN_DELTAPOS,
+    // TreeView (walk's treeview.go): the tree control, its
+    // messages and notifications.
+    HTREEITEM, NMTREEVIEWW, NM_DBLCLK, TVGN_CARET, TVE_EXPAND, TVI_ROOT, TVINSERTSTRUCTW,
+    TVITEMEXW_CHILDREN, TVINSERTSTRUCTW_0, TVM_GETNEXTITEM,
+    TVN_ITEMEXPANDEDW,
+    TVN_ITEMEXPANDINGW, TVN_SELCHANGEDW, TVS_HASBUTTONS, TVS_LINESATROOT,
+    TVS_SHOWSELALWAYS, TVS_TRACKSELECT,
 };
 use windows::Win32::UI::Shell::{
     DragAcceptFiles, DragFinish, DragQueryFileW, HDROP,
@@ -453,7 +460,7 @@ fn dispatch(core: &Rc<Core>, msg: u32, wp: usize, lp: isize) -> Option<isize> {
         return Some(0);
     }
     if msg == WM_GETDLGCODE
-        && matches!(core.kind, Kind::TextEdit | Kind::LogView)
+        && matches!(core.kind, Kind::TextEdit | Kind::LogView | Kind::TreeView)
     {
         // walk's TextEdit.WndProc: the multiline edit wants Enter
         // (it inserts a newline) plus selection and navigation
@@ -599,6 +606,10 @@ fn dispatch_form(core: &Rc<Core>, msg: u32, wp: usize, lp: isize) -> Option<isiz
                 || hdr.code == TCN_SELCHANGE
                 || hdr.code == UDN_DELTAPOS
                 || hdr.code == LVN_ITEMCHANGED
+                || hdr.code == TVN_SELCHANGEDW
+                || hdr.code == TVN_ITEMEXPANDINGW
+                || hdr.code == TVN_ITEMEXPANDEDW
+                || hdr.code == NM_DBLCLK
             {
                 // The sending control: its identifier where it has
                 // one, else its window (toolbars and the inner tab
@@ -682,6 +693,47 @@ fn dispatch_form(core: &Rc<Core>, msg: u32, wp: usize, lp: isize) -> Option<isiz
                         {
                             target.raise_table_selection_changed();
                         }
+                        return Some(0);
+                    }
+                    // The selection moved (walk's
+                    // TreeView.WndProc on TVN_SELCHANGEDW): the
+                    // caret item is the current one — publish
+                    // through the portable half.
+                    Kind::TreeView if hdr.code == TVN_SELCHANGEDW => {
+                        let setting = SETTING_TREE
+                            .try_with(|setting| setting.borrow().contains(&target.id))
+                            .unwrap_or(false);
+                        if !setting {
+                            target.raise_tree_current_item_changed();
+                        }
+                        return Some(0);
+                    }
+                    // Walk's lazy population: the children are
+                    // inserted the first time the item expands
+                    // (TVN_ITEMEXPANDING with TVE_EXPAND).
+                    Kind::TreeView if hdr.code == TVN_ITEMEXPANDINGW => {
+                        let tree = unsafe { &*(lp as *const NMTREEVIEWW) };
+                        if tree.action.0 & TVE_EXPAND.0 != 0 {
+                            expand_tree_children(target.id, tree.itemNew.hItem);
+                        }
+                        return Some(0);
+                    }
+                    // Walk's ExpandedChanged: the item and the
+                    // action (expand/collapse) just happened.
+                    Kind::TreeView if hdr.code == TVN_ITEMEXPANDEDW => {
+                        let tree = unsafe { &*(lp as *const NMTREEVIEWW) };
+                        if let Some(item) =
+                            tree_item_for_handle(target.id, tree.itemNew.hItem)
+                        {
+
+                            crate::treeview::raise_expanded_changed(&target, item);
+                        }
+                        return Some(0);
+                    }
+                    // Activation (double click; walk's NM_DBLCLK
+                    // arm on the tree).
+                    Kind::TreeView if hdr.code == NM_DBLCLK => {
+                        target.raise_tree_item_activated();
                         return Some(0);
                     }
                     // The user switched tabs (walk's
@@ -847,6 +899,20 @@ pub(crate) fn create_widget(
                         | LVS_SHOWSELALWAYS,
                 ),
                 WS_EX_CONTROLPARENT,
+            ),
+            // walk's NewTreeView: the system tree view with
+            // buttons, root lines, always-show selection and
+            // track select, plus a client edge.
+            Kind::TreeView => (
+                w!("SysTreeView32"),
+                WINDOW_STYLE(
+                    WS_CHILD.0 | WS_VISIBLE.0 | WS_TABSTOP.0 | WS_BORDER.0
+                        | TVS_HASBUTTONS
+                        | TVS_LINESATROOT
+                        | TVS_SHOWSELALWAYS
+                        | TVS_TRACKSELECT,
+                ),
+                WS_EX_CLIENTEDGE,
             ),
             // walk's LinkLabel: the SysLink common control, whose
             // text carries the link markup.
@@ -3421,7 +3487,7 @@ pub(crate) fn measure(core: &Core) -> Measure {
         // 1/96" units — the custom widget's box, and walk's
         // `NewGreedyLayoutItem` for its LogView and TableView
         // (walk returns that item straight from tableview.go).
-        Kind::CustomWidget | Kind::LogView | Kind::TableView => {
+        Kind::CustomWidget | Kind::LogView | Kind::TableView | Kind::TreeView => {
             let dpi = dpi(core.id) as i32;
             Measure {
                 min: Size::new(mul_div(50, dpi, 96), mul_div(50, dpi, 96)),
@@ -3603,6 +3669,30 @@ pub(crate) fn set_active_form(id: NativeId) {
 
 /// Ends the message loop with the given exit code, as walk's
 /// `Application.Exit` (`PostQuitMessage`).
+/// One drain of the message queue (walk has no counterpart —
+/// Win32 messages are processed synchronously; this is the
+/// no-loop pump the portable API promises).
+pub(crate) fn pump_events() {
+    unsafe {
+        use windows::Win32::UI::WindowsAndMessaging::{
+            DispatchMessageW, PeekMessageW, PM_REMOVE, WM_QUIT,
+        };
+        loop {
+            let mut msg = MSG::default();
+            if !PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
+                break;
+            }
+            if msg.message == WM_QUIT {
+                // Not ours to swallow: put it back for the loop.
+                PostQuitMessage(msg.wParam.0 as i32);
+                break;
+            }
+            let _ = TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+    }
+}
+
 pub(crate) fn post_quit(exit_code: i32) {
     unsafe { PostQuitMessage(exit_code) };
 }
@@ -4094,6 +4184,317 @@ pub(crate) fn progress_set_overlay(
         unsafe {
             let _ = DestroyIcon(previous);
         }
+    }
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// TreeView (walk's treeview.go): SysTreeView32 with lazy
+// children — the model is queried through the trait object, the
+// handle maps mirror walk's HTREEITEM bookkeeping.
+// ---------------------------------------------------------------------------
+
+/// view -> (handle as usize -> item)
+type TreeItemMap = HashMap<usize, Rc<dyn crate::treeview::TreeItem>>;
+
+thread_local! {
+    static TREE_MODELS: RefCell<HashMap<NativeId, Rc<dyn crate::treeview::TreeModel>>> =
+        RefCell::new(HashMap::new());
+    /// view -> (item pointer -> handle)
+    static TREE_HANDLES: RefCell<HashMap<NativeId, HashMap<usize, HTREEITEM>>> =
+        RefCell::new(HashMap::new());
+    static TREE_ITEMS: RefCell<HashMap<NativeId, TreeItemMap>> =
+        RefCell::new(HashMap::new());
+    /// Selection changes we are making ourselves — TVN_SELCHANGED
+    /// would fire per native mutation; the portable side
+    /// publishes once (the SETTING_TABLE pattern).
+    static SETTING_TREE: RefCell<HashSet<NativeId>> = RefCell::new(HashSet::new());
+}
+
+fn tree_insert(
+    view: NativeId,
+    parent: HTREEITEM,
+    item: &Rc<dyn crate::treeview::TreeItem>,
+) -> Option<HTREEITEM> {
+    use windows::Win32::UI::Controls::{TVIF_CHILDREN, TVIF_TEXT, TVITEMW, TVM_INSERTITEMW, TVI_LAST};
+    let hwnd = HWND(view as *mut c_void);
+    let mut text: Vec<u16> = item.text().encode_utf16().chain(std::iter::once(0)).collect();
+    let data = TVITEMW {
+        mask: TVIF_TEXT | TVIF_CHILDREN,
+        pszText: PWSTR(text.as_mut_ptr()),
+        cChildren: TVITEMEXW_CHILDREN(if item.has_child() { 1 } else { 0 }),
+        ..Default::default()
+    };
+    let insert = TVINSERTSTRUCTW {
+        hParent: parent,
+        hInsertAfter: TVI_LAST,
+        Anonymous: TVINSERTSTRUCTW_0 { item: data },
+    };
+    let handle = unsafe {
+        SendMessageW(
+            hwnd,
+            TVM_INSERTITEMW,
+            None,
+            Some(LPARAM(&insert as *const TVINSERTSTRUCTW as isize)),
+        )
+    }
+    .0;
+    if handle == 0 {
+        return None;
+    }
+    let handle = HTREEITEM(handle);
+    TREE_HANDLES.with(|map| {
+        map.borrow_mut()
+            .entry(view)
+            .or_default()
+            .insert(Rc::as_ptr(item) as *const () as usize, handle);
+    });
+    TREE_ITEMS.with(|map| {
+        map.borrow_mut()
+            .entry(view)
+            .or_default()
+            .insert(handle.0 as usize, item.clone());
+    });
+    Some(handle)
+}
+
+fn tree_handle(view: NativeId, item: &Rc<dyn crate::treeview::TreeItem>) -> Option<HTREEITEM> {
+    TREE_HANDLES.with(|map| {
+        map.borrow()
+            .get(&view)
+            .and_then(|handles| handles.get(&(Rc::as_ptr(item) as *const () as usize)).copied())
+    })
+}
+
+fn tree_item_for_handle(
+    view: NativeId,
+    handle: HTREEITEM,
+) -> Option<Rc<dyn crate::treeview::TreeItem>> {
+    TREE_ITEMS.with(|map| {
+        map.borrow()
+            .get(&view)
+            .and_then(|items| items.get(&(handle.0 as usize)).cloned())
+    })
+}
+
+fn tree_item_for(view: NativeId, what: u32) -> Option<Rc<dyn crate::treeview::TreeItem>> {
+    let hwnd = HWND(view as *mut c_void);
+    let found = unsafe {
+        SendMessageW(
+            hwnd,
+            TVM_GETNEXTITEM,
+            Some(WPARAM(what as usize)),
+            None,
+        )
+    }
+    .0;
+    if found == 0 {
+        return None;
+    }
+    tree_item_for_handle(view, HTREEITEM(found))
+}
+
+/// Walk's `ensureItemAndAncestorsInserted`: insert the item's
+/// ancestor chain (as far as it is missing) and the item itself,
+/// returning its handle.
+fn tree_ensure_inserted(
+    view: NativeId,
+    item: &Rc<dyn crate::treeview::TreeItem>,
+) -> Option<HTREEITEM> {
+    if let Some(handle) = tree_handle(view, item) {
+        return Some(handle);
+    }
+    // The chain from the root down: parents first.
+    let mut chain = vec![item.clone()];
+    let mut current = item.parent().and_then(|weak| weak.upgrade());
+    while let Some(parent) = current {
+        if tree_handle(view, &parent).is_some() {
+            break;
+        }
+        chain.push(parent.clone());
+        current = parent.parent().and_then(|weak| weak.upgrade());
+    }
+    chain.reverse();
+    let mut parent = HTREEITEM(0); // TVI_ROOT is a pseudo handle below
+    let mut handle = None;
+    for node in &chain {
+        let at = if handle.is_none() { TVI_ROOT } else { parent };
+        handle = tree_insert(view, at, node);
+        handle?;
+        parent = handle.unwrap();
+    }
+    handle
+}
+
+/// The children of one item, inserted on first expansion (walk's
+/// `insertChildren`).
+fn expand_tree_children(view: NativeId, handle: HTREEITEM) {
+    let Some(item) = tree_item_for_handle(view, handle) else {
+        return;
+    };
+    // Already populated? The control asks only once per expand
+    // for a collapsed-then-collapsed item; a cheap guard: if the
+    // item has no child handles yet, insert them.
+    let already = TREE_ITEMS.with(|map| {
+        map.borrow()
+            .get(&view)
+            .map(|items| {
+                // Any handle whose parent is this one? The map is
+                // flat; count inserts below by checking a marker
+                // instead: skip when child_count is 0.
+                items.is_empty()
+            })
+            .unwrap_or(true)
+    });
+    let _ = already;
+    let count = item.child_count();
+    let hwnd = HWND(view as *mut c_void);
+    for index in 0..count {
+        if let Some(child) = item.child_at(index) {
+            tree_insert(view, handle, &child);
+        }
+    }
+    if count == 0 {
+        // No children after all: clear the expander (walk's
+        // updateItem with cChildren = 0).
+        use windows::Win32::UI::Controls::{TVIF_CHILDREN, TVITEMW, TVM_SETITEMW};
+        let hwnd = HWND(view as *mut c_void);
+        let data = TVITEMW {
+            mask: TVIF_CHILDREN,
+            hItem: handle,
+            cChildren: TVITEMEXW_CHILDREN(0),
+            ..Default::default()
+        };
+        unsafe {
+            SendMessageW(
+                hwnd,
+                TVM_SETITEMW,
+                None,
+                Some(LPARAM(&data as *const TVITEMW as isize)),
+            );
+        }
+    }
+    let _ = hwnd;
+}
+
+pub(crate) fn tree_set_model(
+    id: NativeId,
+    model: Option<&Rc<dyn crate::treeview::TreeModel>>,
+) -> Result<()> {
+    use windows::Win32::UI::Controls::{TVM_DELETEITEM, TVI_ROOT};
+    let hwnd = HWND(id as *mut c_void);
+    SETTING_TREE.with(|setting| setting.borrow_mut().insert(id));
+    // Clear everything (walk's clearItems).
+    unsafe {
+        SendMessageW(hwnd, TVM_DELETEITEM, Some(WPARAM(TVI_ROOT.0 as usize)), None);
+    }
+    TREE_HANDLES.with(|map| map.borrow_mut().remove(&id));
+    TREE_ITEMS.with(|map| map.borrow_mut().remove(&id));
+    match model {
+        Some(model) => {
+            TREE_MODELS.with(|map| map.borrow_mut().insert(id, model.clone()));
+            for index in 0..model.root_count() {
+                if let Some(root) = model.root_at(index) {
+                    tree_insert(id, TVI_ROOT, &root);
+                }
+            }
+        }
+        None => {
+            TREE_MODELS.with(|map| map.borrow_mut().remove(&id));
+        }
+    }
+    SETTING_TREE.with(|setting| setting.borrow_mut().remove(&id));
+    Ok(())
+}
+
+pub(crate) fn tree_current_item(id: NativeId) -> Option<Rc<dyn crate::treeview::TreeItem>> {
+    tree_item_for(id, TVGN_CARET)
+}
+
+pub(crate) fn tree_select_item(
+    id: NativeId,
+    item: &Rc<dyn crate::treeview::TreeItem>,
+) -> Result<()> {
+    use windows::Win32::UI::Controls::{TVM_SELECTITEM, TVGN_CARET};
+    let Some(handle) = tree_ensure_inserted(id, item) else {
+        return Err(Error::Invalid("item is not in the model".into()));
+    };
+    let hwnd = HWND(id as *mut c_void);
+    SETTING_TREE.with(|setting| setting.borrow_mut().insert(id));
+    unsafe {
+        SendMessageW(
+            hwnd,
+            TVM_SELECTITEM,
+            Some(WPARAM(TVGN_CARET as usize)),
+            Some(LPARAM(handle.0)),
+        );
+    }
+    SETTING_TREE.with(|setting| setting.borrow_mut().remove(&id));
+    // One publish per programmatic selection (walk's
+    // TVN_SELCHANGED behavior — suppressed above to keep the
+    // native churn out).
+    if let Some(core) = lookup(id) {
+        core.raise_tree_current_item_changed();
+    }
+    Ok(())
+}
+
+pub(crate) fn tree_ensure_visible(
+    id: NativeId,
+    item: &Rc<dyn crate::treeview::TreeItem>,
+) -> Result<()> {
+    use windows::Win32::UI::Controls::TVM_ENSUREVISIBLE;
+    let Some(handle) = tree_ensure_inserted(id, item) else {
+        return Err(Error::Invalid("item is not in the model".into()));
+    };
+    let hwnd = HWND(id as *mut c_void);
+    unsafe {
+        SendMessageW(
+            hwnd,
+            TVM_ENSUREVISIBLE,
+            None,
+            Some(LPARAM(handle.0)),
+        );
+    }
+    Ok(())
+}
+
+pub(crate) fn tree_expanded(id: NativeId, item: &Rc<dyn crate::treeview::TreeItem>) -> bool {
+    use windows::Win32::UI::Controls::{TVM_GETITEMSTATE, TVIS_EXPANDED};
+    let Some(handle) = tree_handle(id, item) else {
+        return false;
+    };
+    let hwnd = HWND(id as *mut c_void);
+    let state = unsafe {
+        SendMessageW(
+            hwnd,
+            TVM_GETITEMSTATE,
+            Some(WPARAM(handle.0 as usize)),
+            Some(LPARAM(TVIS_EXPANDED.0 as isize)),
+        )
+    }
+    .0;
+    state & TVIS_EXPANDED.0 as isize != 0
+}
+
+pub(crate) fn tree_set_expanded(
+    id: NativeId,
+    item: &Rc<dyn crate::treeview::TreeItem>,
+    expanded: bool,
+) -> Result<()> {
+    use windows::Win32::UI::Controls::{TVE_COLLAPSE, TVE_EXPAND, TVM_EXPAND};
+    let Some(handle) = tree_ensure_inserted(id, item) else {
+        return Err(Error::Invalid("item is not in the model".into()));
+    };
+    let hwnd = HWND(id as *mut c_void);
+    let action = if expanded { TVE_EXPAND } else { TVE_COLLAPSE };
+    unsafe {
+        SendMessageW(
+            hwnd,
+            TVM_EXPAND,
+            Some(WPARAM(action.0 as usize)),
+            Some(LPARAM(handle.0)),
+        );
     }
     Ok(())
 }

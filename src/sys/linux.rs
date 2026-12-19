@@ -101,6 +101,12 @@ thread_local! {
     /// Escape handler reads it when the key arrives).
     static DIALOG_CANCEL: RefCell<HashMap<NativeId, NativeId>> = RefCell::new(HashMap::new());
 
+    /// Selection changes we are making ourselves (model loads,
+    /// programmatic selects) — the signal would fire per native
+    /// mutation; the portable side publishes once (the
+    /// SETTING_TABLE pattern).
+    static SETTING_TREE: RefCell<HashSet<NativeId>> = RefCell::new(HashSet::new());
+
     /// The background CSS provider per widget — kept alive with
     /// the widget until the background is cleared or replaced.
     static BACKEND_CSS: RefCell<HashMap<NativeId, gtk4::CssProvider>> =
@@ -184,6 +190,8 @@ type ListStore = gtk4::ListStore;
 type CellRendererToggle = gtk4::CellRendererToggle;
 #[allow(deprecated)]
 type CellRendererText = gtk4::CellRendererText;
+#[allow(deprecated)]
+type TreeStore = gtk4::TreeStore;
 
 fn next_id() -> NativeId {
     NEXT_ID.with(|next| {
@@ -480,6 +488,50 @@ pub(crate) fn create_widget(
             });
             (view.upcast(), None, None)
         }
+        // walk's NewTreeView: the tree with a text column; the
+        // selection, the activation and the expansion are the
+        // walk events (a programmatic selection publishes too, as
+        // walk's TVN_SELCHANGED does).
+        Kind::TreeView => {
+            let view = TreeView::new();
+            let column = TreeViewColumn::new();
+            let renderer = CellRendererText::new();
+            column.pack_start(&renderer, true);
+            column.add_attribute(&renderer, "text", 0);
+            view.append_column(&column);
+
+            let _ = view.selection().connect_changed(move |_| {
+                if SETTING_TREE
+                    .try_with(|setting| setting.borrow().contains(&id))
+                    .unwrap_or(false)
+                {
+                    return;
+                }
+                if let Some(core) = lookup(id) {
+                    core.raise_tree_current_item_changed();
+                }
+            });
+            let _ = view.connect_row_activated(move |_, _, _| {
+                if let Some(core) = lookup(id) {
+                    core.raise_tree_item_activated();
+                }
+            });
+            // The first expansion populates the row's children
+            // (walk's TVN_ITEMEXPANDING -> insertChildren), and
+            // both directions publish ExpandedChanged.
+            let _ = view.connect_row_expanded(move |view, _iter, path| {
+                populate_tree_row(id, view, path);
+                if let (Some(core), Some(item)) = (lookup(id), tree_item_at_path(id, path)) {
+                    crate::treeview::raise_expanded_changed(&core, item);
+                }
+            });
+            let _ = view.connect_row_collapsed(move |_, _, path| {
+                if let (Some(core), Some(item)) = (lookup(id), tree_item_at_path(id, path)) {
+                    crate::treeview::raise_expanded_changed(&core, item);
+                }
+            });
+            (view.upcast(), None, None)
+        }
         Kind::GroupBox => (Fixed::new().upcast(), None, None),
         // GTK has no status bar control (walk's
         // msctls_statusbar32): a plain box whose children the
@@ -630,6 +682,12 @@ fn schedule_layout(id: NativeId) {
 /// Wakes the UI thread to drain `queue_posted_text` for `id` —
 /// a global idle callback (not `_local`: it arrives from other
 /// threads), which looks the control up on the UI thread.
+/// One non-blocking pass of the GLib main context (see
+/// `Application::pump_events`).
+pub(crate) fn pump_events() {
+    while gtk4::glib::MainContext::default().iteration(false) {}
+}
+
 pub(crate) fn post_wake(id: NativeId) {
     let _ = glib::idle_add(move || {
         crate::widgets::drain_posted_text(id);
@@ -2547,7 +2605,10 @@ pub(crate) fn measure(core: &Core) -> Measure {
     // 1/96" units, GTK reports DPI 96): the custom widget's box,
     // and walk's `NewGreedyLayoutItem` for its LogView and
     // TableView.
-    if matches!(core.kind, Kind::CustomWidget | Kind::LogView | Kind::TableView) {
+    if matches!(
+        core.kind,
+        Kind::CustomWidget | Kind::LogView | Kind::TableView | Kind::TreeView
+    ) {
         if let Ok(widget) = widget(core.id) {
             widget.set_size_request(-1, -1);
         }
@@ -2952,6 +3013,274 @@ fn base64(bytes: &[u8]) -> String {
         });
     }
     out
+}
+
+
+// ---------------------------------------------------------------------------
+// TreeView (walk's treeview.go): GtkTreeView + TreeStore — the
+// store keeps one text column and a dummy child per expandable
+// row, populated on first expansion (walk's lazy
+// insertChildren).
+// ---------------------------------------------------------------------------
+
+thread_local! {
+    static TREE_MODELS: RefCell<HashMap<NativeId, Rc<dyn crate::treeview::TreeModel>>> =
+        RefCell::new(HashMap::new());
+    /// Item pointers already populated with their real children.
+    static TREE_POPULATED: RefCell<HashMap<NativeId, HashSet<usize>>> =
+        RefCell::new(HashMap::new());
+}
+
+#[allow(deprecated)]
+fn tree_store(id: NativeId) -> Option<TreeStore> {
+    let widget = widget(id).ok()?;
+    let view = widget.downcast::<TreeView>().ok()?;
+    view.model()?.downcast::<TreeStore>().ok()
+}
+
+#[allow(deprecated)]
+fn tree_view(id: NativeId) -> Option<TreeView> {
+    widget(id).ok()?.downcast::<TreeView>().ok()
+}
+
+/// Appends `item` under `parent` (or as a root), with a dummy
+/// child when the item claims children — the marker the first
+/// expansion replaces.
+#[allow(deprecated)]
+fn insert_tree_item(
+    store: &TreeStore,
+    parent: Option<&gtk4::TreeIter>,
+    item: &Rc<dyn crate::treeview::TreeItem>,
+) -> gtk4::TreeIter {
+    let iter = store.append(parent);
+    store.set_value(&iter, 0, &item.text().to_value());
+    if item.has_child() {
+        let dummy = store.append(Some(&iter));
+        store.set_value(&dummy, 0, &String::new().to_value());
+    }
+    iter
+}
+
+/// The TreePath of `item`: the index of each node among its
+/// siblings, from the root down.
+#[allow(deprecated)]
+fn tree_path_of(
+    id: NativeId,
+    item: &Rc<dyn crate::treeview::TreeItem>,
+) -> Option<gtk4::TreePath> {
+    let model = TREE_MODELS.with(|map| map.borrow().get(&id).cloned())?;
+    let mut indices = Vec::new();
+    let mut current = item.clone();
+    loop {
+        let parent = current.parent().and_then(|weak| weak.upgrade());
+        let index = match &parent {
+            None => (0..model.root_count()).find(|i| {
+                model
+                    .root_at(*i)
+                    .map(|root| Rc::ptr_eq(&root, &current))
+                    .unwrap_or(false)
+            }),
+            Some(parent) => (0..parent.child_count()).find(|i| {
+                parent
+                    .child_at(*i)
+                    .map(|child| Rc::ptr_eq(&child, &current))
+                    .unwrap_or(false)
+            }),
+        }?;
+        indices.push(index as i32);
+        match parent {
+            Some(parent) => current = parent,
+            None => break,
+        }
+    }
+    indices.reverse();
+    Some(gtk4::TreePath::from_indices(&indices))
+}
+
+/// The item at a path — down through the model by index.
+#[allow(deprecated)]
+fn tree_item_at_path(id: NativeId, path: &gtk4::TreePath) -> Option<Rc<dyn crate::treeview::TreeItem>> {
+    let model = TREE_MODELS.with(|map| map.borrow().get(&id).cloned())?;
+    let indices = path.indices();
+    let mut current = model.root_at(*indices.first()? as usize)?;
+    for index in indices.iter().skip(1) {
+        current = current.child_at(*index as usize)?;
+    }
+    Some(current)
+}
+
+/// The item at a TreeIter (selection reads): the path of the
+/// iter, then the model walk.
+#[allow(deprecated)]
+fn tree_item_at_iter(
+    id: NativeId,
+    store: &TreeStore,
+    iter: &gtk4::TreeIter,
+) -> Option<Rc<dyn crate::treeview::TreeItem>> {
+    use gtk4::prelude::TreeModelExt;
+    let path = store.path(iter);
+    tree_item_at_path(id, &path)
+}
+
+/// First expansion: replace the dummy with the real children
+/// (walk's insertChildren), once per item.
+#[allow(deprecated)]
+fn populate_tree_row(id: NativeId, view: &TreeView, path: &gtk4::TreePath) {
+    use gtk4::prelude::TreeModelExt;
+    let Some(store) = tree_store(id) else {
+        return;
+    };
+    let Some(iter) = store.iter(path) else {
+        return;
+    };
+    let Some(item) = tree_item_at_path(id, path) else {
+        return;
+    };
+    let pointer = Rc::as_ptr(&item) as *const () as usize;
+    let fresh = TREE_POPULATED.with(|set| {
+        let mut set = set.borrow_mut();
+        set.entry(id).or_default().insert(pointer)
+    });
+    if !fresh {
+        return;
+    }
+    // The dummy marker is the first child; the real children go
+    // in BEFORE it is removed — a parent left childless collapses
+    // (GTK drops the expansion), and its children would never
+    // join the view's row tree: unselectable and invisible. With
+    // rows present the expansion never wavers, so no second
+    // row_expanded fires either.
+    let marker = store.iter_children(Some(&iter));
+    let count = item.child_count();
+    for index in 0..count {
+        if let Some(child) = item.child_at(index) {
+            insert_tree_item(&store, Some(&iter), &child);
+        }
+    }
+    if let Some(marker) = marker {
+        // `remove` returns false when the removed row was the
+        // last child — the row is still gone.
+        store.remove(&marker);
+    }
+    if count == 0 {
+        // Nothing to expand after all (walk clears cChildren so
+        // the expander disappears).
+        view.collapse_row(path);
+    }
+}
+
+#[allow(deprecated)]
+pub(crate) fn tree_set_model(
+    id: NativeId,
+    model: Option<&Rc<dyn crate::treeview::TreeModel>>,
+) -> Result<()> {
+    let Some(view) = tree_view(id) else {
+        return Err(Error::Invalid("tree view is gone".into()));
+    };
+    TREE_MODELS.with(|map| {
+        let mut map = map.borrow_mut();
+        match model {
+            Some(model) => {
+                map.insert(id, model.clone());
+            }
+            None => {
+                map.remove(&id);
+            }
+        }
+    });
+    TREE_POPULATED.with(|set| set.borrow_mut().remove(&id));
+
+    match model {
+        Some(model) => {
+            let store = TreeStore::new(&[String::static_type()]);
+            for index in 0..model.root_count() {
+                if let Some(root) = model.root_at(index) {
+                    insert_tree_item(&store, None, &root);
+                }
+            }
+            SETTING_TREE.with(|setting| setting.borrow_mut().insert(id));
+            view.set_model(Some(&store));
+            // Browse: the mode walk's single-selection tree wants;
+            // the row-based selection calls behave in it (the
+            // working TableView path uses it too).
+            view.selection().set_mode(gtk4::SelectionMode::Browse);
+            SETTING_TREE.with(|setting| setting.borrow_mut().remove(&id));
+        }
+        None => {
+            view.set_model(None::<&TreeStore>);
+        }
+    }
+    Ok(())
+}
+
+#[allow(deprecated)]
+pub(crate) fn tree_current_item(id: NativeId) -> Option<Rc<dyn crate::treeview::TreeItem>> {
+    let view = tree_view(id)?;
+    let store = tree_store(id)?;
+    let (_, iter) = view.selection().selected()?;
+    tree_item_at_iter(id, &store, &iter)
+}
+
+#[allow(deprecated)]
+pub(crate) fn tree_select_item(
+    id: NativeId,
+    item: &Rc<dyn crate::treeview::TreeItem>,
+) -> Result<()> {
+    let view = tree_view(id).ok_or_else(|| Error::Invalid("tree view is gone".into()))?;
+    let path = tree_path_of(id, item)
+        .ok_or_else(|| Error::Invalid("item is not in the model".into()))?;
+    // Expand FIRST: on a lazily populated tree the path may
+    // resolve to the dummy child, and the first expansion
+    // replaces the dummy — selecting before that would land the
+    // selection on the row that is about to be removed.
+    SETTING_TREE.with(|setting| setting.borrow_mut().insert(id));
+    view.expand_to_path(&path);
+    view.selection().select_path(&path);
+    SETTING_TREE.with(|setting| setting.borrow_mut().remove(&id));
+    // One publish per programmatic selection (walk's
+    // TVN_SELCHANGED behavior on Windows).
+    if let Some(core) = lookup(id) {
+        core.raise_tree_current_item_changed();
+    }
+    Ok(())
+}
+
+#[allow(deprecated)]
+pub(crate) fn tree_ensure_visible(
+    id: NativeId,
+    item: &Rc<dyn crate::treeview::TreeItem>,
+) -> Result<()> {
+    let view = tree_view(id).ok_or_else(|| Error::Invalid("tree view is gone".into()))?;
+    let path = tree_path_of(id, item)
+        .ok_or_else(|| Error::Invalid("item is not in the model".into()))?;
+    view.expand_to_path(&path);
+    view.scroll_to_cell(Some(&path), None, false, 0.0, 0.0);
+    Ok(())
+}
+
+#[allow(deprecated)]
+pub(crate) fn tree_expanded(id: NativeId, item: &Rc<dyn crate::treeview::TreeItem>) -> bool {
+    let (Some(view), Some(path)) = (tree_view(id), tree_path_of(id, item)) else {
+        return false;
+    };
+    view.row_expanded(&path)
+}
+
+#[allow(deprecated)]
+pub(crate) fn tree_set_expanded(
+    id: NativeId,
+    item: &Rc<dyn crate::treeview::TreeItem>,
+    expanded: bool,
+) -> Result<()> {
+    let view = tree_view(id).ok_or_else(|| Error::Invalid("tree view is gone".into()))?;
+    let path = tree_path_of(id, item)
+        .ok_or_else(|| Error::Invalid("item is not in the model".into()))?;
+    if expanded {
+        view.expand_row(&path, false);
+    } else {
+        view.collapse_row(&path);
+    }
+    Ok(())
 }
 
 #[cfg(test)]

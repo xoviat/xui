@@ -648,6 +648,14 @@ pub(crate) fn height_for_width(_id: NativeId, _width: i32) -> i32 {
 /// Wakes the UI thread to drain posted text. TextEdit is gated on
 /// macOS, so nothing ever queues text there — the wakeup drains
 /// directly to complete the seam (the queue is always empty).
+/// One non-blocking slice of the AppKit run loop (see
+/// `Application::pump_events`).
+pub(crate) fn pump_events() {
+    let mode = NSString::from_str("kCFRunLoopDefaultMode");
+    let until = NSDate::dateWithTimeIntervalSinceNow(0.0);
+    let _ = NSRunLoop::currentRunLoop().runMode_beforeDate(&mode, &until);
+}
+
 pub(crate) fn post_wake(id: NativeId) {
     crate::widgets::drain_posted_text(id);
     crate::progressindicator::drain(id);
@@ -1014,3 +1022,46 @@ pub(crate) fn progress_set_overlay(
 // ---------------------------------------------------------------------------
 
 pub(crate) fn set_background_image(_id: NativeId, _image: Option<&image::RgbaImage>) {}
+
+// ---------------------------------------------------------------------------
+// TreeView is gated with the other model widgets on macOS.
+// ---------------------------------------------------------------------------
+
+pub(crate) fn tree_set_model(
+    _id: NativeId,
+    _model: Option<&Rc<dyn crate::treeview::TreeModel>>,
+) -> Result<()> {
+    Err(Error::Unsupported("tree_set_model"))
+}
+
+pub(crate) fn tree_current_item(_id: NativeId) -> Option<Rc<dyn crate::treeview::TreeItem>> {
+    // Construction fails first; the getter exists so the
+    // portable API completes the seam.
+    None
+}
+
+pub(crate) fn tree_select_item(
+    _id: NativeId,
+    _item: &Rc<dyn crate::treeview::TreeItem>,
+) -> Result<()> {
+    Err(Error::Unsupported("tree_select_item"))
+}
+
+pub(crate) fn tree_ensure_visible(
+    _id: NativeId,
+    _item: &Rc<dyn crate::treeview::TreeItem>,
+) -> Result<()> {
+    Err(Error::Unsupported("tree_ensure_visible"))
+}
+
+pub(crate) fn tree_expanded(_id: NativeId, _item: &Rc<dyn crate::treeview::TreeItem>) -> bool {
+    false
+}
+
+pub(crate) fn tree_set_expanded(
+    _id: NativeId,
+    _item: &Rc<dyn crate::treeview::TreeItem>,
+    _expanded: bool,
+) -> Result<()> {
+    Err(Error::Unsupported("tree_set_expanded"))
+}
