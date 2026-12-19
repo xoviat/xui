@@ -29,7 +29,7 @@ Status of every walk example:
 | `dropfiles` | **ported** (`dropfiles.rs`) | — (adapted: the handler reads `current_drop_files()` — walk passes the slice to `OnDropFiles`) |
 | `externalwidgets` | blocked | widget subclassing from user code |
 | `filebrowser` | blocked | `Splitter`, `TableView`, `TreeView`, `WebView` |
-| `gradientcomposite` | blocked | gradient brushes, `Grid` layout, data binding |
+| `gradientcomposite` | **ported** (`gradientcomposite.rs`) | — (adapted: walk's `Bind(...)` expressions are direct handlers — the databinding example is out of scope; the `Border` flag is not ported; the background paints on Windows and Linux, macOS has no widget background API) |
 | `imageicon` | **ported** (`imageicon.rs`) | — (adapted: `set_icon` applies on Windows only — GTK4 and macOS have no per-window icon API; walk's explicit icon disposal is unnecessary for pixel-data icons) |
 | `imageview` | **ported** (`imageview.rs`) | — (adapted: row boxes instead of `Grid{Columns: 2}`) |
 | `imageviewer` | **ported** (`imageviewer.rs`) | — (adapted: no icons on the Open items yet, the toolbar sits first in the window's box instead of walk's docked edge, and a page whose image fails to load stays in place) |

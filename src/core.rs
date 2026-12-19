@@ -145,13 +145,16 @@ pub struct Core {
     /// round-trip on every platform.
     pub(crate) accessible_name: RefCell<String>,
     pub(crate) accessible_role: Cell<Option<AccRole>>,
- /// A dialog's default button (walk's `Dialog.SetDefaultButton`):
- /// IDOK presses it; the weak handle avoids a cycle (the button
- /// does not own the dialog).
- pub(crate) dialog_default: RefCell<Weak<Core>>,
- /// A dialog's cancel button (walk's `Dialog.SetCancelButton`):
- /// IDCANCEL / Escape presses it.
- pub(crate) dialog_cancel: RefCell<Weak<Core>>,
+    /// A dialog's default button (walk's `Dialog.SetDefaultButton`):
+    /// IDOK presses it; the weak handle avoids a cycle (the button
+    /// does not own the dialog).
+    /// What this widget paints behind its children (walk's
+    /// `Background` property); rendered through the seam on set.
+    pub(crate) background: RefCell<Option<crate::brush::Background>>,
+    pub(crate) dialog_default: RefCell<Weak<Core>>,
+    /// A dialog's cancel button (walk's `Dialog.SetCancelButton`):
+    /// IDCANCEL / Escape presses it.
+    pub(crate) dialog_cancel: RefCell<Weak<Core>>,
     pub(crate) accessible_state: Cell<AccState>,
     /// The list box selection changed (walk's ListBox
     /// `CurrentIndexChanged`).
@@ -234,6 +237,7 @@ impl Core {
             compact_height: Cell::new(false),
             accessible_name: RefCell::new(String::new()),
             accessible_role: Cell::new(None),
+            background: RefCell::new(None),
             dialog_default: RefCell::new(Weak::new()),
             dialog_cancel: RefCell::new(Weak::new()),
             accessible_state: Cell::new(AccState::NORMAL),
@@ -406,6 +410,7 @@ impl Core {
             number_min: Cell::new(f64::MIN),
             number_max: Cell::new(f64::MAX),
             number_increment: Cell::new(1.0),
+            background: RefCell::new(None),
             dialog_default: RefCell::new(Weak::new()),
             dialog_cancel: RefCell::new(Weak::new()),
         }
@@ -653,6 +658,42 @@ pub trait Widget {
 
     /// Sets the accessible name screen readers announce, pushing
     /// it to the platform (walk's `Accessibility.SetName`).
+    /// Sets what this widget paints behind its children (walk's
+    /// `SetBackground` — the `Background` property): a solid or a
+    /// gradient. `None` restores the platform default. Rendered
+    /// at a canonical size and stretched by the backend, as walk
+    /// stretches its one-pixel gradient strip.
+    ///
+    /// Platform note: the background is painted on Windows and
+    /// Linux; macOS has no widget background API in AppKit for
+    /// this (documented no-op — walk's gradient code is
+    /// `//go:build windows` too).
+    fn set_background(&self, background: Option<crate::brush::Background>) {
+        let core = self.core();
+        let changed = {
+            let current = core.background.borrow();
+            match (&*current, &background) {
+                (None, None) => false,
+                (Some(a), Some(b)) => std::mem::discriminant(a) != std::mem::discriminant(b)
+                    || format!("{a:?}") != format!("{b:?}"),
+                _ => true,
+            }
+        };
+        if !changed {
+            return;
+        }
+        let image = background.as_ref().map(|background| background.render());
+        *core.background.borrow_mut() = background;
+        sys::set_background_image(core.id, image.as_ref());
+        self.request_layout();
+        sys::invalidate(core.id);
+    }
+
+    /// The background set with [`set_background`](Widget::set_background).
+    fn background(&self) -> Option<crate::brush::Background> {
+        self.core().background.borrow().clone()
+    }
+
     fn set_accessible_name(&self, name: &str) -> Result<()> {
         let core = self.core();
         if core.accessible_name.borrow().as_str() == name {
