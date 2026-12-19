@@ -3,6 +3,13 @@
 //! disposal — no message loop needed (the shell calls are
 //! synchronous). The tray callback path itself is Windows-only —
 //! see `notifyicon_windows.rs`.
+//!
+//! macOS is excluded: AppKit requires widgets on the process main
+//! thread and libtest runs tests on worker threads (the reason
+//! `ui_macos.rs` is a custom harness — that one covers AppKit
+//! end-to-end; the tray is a documented no-op there anyway).
+
+#![cfg(not(target_os = "macos"))]
 
 mod support;
 
