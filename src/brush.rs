@@ -8,7 +8,7 @@
 //! strip of them (walk's `NewHorizontalGradientBrush` /
 //! `NewVerticalGradientBrush`). Coordinates are normalized
 //! (0..1) unless they exceed 1, which walk treats as absolute
-//! pixels. [`Background::render`] rasterizes the mesh with
+//! pixels. `Background::render` rasterizes the mesh with
 //! barycentric interpolation — walk hands the same mesh to a
 //! bitmap brush (`GradientFillRectanglePixels` for the linear
 //! case), and the backends stretch the result behind the

@@ -1446,12 +1446,8 @@ pub(crate) fn enable_drops(id: NativeId) {
         let Ok(list) = value.get::<gtk4::gdk::FileList>() else {
             return false;
         };
-        let files: Vec<String> = list
-            .files()
-            .iter()
-            .filter_map(|file| file.path())
-            .map(|path| path.to_string_lossy().into_owned())
-            .collect();
+        let files: Vec<std::path::PathBuf> =
+            list.files().iter().filter_map(|file| file.path()).collect();
         if let Some(core) = lookup(id) {
             core.raise_drop_files(files);
         }
@@ -2091,7 +2087,7 @@ pub(crate) fn msg_box(title: &str, message: &str, style: u32) -> Result<i32> {
 
 /// The pending answer of a spinning dialog: the chosen paths, or
 /// the error (including dismissal).
-type DialogAnswer = std::result::Result<Vec<String>, glib::Error>;
+type DialogAnswer = std::result::Result<Vec<std::path::PathBuf>, glib::Error>;
 
 /// Walk's `FileDialog.show` on GTK: `GtkFileDialog` (4.10),
 /// answered through its callback while the main context spins.
@@ -2101,15 +2097,15 @@ pub(crate) fn show_file_dialog(
     _owner: Option<NativeId>,
     kind: FileDialogKind,
     spec: &FileDialogSpec<'_>,
-) -> Result<(Vec<String>, i32)> {
+) -> Result<(Vec<std::path::PathBuf>, i32)> {
     let dialog = gtk4::FileDialog::new();
     if !spec.title.is_empty() {
         dialog.set_title(spec.title);
     }
-    if !spec.file_path.is_empty() {
-        dialog.set_initial_name(Some(spec.file_path));
+    if let Some(name) = spec.file_path.to_str().filter(|name| !name.is_empty()) {
+        dialog.set_initial_name(Some(name));
     }
-    if !spec.initial_dir_path.is_empty() {
+    if !spec.initial_dir_path.as_os_str().is_empty() {
         let dir = gio::File::for_path(spec.initial_dir_path);
         dialog.set_initial_folder(Some(&dir));
     }
@@ -2176,22 +2172,17 @@ pub(crate) fn show_file_dialog(
     }
 }
 
-fn file_paths(files: Vec<gio::File>) -> Vec<String> {
-    files
-        .iter()
-        .filter_map(|file| file.path())
-        .map(|path| path.to_string_lossy().into_owned())
-        .collect()
+fn file_paths(files: Vec<gio::File>) -> Vec<std::path::PathBuf> {
+    files.iter().filter_map(|file| file.path()).collect()
 }
 
 /// The chosen files of a multiple selection: a `ListModel` of
 /// `gio::File`s.
-fn model_files(model: &gio::ListModel) -> Vec<String> {
+fn model_files(model: &gio::ListModel) -> Vec<std::path::PathBuf> {
     (0..model.n_items())
         .filter_map(|index| model.item(index))
         .filter_map(|object| object.downcast::<gio::File>().ok())
         .filter_map(|file| file.path())
-        .map(|path| path.to_string_lossy().into_owned())
         .collect()
 }
 

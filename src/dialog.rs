@@ -68,8 +68,8 @@ pub enum FileDialogKind {
 /// sys seam (no toolkit types).
 pub struct FileDialogSpec<'a> {
     pub title: &'a str,
-    pub file_path: &'a str,
-    pub initial_dir_path: &'a str,
+    pub file_path: &'a std::path::Path,
+    pub initial_dir_path: &'a std::path::Path,
     /// walk's pipe-separated filter form:
     /// `"Text files (*.txt)|*.txt|All files (*.*)|*.*"`.
     pub filter: &'a str,
@@ -84,11 +84,11 @@ pub struct FileDialogSpec<'a> {
 #[derive(Default)]
 pub struct FileDialog {
     title: String,
-    file_path: String,
-    initial_dir_path: String,
+    file_path: std::path::PathBuf,
+    initial_dir_path: std::path::PathBuf,
     filter: String,
     filter_index: i32,
-    file_paths: Vec<String>,
+    file_paths: Vec<std::path::PathBuf>,
 }
 
 impl FileDialog {
@@ -102,12 +102,12 @@ impl FileDialog {
     }
 
     /// The initial file name (and, for saves, the proposed one).
-    pub fn set_file_path(&mut self, file_path: &str) {
-        self.file_path = file_path.to_owned();
+    pub fn set_file_path(&mut self, file_path: impl AsRef<std::path::Path>) {
+        self.file_path = file_path.as_ref().to_path_buf();
     }
 
-    pub fn set_initial_dir_path(&mut self, path: &str) {
-        self.initial_dir_path = path.to_owned();
+    pub fn set_initial_dir_path(&mut self, path: impl AsRef<std::path::Path>) {
+        self.initial_dir_path = path.as_ref().to_path_buf();
     }
 
     /// Sets the filter in walk's pipe-separated form.
@@ -122,32 +122,32 @@ impl FileDialog {
 
     /// The paths of the last accepted dialog (empty when
     /// cancelled).
-    pub fn file_paths(&self) -> &[String] {
+    pub fn file_paths(&self) -> &[std::path::PathBuf] {
         &self.file_paths
     }
 
     /// Shows the open dialog for a single file.
-    pub fn show_open(&mut self) -> Result<Vec<String>> {
+    pub fn show_open(&mut self) -> Result<Vec<std::path::PathBuf>> {
         self.show(FileDialogKind::Open)
     }
 
     /// Shows the open dialog for multiple files.
-    pub fn show_open_multiple(&mut self) -> Result<Vec<String>> {
+    pub fn show_open_multiple(&mut self) -> Result<Vec<std::path::PathBuf>> {
         self.show(FileDialogKind::OpenMultiple)
     }
 
     /// Shows the save dialog.
-    pub fn show_save(&mut self) -> Result<Vec<String>> {
+    pub fn show_save(&mut self) -> Result<Vec<std::path::PathBuf>> {
         self.show(FileDialogKind::Save)
     }
 
     /// Shows the folder picker; the chosen folder is the single
     /// returned path.
-    pub fn show_browse_folder(&mut self) -> Result<Vec<String>> {
+    pub fn show_browse_folder(&mut self) -> Result<Vec<std::path::PathBuf>> {
         self.show(FileDialogKind::BrowseFolder)
     }
 
-    fn show(&mut self, kind: FileDialogKind) -> Result<Vec<String>> {
+    fn show(&mut self, kind: FileDialogKind) -> Result<Vec<std::path::PathBuf>> {
         let spec = FileDialogSpec {
             title: &self.title,
             file_path: &self.file_path,

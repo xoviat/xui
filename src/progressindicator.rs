@@ -168,7 +168,7 @@ impl ProgressIndicator {
 
 /// The background-work half of a [`ProgressIndicator`] (walk's
 /// progress calls from a goroutine): `Send + Sync`, writes the
-/// shared state and wakes the window thread, where [`drain`]
+/// shared state and wakes the window thread, where `drain`
 /// applies it.
 #[derive(Clone)]
 pub struct ProgressHandle {

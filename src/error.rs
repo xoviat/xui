@@ -27,3 +27,13 @@ impl fmt::Display for Error {
 }
 
 impl std::error::Error for Error {}
+
+/// A file could not be decoded. xui's pixel APIs take decoded
+/// images, so applications load files with the `image` crate
+/// themselves — this conversion lets `image::open(path)?` work in
+/// any function returning xui's [`Result`].
+impl From<image::ImageError> for Error {
+    fn from(error: image::ImageError) -> Self {
+        Error::Invalid(error.to_string())
+    }
+}

@@ -30,16 +30,16 @@ fn icons_are_portable_data() {
             "icon size"
         );
 
-        // from_file decodes (the walk example's image lives in
-        // examples/img).
+        // Decoding is the application's job (walk's example
+        // image lives in examples/img): the example decodes, xui
+        // takes the pixels.
         let path = concat!(env!("CARGO_MANIFEST_DIR"), "/examples/img/open.png");
-        let file_icon = Icon::from_file(path).expect("from_file");
+        let file_icon = Icon::from_image(image::open(path).expect("decode").to_rgba8());
         assert!(file_icon.size().width > 0, "decoded width");
 
         // The no-op still accepts the call.
         mw.set_icon(&icon);
         mw.set_icon(&file_icon);
-        assert!(Icon::from_file("/nonexistent/icon.png").is_err(), "bad path");
 
         let _ = gtk4::glib::timeout_add_local(Duration::from_millis(500), || {
             Application::get().exit(0);

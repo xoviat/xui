@@ -42,9 +42,9 @@
 //!   calls [`MainWindow::run`]. Widget handles are `Rc` based and
 //!   not `Send`, so the compiler prevents crossing threads.
 //! - [`MainWindow::run`] owns **one run loop** and, for now, one
-//!   top-level window: closing it ends `run`. Modal dialogs and
-//!   nested loops (walk's `Dialog.Run`) are future work and will
-//!   build on this model.
+//!   top-level window: closing it ends `run`. [`Dialog::run`] runs
+//!   a modal loop nested on top of it (walk's `Dialog.Run`), and
+//!   an MDI frame keeps the same model.
 //! - Handlers run on the UI thread inside native callbacks; a
 //!   panicking handler is contained and reported rather than
 //!   unwinding into Win32, GTK, or Objective-C (see [`Event`]).
@@ -91,7 +91,7 @@ pub use accessibility::{AccLiveSetting, AccRole, AccState};
 pub use application::{Application, WakeHandle};
 pub use bitmap::Bitmap;
 pub use brush::{Background, GradientBrush, GradientStop, GradientTriangle, GradientVertex};
-pub use canvas::{Canvas, Font, LineDash, PaintFunc, PaintMode};
+pub use canvas::{BitmapCanvas, Canvas, Font, LineDash, PaintFunc, PaintMode};
 pub use color::Color;
 pub use core::{Container, RadioButtonGroup, Widget};
 pub use error::{Error, Result};

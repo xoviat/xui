@@ -1,6 +1,7 @@
-//! Widget types, port of walk's widget set. Two controls in this
-//! first stage: `Label` and `PushButton`, plus the containers
-//! `Composite` and `MainWindow`.
+//! Widget types, port of walk's widget set — the portable
+//! controls (buttons, edits, lists, tables, trees, images, ...)
+//! and the containers they live in (`Composite`, `MainWindow`,
+//! `Dialog`, tab and MDI windows).
 
 mod button;
 mod checkbox;

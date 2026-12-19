@@ -70,7 +70,9 @@ fn drawing_primitives_paint() {
                     8,
                     LineDash::Solid,
                 );
-                if let Ok(bitmap) = Bitmap::from_file(&path) {
+                if let Ok(decoded) = image::open(&path)
+                    && let Ok(bitmap) = Bitmap::from_image(&decoded.to_rgba8())
+                {
                     canvas.draw_bitmap(&bitmap, Point::new(80, 100));
                     canvas.fill_rect_pattern(&bitmap, Rectangle::new(80, 140, 20, 20));
                 }

@@ -7,14 +7,14 @@ use crate::sys;
 
 /// An offscreen pixel buffer (walk's `Bitmap`): allocate it with
 /// [`new`](Bitmap::new), fill it through
-/// [`Canvas::from_bitmap`](crate::Canvas::from_bitmap), then blit
-/// it with [`draw_bitmap`](crate::Canvas::draw_bitmap) or use it
-/// as a tile pattern with
+/// [`BitmapCanvas`](crate::BitmapCanvas), then blit it with
+/// [`draw_bitmap`](crate::Canvas::draw_bitmap) or use it as a
+/// tile pattern with
 /// [`fill_rect_pattern`](crate::Canvas::fill_rect_pattern).
 ///
 /// walk disposes bitmaps explicitly; here `Drop` releases the
-/// native resources (the canvas drawn from it must be gone first —
-/// see [`Canvas::from_bitmap`](crate::Canvas::from_bitmap)).
+/// native resources (a [`BitmapCanvas`](crate::BitmapCanvas)
+/// drawn from it must be gone first — the borrow enforces it).
 pub struct Bitmap {
     pub(crate) id: sys::NativeId,
     size: Size,
@@ -34,15 +34,21 @@ impl Bitmap {
         Ok(Bitmap { id, size })
     }
 
-    /// A bitmap decoded from the image file at `path` (walk's
-    /// `NewBitmapFromFile`, decoded through the `image` crate as
-    /// the Go standard package walk uses).
-    pub fn from_file(path: &str) -> Result<Bitmap> {
-        let decoded = image::open(path)
-            .map_err(|err| Error::Invalid(format!("cannot load bitmap '{path}': {err}")))?;
-        let pixels = decoded.to_rgba8();
+    /// A bitmap holding `pixels`. Decoding is the application's
+    /// job — load files with the `image` crate (the Rust
+    /// equivalent of the Go standard package walk decodes
+    /// through) and hand the pixels over (walk's
+    /// `NewBitmapFromFile` decodes internally; xui keeps file I/O
+    /// out of the library).
+    pub fn from_image(pixels: &image::RgbaImage) -> Result<Bitmap> {
         let size = Size::new(pixels.width() as i32, pixels.height() as i32);
-        let id = sys::bitmap_create(size, Some(&pixels))?;
+        if size.width <= 0 || size.height <= 0 {
+            return Err(Error::Invalid(format!(
+                "bitmap size {}x{} must be positive",
+                size.width, size.height
+            )));
+        }
+        let id = sys::bitmap_create(size, Some(pixels))?;
         Ok(Bitmap { id, size })
     }
 

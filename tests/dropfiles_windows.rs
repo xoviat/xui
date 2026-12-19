@@ -39,7 +39,12 @@ fn dropped_files_reach_the_handler() {
             let edit = edit.clone();
             mw.on_drop_files(move || {
                 let files = window.current_drop_files();
-                let _ = edit.set_text(&files.join("\r\n"));
+                let text = files
+                    .iter()
+                    .map(|file| file.display().to_string())
+                    .collect::<Vec<_>>()
+                    .join("\r\n");
+                let _ = edit.set_text(&text);
             });
         }
 

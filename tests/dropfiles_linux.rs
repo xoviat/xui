@@ -39,7 +39,12 @@ fn drop_handler_attaches_and_reads_cleanly() {
             mw.on_drop_files(move || {
                 fired.set(true);
                 let files = window.current_drop_files();
-                let _ = edit.set_text(&files.join("\r\n"));
+                let text = files
+                    .iter()
+                    .map(|file| file.display().to_string())
+                    .collect::<Vec<_>>()
+                    .join("\r\n");
+                let _ = edit.set_text(&text);
             });
         }
         assert!(!fired.get(), "no event before a drop");

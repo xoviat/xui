@@ -13,7 +13,7 @@ use std::rc::{Rc, Weak};
 
 use crate::canvas::Canvas;
 use crate::core::{Container, Core, Kind, Widget};
-use crate::error::{Error, Result};
+use crate::error::Result;
 use crate::event::Event;
 use crate::geometry::Size;
 use crate::layout::Orientation;
@@ -46,12 +46,11 @@ pub enum ImageViewMode {
     Stretch,
 }
 
-/// One decoded image: the RGBA pixels, its size in 1/96 inch units
-/// (a PNG's pixel size at 96 dpi), and the path it came from.
+/// One decoded image: the RGBA pixels and their size in 1/96
+/// inch units (a PNG's pixel size at 96 dpi).
 pub(crate) struct LoadedImage {
     pub(crate) pixels: image::RgbaImage,
     pub(crate) size96: Size,
-    pub(crate) path: String,
 }
 
 /// The state an ImageView carries on its core, behind its
@@ -66,9 +65,10 @@ pub(crate) struct ImageViewState {
 
 /// A view that displays an image, port of walk's `ImageView`.
 ///
-/// The image comes from a file path (walk's `ImageFrom` accepts a
-/// path too); it is decoded with the `image` crate, the Rust
-/// equivalent of the Go standard package walk decodes through.
+/// xui takes decoded pixels: applications load files with the
+/// `image` crate themselves (walk's `SetImage` takes a ready
+/// image too; walk's path-based loading stays on the application
+/// side of the seam here).
 #[derive(Clone)]
 pub struct ImageView(pub(crate) Rc<Core>);
 
@@ -134,39 +134,32 @@ impl ImageView {
         self.0.raise_margin_changed();
     }
 
-    /// Returns the path the displayed image was loaded from, if any
-    /// (walk's `Image` property holds the image itself; xui keeps
-    /// the path).
-    pub fn image_path(&self) -> Option<String> {
-        self.0.imageview.borrow().image.as_ref().map(|img| img.path.clone())
+    /// The pixel size of the displayed image, if any (walk's
+    /// `Image` property holds the image itself; xui reports the
+    /// size it laid out from).
+    pub fn image_size(&self) -> Option<Size> {
+        self.0.imageview
+            .borrow()
+            .image
+            .as_ref()
+            .map(|img| img.size96)
     }
 
-    /// Loads and displays the image at `path`, publishing
-    /// [`image_changed`] and relayouting when the size changed in
-    /// `Ideal` mode, as walk's `SetImage` does. Re-setting the same
-    /// path is a no-op (walk compares image identity).
+    /// Displays `pixels`, publishing [`image_changed`] and
+    /// relayouting when the size changed in `Ideal` mode, as
+    /// walk's `SetImage` does. Every call publishes — a fresh
+    /// decode is a fresh image (walk compares image identity).
     ///
     /// [`image_changed`]: ImageView::image_changed
-    pub fn set_image(&self, path: &str) -> Result<()> {
-        if self.image_path().as_deref() == Some(path) {
-            return Ok(());
-        }
-        let decoded = image::open(path)
-            .map_err(|err| Error::Invalid(format!("cannot load image '{path}': {err}")))?;
-        let pixels = decoded.to_rgba8();
+    pub fn set_image(&self, pixels: image::RgbaImage) {
         let size96 = Size::new(pixels.width() as i32, pixels.height() as i32);
         let old_size = self.0.imageview.borrow().image.as_ref().map(|img| img.size96);
-        self.0.imageview.borrow_mut().image = Some(LoadedImage {
-            pixels,
-            size96,
-            path: path.to_string(),
-        });
+        self.0.imageview.borrow_mut().image = Some(LoadedImage { pixels, size96 });
         self.invalidate();
         if self.mode() == ImageViewMode::Ideal && old_size != Some(size96) {
             self.request_layout();
         }
         self.0.raise_image_changed();
-        Ok(())
     }
 
     /// Removes the displayed image, with the same effects as
@@ -346,7 +339,6 @@ mod tests {
             state.image = image.map(|(width, height)| LoadedImage {
                 pixels: image::RgbaImage::new(width as u32, height as u32),
                 size96: Size::new(width, height),
-                path: String::new(),
             });
         }
         core
