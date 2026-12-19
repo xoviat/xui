@@ -88,7 +88,7 @@ mod treeview;
 mod widgets;
 
 pub use accessibility::{AccLiveSetting, AccRole, AccState};
-pub use application::Application;
+pub use application::{Application, WakeHandle};
 pub use bitmap::Bitmap;
 pub use brush::{Background, GradientBrush, GradientStop, GradientTriangle, GradientVertex};
 pub use canvas::{Canvas, Font, LineDash, PaintFunc, PaintMode};
@@ -115,6 +115,7 @@ pub use tableview::{TableModel, TableView, TableViewColumn};
 pub use treeview::{downcast, TreeItem, TreeModel, TreeView, TreeViewWeak};
 pub use widgets::{
     BalloonKind, CheckBox, Composite, CustomWidget, Dialog, GradientComposite, GroupBox, HSpacer,
+    ItemStyler, ListItemStyle, TextMeasurer,
     ImageView, ImageViewMode, Label, LineEdit, LinkLabel, LinkLabelLink, ListBox, LogOutput,
     LogView, MainWindow, MouseButton, NotifyIcon, NotifyIconWeak, NumberEdit, ProgressBar,
     PushButton, RadioButton, Slider, StatusBar, StatusBarItem, StatusBarItems, TabPage, TabWidget,

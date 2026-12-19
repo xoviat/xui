@@ -665,6 +665,7 @@ pub(crate) fn pump_events() {
 pub(crate) fn post_wake(id: NativeId) {
     crate::widgets::drain_posted_text(id);
     crate::progressindicator::drain(id);
+    crate::application::drain_synchronized();
 }
 
 pub(crate) fn canvas_fill_rect(_canvas: NativeId, _rect: Rectangle, _color: Color) {}
@@ -1071,3 +1072,36 @@ pub(crate) fn tree_set_expanded(
 ) -> Result<()> {
     Err(Error::Unsupported("tree_set_expanded"))
 }
+
+
+// ---------------------------------------------------------------------------
+// ListBox is gated with the other widgets on macOS; the getters
+// exist so the portable API completes the seam (the table_* and
+// list_* stubs above behave the same way).
+// ---------------------------------------------------------------------------
+
+pub(crate) fn measure_text(_core: &Core, _text: &str, _max_width: i32, _word_break: bool) -> Size {
+    Size::default()
+}
+
+pub(crate) fn list_item_count(_id: NativeId) -> usize {
+    0
+}
+
+pub(crate) fn list_item_text(_id: NativeId, _index: usize) -> String {
+    String::new()
+}
+
+pub(crate) fn list_append_item(_id: NativeId, _text: &str) {}
+
+pub(crate) fn list_item_visible(_id: NativeId, _index: usize) -> bool {
+    false
+}
+
+pub(crate) fn list_ensure_visible(_id: NativeId, _index: usize) {}
+
+pub(crate) fn list_set_owner_draw(_id: NativeId, _on: bool) -> Result<()> {
+    Ok(())
+}
+
+pub(crate) fn list_set_item_height(_id: NativeId, _index: usize, _height: i32) {}

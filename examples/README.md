@@ -35,7 +35,7 @@ Status of every walk example:
 | `imageviewer` | **ported** (`imageviewer.rs`) | — (adapted: no icons on the Open items yet, the toolbar sits first in the window's box instead of walk's docked edge, and a page whose image fails to load stays in place) |
 | `linklabel` | **ported** (`linklabel.rs`) | — (adapted: activation reports through `current_link()` rather than a handler argument; prints to stdout instead of `log` — Rust's `log` needs a registered logger; per-link `Enabled`/`Visited` states not ported) |
 | `listbox` | **ported** (`listbox.rs`) | — (adapted: a horizontal box instead of `HSplitter`, a plain name/value vector instead of `EnvModel`) |
-| `listbox_ownerdrawing` | blocked | owner drawing (the plain `ListBox` exists) |
+| `listbox_ownerdrawing` | **ported** (`listbox_ownerdrawing.rs`) | — (adaptations: text measuring goes through the portable `TextMeasurer` the backends pass to the styler instead of walk's canvas; the list's strings and the styler's entries are kept in step by hand — xui's ListBox is string-based; timestamps via `jiff`; MultiSelection not ported yet, so the follow-the-end check is visibility-only; `StyleItem`'s canvas paints on Windows, GTK keeps native rows with the heights applied) |
 | `logview` | **ported** (`logview.rs`) | uses `log` (example-only stand-in for Go's builtin `log`: `log.SetOutput` becomes the example's `set_output` over `LogView::output`) |
 | `mdi` | blocked | MDI windows, `StatusBar` |
 | `multiplepages` | **ported** (`multiplepages.rs`) | — (adapted: the machinery composes a MainWindow instead of Go-embedding one, the vertical nav bar is not wrapped in a `ScrollView`, toolbar buttons are text-only until icons reach bars, and the title update runs inline where walk publishes an event) |

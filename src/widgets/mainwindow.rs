@@ -42,6 +42,35 @@ impl MainWindow {
         Ok(MainWindow(core))
     }
 
+    /// Runs `f` on the window's thread — walk's
+    /// `MainWindow.Synchronize`: a background thread queues the
+    /// closure and wakes the window; it runs when the wakeup is
+    /// processed. Safe from any thread; `f` must be `Send`.
+    pub fn synchronize<F: FnOnce() + Send + 'static>(&self, f: F) {
+        crate::application::synchronize(self.0.id, Box::new(f));
+    }
+
+    /// Registers a handler that runs on this window's thread at
+    /// every [`WakeHandle::wake`](crate::WakeHandle::wake) —
+    /// the counterpart for background threads that cannot hold
+    /// widget handles (`Rc` is not `Send`): queue plain data
+    /// behind an `Arc`, wake, and let the handler (created here,
+    /// on the UI thread) pick it up. walk's `Synchronize` shape,
+    /// split so the closure is created where its captures are
+    /// legal.
+    pub fn on_wake<F: Fn() + 'static>(&self, f: F) {
+        crate::application::add_wake_handler(self.0.id, Box::new(f));
+    }
+
+    /// A `Send`/`Copy` poke for this window — keep one in a
+    /// background thread instead of the window itself (walk's
+    /// goroutine holds `mw` because Go allows it).
+    pub fn wake_handle(&self) -> crate::WakeHandle {
+        crate::WakeHandle {
+            window: self.0.id,
+        }
+    }
+
     /// Published when files are dropped on the window (walk's
     /// `OnDropFiles`); read the paths from
     /// [`current_drop_files`](MainWindow::current_drop_files) in

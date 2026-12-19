@@ -163,6 +163,16 @@ pub struct Core {
     /// IDCANCEL / Escape presses it.
     pub(crate) dialog_cancel: RefCell<Weak<Core>>,
     pub(crate) accessible_state: Cell<AccState>,
+    /// The list box's item styler (walk's `ListBox.styler`) —
+    /// set through `ListBox::set_item_styler`, read by the
+    /// backends when they draw or measure an item.
+    #[cfg_attr(target_os = "macos", allow(dead_code))]
+    pub(crate) item_styler: RefCell<Option<Box<dyn crate::widgets::ItemStyler>>>,
+    /// The width the item heights were last measured for (walk's
+    /// `ListBox.lastWidth`) — a width-dependent styler is
+    /// re-applied when the control is resized.
+    #[cfg_attr(target_os = "macos", allow(dead_code))]
+    pub(crate) list_last_width: Cell<i32>,
     /// The mouse went down/up/moved/double-clicked on this
     /// widget (walk's `MouseDown`/`MouseUp`/`MouseMove`/
     /// `MouseDoubleClick` — only widgets with our own window
@@ -305,6 +315,8 @@ impl Core {
             number_min: Cell::new(f64::MIN),
             number_max: Cell::new(f64::MAX),
             number_increment: Cell::new(1.0),
+            item_styler: RefCell::new(None),
+            list_last_width: Cell::new(0),
         })
     }
 
@@ -503,6 +515,8 @@ impl Core {
             mouse_move: Event::new(),
             mouse_double_click: Event::new(),
             mouse_event: RefCell::new(None),
+            item_styler: RefCell::new(None),
+            list_last_width: Cell::new(0),
         }
     }
 }
@@ -781,6 +795,16 @@ pub trait Widget {
     /// publishes first, reads after (the payload pattern).
     fn current_mouse_event(&self) -> Option<(i32, i32, crate::widgets::MouseButton)> {
         *self.core().mouse_event.borrow()
+    }
+
+    /// Measures `text` with this widget's font inside
+    /// `max_width` pixels, wrapping on `word_break` (walk's
+    /// `Canvas.MeasureTextPixels` — xui measures through the
+    /// widget instead of a canvas: the same numbers without a
+    /// surface to own). The item styler's height calculations
+    /// use it.
+    fn measure_text(&self, text: &str, max_width: i32, word_break: bool) -> crate::geometry::Size {
+        sys::measure_text(self.core(), text, max_width, word_break)
     }
 
     /// Sets what this widget paints behind its children (walk's

@@ -42,7 +42,9 @@ pub use notifyicon::{BalloonKind, MouseButton, NotifyIcon, NotifyIconWeak};
 pub use numberedit::NumberEdit;
 pub use progressbar::ProgressBar;
 pub use radiobutton::RadioButton;
-pub use listbox::ListBox;
+#[cfg(target_os = "windows")]
+pub(crate) use listbox::ListMeasure;
+pub use listbox::{ItemStyler, ListItemStyle, ListBox, TextMeasurer};
 pub use slider::Slider;
 pub use spacer::{HSpacer, VSpacer};
 pub use logview::{LogOutput, LogView};

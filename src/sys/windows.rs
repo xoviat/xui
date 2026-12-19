@@ -9,8 +9,8 @@ use std::sync::OnceLock;
 
 use windows::Win32::Foundation::{COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM};
 use windows::Win32::Graphics::Gdi::{
-    BeginPaint, BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BitBlt, BS_HATCHED, COLOR_WINDOW,
-    ScreenToClient,
+    BeginPaint, BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BitBlt, BS_HATCHED, COLOR_BTNFACE,
+    COLOR_HIGHLIGHT, COLOR_HIGHLIGHTTEXT, COLOR_WINDOW, ScreenToClient,
     COLOR_WINDOWTEXT, CreateBrushIndirect, CreateCompatibleBitmap, CreateCompatibleDC,
     CreateDIBSection, CreateFontIndirectW, CreatePen, CreateSolidBrush, DEFAULT_GUI_FONT,
     DeleteDC, DeleteObject, DIB_RGB_COLORS, DrawTextW, DT_BOTTOM, DT_CENTER, DT_LEFT,
@@ -23,7 +23,8 @@ use windows::Win32::Graphics::Gdi::{
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Controls::{
-    BCM_GETIDEALSIZE, BST_CHECKED, BST_UNCHECKED, EM_SETREADONLY, ICC_BAR_CLASSES,
+    BCM_GETIDEALSIZE, BST_CHECKED, BST_UNCHECKED, DRAWITEMSTRUCT, EM_SETREADONLY,
+    MEASUREITEMSTRUCT, ODA_DRAWENTIRE, ODS_SELECTED, ICC_BAR_CLASSES,
     ICC_LINK_CLASS, ICC_LISTVIEW_CLASSES, ICC_PROGRESS_CLASS, ICC_TAB_CLASSES,
     ICC_TREEVIEW_CLASSES, INITCOMMONCONTROLSEX, InitCommonControlsEx, LM_GETIDEALSIZE,
     LVCFMT_CENTER, LVCFMT_LEFT, LVCFMT_RIGHT, LVCF_TEXT, LVCF_WIDTH, LVCF_FMT, LVCOLUMNW,
@@ -72,6 +73,7 @@ use windows::Win32::UI::Shell::{
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, GetFocus, IsWindowEnabled, SetFocus, VK_RETURN};
 use windows::Win32::UI::WindowsAndMessaging::*;
+use windows::Win32::UI::WindowsAndMessaging::{WM_DRAWITEM, WM_MEASUREITEM};
 use windows::core::{BOOL, PCWSTR, PWSTR, w};
 
 use super::{Measure, lookup};
@@ -453,12 +455,81 @@ fn dispatch(core: &Rc<Core>, msg: u32, wp: usize, lp: isize) -> Option<isize> {
         let id = lp as NativeId;
         crate::widgets::drain_posted_text(id);
         crate::progressindicator::drain(id);
+        crate::application::drain_synchronized();
         return Some(0);
     }
     if msg == WM_XUI_TRAY && core.kind == Kind::MainWindow {
         crate::widgets::notifyicon::tray_callback(core.id, lp as u32);
         return Some(0);
     }
+    // Owner-draw for the list (walk's ListBox.WndProc): the
+    // system sends these to the PARENT with the list's control
+    // id — the styler measures and draws through them.
+    if msg == WM_MEASUREITEM {
+        let mis = unsafe { &mut *(lp as *mut MEASUREITEMSTRUCT) };
+        let core = lookup(mis.CtlID as NativeId)?;
+        if core.kind != Kind::ListBox {
+            return None;
+        }
+        let styler = core.item_styler.borrow();
+        let styler = styler.as_ref()?;
+        let dpi = dpi(core.id);
+        let measure = crate::widgets::ListMeasure(core.id);
+        mis.itemHeight = styler.default_item_height(dpi, &measure) as u32;
+        return Some(1);
+    }
+    if msg == WM_DRAWITEM {
+        let dis = unsafe { &*(lp as *const DRAWITEMSTRUCT) };
+        let core = lookup(dis.CtlID as NativeId)?;
+        if core.kind != Kind::ListBox {
+            return None;
+        }
+        let styler = core.item_styler.borrow();
+        let styler = styler.as_ref()?;
+        if dis.itemID == u32::MAX || dis.itemAction.0 & ODA_DRAWENTIRE.0 == 0 {
+            return Some(1);
+        }
+        use crate::widgets::{ListItemStyle, ListMeasure, ListBox};
+        let hwnd = HWND(core.id as *mut c_void);
+        let focused = unsafe { GetFocus() } == hwnd;
+        let selected = dis.itemState.0 & ODS_SELECTED.0 != 0;
+        let mut style = ListItemStyle {
+            index: dis.itemID as usize,
+            text: list_item_text(core.id, dis.itemID as usize),
+            bounds: Rectangle::new(
+                dis.rcItem.left,
+                dis.rcItem.top,
+                dis.rcItem.right - dis.rcItem.left,
+                dis.rcItem.bottom - dis.rcItem.top,
+            ),
+            background_color: if selected {
+                if focused {
+                    sys_color(COLOR_HIGHLIGHT)
+                } else {
+                    sys_color(COLOR_BTNFACE)
+                }
+            } else {
+                sys_color(COLOR_WINDOW)
+            },
+            text_color: if selected && focused {
+                sys_color(COLOR_HIGHLIGHTTEXT)
+            } else {
+                sys_color(COLOR_WINDOWTEXT)
+            },
+            // walk's contrast rule: a black text color means a
+            // black line, otherwise white.
+            line_color: if sys_color(COLOR_WINDOWTEXT) == Color::BLACK {
+                Color::BLACK
+            } else {
+                Color::WHITE
+            },
+            canvas: Some(Canvas::from_context(dis.hDC.0 as isize)),
+        };
+        styler.style_item(&mut style, &ListMeasure(core.id), dpi(core.id));
+        let _ = ListBox(core.clone());
+        return Some(1);
+    }
+
     // The widget mouse events (walk's MouseDown/Up/Move/DoubleClick
     // on the widget): client coordinates in lParam, and the
     // capture keeps move/up coming while a drag leaves the sash
@@ -596,6 +667,19 @@ fn dispatch(core: &Rc<Core>, msg: u32, wp: usize, lp: isize) -> Option<isize> {
 
 fn dispatch_form(core: &Rc<Core>, msg: u32, wp: usize, lp: isize) -> Option<isize> {
     match msg {
+        // A width-dependent styler re-measures every row when
+        // the list is resized (walk's WM_WINDOWPOSCHANGED ->
+        // ensureVisibleItemsHeightUpToDate).
+        WM_WINDOWPOSCHANGED if core.kind == Kind::ListBox => {
+            let pos = unsafe { &*(lp as *const WINDOWPOS) };
+            if pos.flags.0 & SWP_NOSIZE.0 == 0 && !core.item_styler.borrow().is_none() {
+                let width = client_size(core.id).width;
+                if width != core.list_last_width.get() {
+                    crate::widgets::ListBox(core.clone()).apply_item_heights();
+                }
+            }
+            None
+        }
         // Only forms lay themselves out (walk's FormBase.WndProc)
         // — and forms record their frame for the settings save
         // (walk reads its WINDOWPLACEMENT in close(), after our
@@ -4564,4 +4648,163 @@ pub(crate) fn tree_set_expanded(
         );
     }
     Ok(())
+}
+
+
+// ---------------------------------------------------------------------------
+// ListBox owner drawing (walk's listbox.go): the styler drives
+// heights and per-item drawing through WM_MEASUREITEM /
+// WM_DRAWITEM, which the system sends to the PARENT — routed
+// here by the list's control id.
+// ---------------------------------------------------------------------------
+
+/// Measures `text` with the widget's font inside `max_width`
+/// pixels (walk's `Canvas.MeasureTextPixels` — the same
+/// DT_CALRECT walk uses, without a canvas to own).
+/// A system color (COLORREF 0x00BBGGRR) as an [`Color`].
+fn sys_color(index: windows::Win32::Graphics::Gdi::SYS_COLOR_INDEX) -> Color {
+    let value = unsafe { GetSysColor(index) };
+    Color::rgb((value & 0xff) as u8, ((value >> 8) & 0xff) as u8, ((value >> 16) & 0xff) as u8)
+}
+
+pub(crate) fn measure_text(core: &Core, text: &str, max_width: i32, word_break: bool) -> Size {
+    use windows::Win32::Graphics::Gdi::{
+        DrawTextW, DT_CALCRECT, DT_END_ELLIPSIS, DT_NOPREFIX, DT_WORDBREAK,
+    };
+    unsafe {
+        let hwnd = HWND(core.id as _);
+        let hdc = GetDC(Some(hwnd));
+        if hdc.0.is_null() {
+            return Size::default();
+        }
+        let old = SelectObject(hdc, control_font(hwnd));
+        let mut flags = DT_CALCRECT | DT_NOPREFIX;
+        if word_break {
+            flags |= DT_WORDBREAK;
+        }
+        let _ = DT_END_ELLIPSIS; // v1: ellipsis is not ported (walk's TextEndEllipsis)
+        let mut utf16: Vec<u16> = text.encode_utf16().collect();
+        utf16.push(0);
+        let mut rect = RECT {
+            left: 0,
+            top: 0,
+            right: max_width.max(1),
+            bottom: i32::MAX,
+        };
+        let _ = DrawTextW(hdc, &mut utf16, &mut rect, flags);
+        SelectObject(hdc, old);
+        ReleaseDC(Some(hwnd), hdc);
+        Size::new((rect.right - rect.left).max(0), (rect.bottom - rect.top).max(0))
+    }
+}
+
+pub(crate) fn list_item_count(id: NativeId) -> usize {
+    use windows::Win32::UI::WindowsAndMessaging::LB_GETCOUNT;
+    let hwnd = HWND(id as *mut c_void);
+    let count = unsafe { SendMessageW(hwnd, LB_GETCOUNT, None, None) }.0;
+    if count < 0 {
+        0
+    } else {
+        count as usize
+    }
+}
+
+pub(crate) fn list_item_text(id: NativeId, index: usize) -> String {
+    use windows::Win32::UI::WindowsAndMessaging::{LB_GETTEXT, LB_GETTEXTLEN};
+    let hwnd = HWND(id as *mut c_void);
+    let len = unsafe { SendMessageW(hwnd, LB_GETTEXTLEN, Some(WPARAM(index)), None) }.0;
+    if len < 0 {
+        return String::new();
+    }
+    let mut buffer = vec![0u16; len as usize + 1];
+    let copied = unsafe {
+        SendMessageW(
+            hwnd,
+            LB_GETTEXT,
+            Some(WPARAM(index)),
+            Some(LPARAM(buffer.as_mut_ptr() as isize)),
+        )
+    }
+    .0;
+    if copied < 0 {
+        return String::new();
+    }
+    String::from_utf16_lossy(&buffer[..copied as usize])
+}
+
+pub(crate) fn list_append_item(id: NativeId, text: &str) {
+    use windows::Win32::UI::WindowsAndMessaging::LB_ADDSTRING;
+    let hwnd = HWND(id as *mut c_void);
+    let mut utf16: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
+    unsafe {
+        SendMessageW(
+            hwnd,
+            LB_ADDSTRING,
+            None,
+            Some(LPARAM(utf16.as_mut_ptr() as isize)),
+        );
+    }
+}
+
+pub(crate) fn list_item_visible(id: NativeId, index: usize) -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::{LB_GETITEMRECT, LB_GETTOPINDEX};
+    let hwnd = HWND(id as *mut c_void);
+    let top = unsafe { SendMessageW(hwnd, LB_GETTOPINDEX, None, None) }.0;
+    if (top < 0) || (index as isize) < top {
+        return (index as isize) >= top && top >= 0;
+    }
+    let mut rect = RECT::default();
+    let ok = unsafe {
+        SendMessageW(
+            hwnd,
+            LB_GETITEMRECT,
+            Some(WPARAM(index)),
+            Some(LPARAM(&mut rect as *mut RECT as isize)),
+        )
+    }
+    .0;
+    if ok == 0 {
+        return false;
+    }
+    let client = client_size(id);
+    rect.top < client.height
+}
+
+pub(crate) fn list_ensure_visible(id: NativeId, index: usize) {
+    use windows::Win32::UI::WindowsAndMessaging::LB_SETTOPINDEX;
+    let hwnd = HWND(id as *mut c_void);
+    unsafe {
+        SendMessageW(hwnd, LB_SETTOPINDEX, Some(WPARAM(index)), None);
+    }
+}
+
+pub(crate) fn list_set_owner_draw(id: NativeId, on: bool) -> Result<()> {
+    use windows::Win32::UI::WindowsAndMessaging::{GWL_STYLE, LBS_OWNERDRAWVARIABLE};
+    let hwnd = HWND(id as *mut c_void);
+    unsafe {
+        let style = GetWindowLongW(hwnd, GWL_STYLE) as u32;
+        let wanted = if on {
+            style | LBS_OWNERDRAWVARIABLE as u32
+        } else {
+            style & !(LBS_OWNERDRAWVARIABLE as u32)
+        };
+        if wanted != style {
+            SetWindowLongW(hwnd, GWL_STYLE, wanted as i32);
+            let _ = InvalidateRect(Some(hwnd), None, true);
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn list_set_item_height(id: NativeId, index: usize, height: i32) {
+    use windows::Win32::UI::WindowsAndMessaging::LB_SETITEMHEIGHT;
+    let hwnd = HWND(id as *mut c_void);
+    unsafe {
+        SendMessageW(
+            hwnd,
+            LB_SETITEMHEIGHT,
+            Some(WPARAM(index)),
+            Some(LPARAM(height as isize)),
+        );
+    }
 }
