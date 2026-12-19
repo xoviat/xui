@@ -55,15 +55,17 @@ fn main() -> xui::Result<()> {
     // `URLChanged` — xui: the navigation events read `uri()`).
     {
         let address = address.clone();
-        let reader = view.clone();
-        view.on_navigation_completed(move || {
-            let _ = address.set_text(&reader.uri());
+        // The completed event carries the document URI.
+        view.on_navigation_completed(move |uri| {
+            let _ = address.set_text(uri);
         });
     }
     {
         let address = address.clone();
         let reader = view.clone();
-        view.on_navigation_failed(move || {
+        // The failed event carries the error; the address bar
+        // still shows the URI that was attempted.
+        view.on_navigation_failed(move |_| {
             let _ = address.set_text(&reader.uri());
         });
     }

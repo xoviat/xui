@@ -913,12 +913,11 @@ fn dispatch_form(core: &Rc<Core>, msg: u32, wp: usize, lp: isize) -> Option<isiz
                     // and URL.
                     Kind::LinkLabel => {
                         let nml = unsafe { &*(lp as *const NMLINK) };
-                        *target.current_link.borrow_mut() = Some(crate::widgets::LinkLabelLink {
+                        target.raise_link_activated(crate::widgets::LinkLabelLink {
                             index: nml.item.iLink.max(0) as usize,
                             id: utf16_z(&nml.item.szID),
                             url: utf16_z(&nml.item.szUrl),
                         });
-                        target.raise_link_activated();
                         return Some(0);
                     }
                     // The up/down buddy moved (walk's

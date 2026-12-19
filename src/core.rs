@@ -12,7 +12,7 @@ use std::rc::{Rc, Weak};
 
 use crate::error::Result;
 use crate::accessibility::{AccRole, AccState};
-use crate::event::Event;
+use crate::event::{Event, PayloadEvent};
 use crate::geometry::{Alignment2D, Margins, Rectangle, Size};
 use crate::layout::BoxLayout;
 use crate::sys;
@@ -205,15 +205,10 @@ pub struct Core {
     /// widget (walk's `MouseDown`/`MouseUp`/`MouseMove`/
     /// `MouseDoubleClick` — only widgets with our own window
     /// class receive them; the splitter's sashes are).
-    pub(crate) mouse_down: Event,
-    pub(crate) mouse_up: Event,
-    pub(crate) mouse_move: Event,
-    pub(crate) mouse_double_click: Event,
-    /// The position and button of the last mouse event (walk
-    /// passes them to the handler; xui publishes first, reads
-    /// after).
-    pub(crate) mouse_event:
-        RefCell<Option<(i32, i32, crate::widgets::MouseButton)>>,
+    pub(crate) mouse_down: PayloadEvent<(i32, i32, crate::widgets::MouseButton)>,
+    pub(crate) mouse_up: PayloadEvent<(i32, i32, crate::widgets::MouseButton)>,
+    pub(crate) mouse_move: PayloadEvent<(i32, i32, crate::widgets::MouseButton)>,
+    pub(crate) mouse_double_click: PayloadEvent<(i32, i32, crate::widgets::MouseButton)>,
     /// The list box selection changed (walk's ListBox
     /// `CurrentIndexChanged`).
     pub(crate) current_index_changed: Event,
@@ -230,15 +225,12 @@ pub struct Core {
     /// The items a status bar shows (walk's
     /// `StatusBarItemList` on the widget).
     pub(crate) status_items: RefCell<Vec<Rc<crate::widgets::ItemInner>>>,
-    /// The link a LinkLabel just activated (walk's
-    /// `LinkLabelLink`, read after `link_activated`).
-    pub(crate) current_link: RefCell<Option<crate::widgets::LinkLabelLink>>,
     /// The LinkLabel's text as set (walk's `Text`): stored
     /// portably because the GTK port rewrites the markup for
     /// Pango at the widget, while SysLink stores it verbatim.
     pub(crate) link_text: RefCell<String>,
     /// A link label link was activated (walk's `LinkActivated`).
-    pub(crate) link_activated: Event,
+    pub(crate) link_activated: PayloadEvent<crate::widgets::LinkLabelLink>,
     /// The buttons a tool bar shows (walk's toolbar items are menu
     /// items; they carry the shared actions).
     pub(crate) tool_items: RefCell<Vec<crate::menu::MenuNode>>,
@@ -261,16 +253,12 @@ pub struct Core {
     /// A tree item was expanded or collapsed (walk's
     /// `ExpandedChanged`).
     #[cfg_attr(target_os = "macos", allow(dead_code))]
-    pub(crate) tree_expanded_changed: Event,
-    /// The item of the last tree expansion event (walk's
-    /// TreeItemEvent payload, read after the publish).
-    #[cfg_attr(target_os = "macos", allow(dead_code))]
-    pub(crate) tree_expanded_item: RefCell<Option<Rc<dyn crate::treeview::TreeItem>>>,
+    pub(crate) tree_expanded_changed: PayloadEvent<crate::treeview::TreeExpansion>,
     /// The widget's persistent name — the key its state is saved
     /// under (walk's `Name`, needed for settings persistence).
     pub(crate) name: RefCell<String>,
     /// Files were dropped on the window (walk's `DropFiles`).
-    pub(crate) drop_files: Event,
+    pub(crate) drop_files: PayloadEvent<Vec<std::path::PathBuf>>,
     /// The number edit's value and range (walk's
     /// `numberLineEdit.value/minValue/maxValue`): stored
     /// portably so `value()` never reports half-typed text.
@@ -278,9 +266,6 @@ pub struct Core {
     pub(crate) number_min: Cell<f64>,
     pub(crate) number_max: Cell<f64>,
     pub(crate) number_increment: Cell<f64>,
-    /// The paths of the last drop, read from a `drop_files`
-    /// handler (walk passes them to `OnDropFiles` directly).
-    pub(crate) current_drop_files: RefCell<Vec<std::path::PathBuf>>,
 }
 
 /// The next widget generation — one per `Core`, so a destroyed
@@ -332,25 +317,21 @@ impl Core {
             image_changed: Event::new(),
             margin_changed: Event::new(),
             status_items: RefCell::new(Vec::new()),
-            current_link: RefCell::new(None),
             link_text: RefCell::new(String::new()),
-            link_activated: Event::new(),
+            link_activated: PayloadEvent::<crate::widgets::LinkLabelLink>::new(),
             tool_items: RefCell::new(Vec::new()),
             current_page_changed: Event::new(),
             table: RefCell::new(crate::tableview::TableState::default()),
             table_selection_changed: Event::new(),
-            mouse_down: Event::new(),
-            mouse_up: Event::new(),
-            mouse_move: Event::new(),
-            mouse_double_click: Event::new(),
-            mouse_event: RefCell::new(None),
+            mouse_down: PayloadEvent::new(),
+            mouse_up: PayloadEvent::new(),
+            mouse_move: PayloadEvent::new(),
+            mouse_double_click: PayloadEvent::new(),
             tree_current_item_changed: Event::new(),
             tree_item_activated: Event::new(),
-            tree_expanded_changed: Event::new(),
-            tree_expanded_item: RefCell::new(None),
+            tree_expanded_changed: PayloadEvent::<crate::treeview::TreeExpansion>::new(),
             name: RefCell::new(String::new()),
-            drop_files: Event::new(),
-            current_drop_files: RefCell::new(Vec::new()),
+            drop_files: PayloadEvent::<Vec<std::path::PathBuf>>::new(),
             number_value: Cell::new(0.0),
             number_min: Cell::new(f64::MIN),
             number_max: Cell::new(f64::MAX),
@@ -412,8 +393,8 @@ impl Core {
     /// Only the backends with link labels (Windows, Linux) raise
     /// this one; macOS gates LinkLabel.
     #[cfg(any(target_os = "windows", target_os = "linux"))]
-    pub(crate) fn raise_link_activated(&self) {
-        self.link_activated.publish();
+    pub(crate) fn raise_link_activated(&self, link: crate::widgets::LinkLabelLink) {
+        self.link_activated.publish(link);
     }
 
     /// Raised by the portable tab switch (both live backends call
@@ -437,12 +418,12 @@ impl Core {
         y: i32,
         button: crate::widgets::MouseButton,
     ) {
-        *self.mouse_event.borrow_mut() = Some((x, y, button));
+        let payload = (x, y, button);
         match which {
-            0 => self.mouse_down.publish(),
-            1 => self.mouse_up.publish(),
-            2 => self.mouse_move.publish(),
-            _ => self.mouse_double_click.publish(),
+            0 => self.mouse_down.publish(payload),
+            1 => self.mouse_up.publish(payload),
+            2 => self.mouse_move.publish(payload),
+            _ => self.mouse_double_click.publish(payload),
         }
     }
 
@@ -457,8 +438,11 @@ impl Core {
     }
 
     #[cfg_attr(target_os = "macos", allow(dead_code))]
-    pub(crate) fn raise_tree_expanded_changed(&self) {
-        self.tree_expanded_changed.publish();
+    pub(crate) fn raise_tree_expanded_changed(
+        &self,
+        expansion: crate::treeview::TreeExpansion,
+    ) {
+        self.tree_expanded_changed.publish(expansion);
     }
 
     #[cfg_attr(target_os = "macos", allow(dead_code))]
@@ -470,8 +454,7 @@ impl Core {
     /// gates drops (see `sys::enable_drops`).
     #[cfg(any(target_os = "windows", target_os = "linux"))]
     pub(crate) fn raise_drop_files(&self, files: Vec<std::path::PathBuf>) {
-        *self.current_drop_files.borrow_mut() = files;
-        self.drop_files.publish();
+        self.drop_files.publish(files);
     }
 
     /// Runs a CustomWidget's paint callback with `canvas` over
@@ -532,16 +515,14 @@ impl Core {
             image_changed: Event::new(),
             margin_changed: Event::new(),
             status_items: RefCell::new(Vec::new()),
-            current_link: RefCell::new(None),
             link_text: RefCell::new(String::new()),
-            link_activated: Event::new(),
+            link_activated: PayloadEvent::<crate::widgets::LinkLabelLink>::new(),
             tool_items: RefCell::new(Vec::new()),
             current_page_changed: Event::new(),
             table: RefCell::new(crate::tableview::TableState::default()),
             table_selection_changed: Event::new(),
             name: RefCell::new(String::new()),
-            drop_files: Event::new(),
-            current_drop_files: RefCell::new(Vec::new()),
+            drop_files: PayloadEvent::<Vec<std::path::PathBuf>>::new(),
             number_value: Cell::new(0.0),
             number_min: Cell::new(f64::MIN),
             number_max: Cell::new(f64::MAX),
@@ -551,13 +532,11 @@ impl Core {
             dialog_cancel: RefCell::new(Weak::new()),
             tree_current_item_changed: Event::new(),
             tree_item_activated: Event::new(),
-            tree_expanded_changed: Event::new(),
-            tree_expanded_item: RefCell::new(None),
-            mouse_down: Event::new(),
-            mouse_up: Event::new(),
-            mouse_move: Event::new(),
-            mouse_double_click: Event::new(),
-            mouse_event: RefCell::new(None),
+            tree_expanded_changed: PayloadEvent::<crate::treeview::TreeExpansion>::new(),
+            mouse_down: PayloadEvent::new(),
+            mouse_up: PayloadEvent::new(),
+            mouse_move: PayloadEvent::new(),
+            mouse_double_click: PayloadEvent::new(),
             item_styler: RefCell::new(None),
             list_last_width: Cell::new(0),
         }
@@ -815,38 +794,33 @@ pub trait Widget: sealed::Sealed {
     /// Sets the accessible name screen readers announce, pushing
     /// it to the platform (walk's `Accessibility.SetName`).
     /// Published when a mouse button goes down on this widget
-    /// (walk's `MouseDown`); the position and button are
-    /// [`current_mouse_event`](Widget::current_mouse_event).
+    /// (walk's `MouseDown`); the handler receives `(x, y,
+    /// button)` in client coordinates as its payload.
     /// Only widgets with our own window class receive mouse
     /// messages — system-class controls (buttons, edits) do not.
-    fn mouse_down(&self) -> Event {
+    fn mouse_down(&self) -> PayloadEvent<(i32, i32, crate::widgets::MouseButton)> {
         self.core().mouse_down.clone()
     }
 
     /// Published when a mouse button goes up on this widget
-    /// (walk's `MouseUp`).
-    fn mouse_up(&self) -> Event {
+    /// (walk's `MouseUp`), with the same payload as
+    /// [`mouse_down`](Self::mouse_down).
+    fn mouse_up(&self) -> PayloadEvent<(i32, i32, crate::widgets::MouseButton)> {
         self.core().mouse_up.clone()
     }
 
     /// Published when the mouse moves over this widget (walk's
     /// `MouseMove`) — during a sash drag the platform keeps the
     /// events coming (capture on Windows, the gesture on GTK).
-    fn mouse_move(&self) -> Event {
+    fn mouse_move(&self) -> PayloadEvent<(i32, i32, crate::widgets::MouseButton)> {
         self.core().mouse_move.clone()
     }
 
     /// Published when a mouse button is double clicked on this
-    /// widget (walk's `MouseDoubleClick`).
-    fn mouse_double_click(&self) -> Event {
+    /// widget (walk's `MouseDoubleClick`), with the same payload
+    /// as [`mouse_down`](Self::mouse_down).
+    fn mouse_double_click(&self) -> PayloadEvent<(i32, i32, crate::widgets::MouseButton)> {
         self.core().mouse_double_click.clone()
-    }
-
-    /// The position (client coordinates) and button of the last
-    /// mouse event — walk passes them to the handler; xui
-    /// publishes first, reads after (the payload pattern).
-    fn current_mouse_event(&self) -> Option<(i32, i32, crate::widgets::MouseButton)> {
-        *self.core().mouse_event.borrow()
     }
 
     /// Measures `text` with this widget's font inside

@@ -19,7 +19,7 @@ use std::rc::{Rc, Weak};
 
 use crate::core::{Core, Widget};
 use crate::error::{Error, Result};
-use crate::event::Event;
+use crate::event::{Event, PayloadEvent};
 use crate::icon::Icon;
 use crate::menu::Menu;
 use crate::sys::{self, NativeId};
@@ -79,10 +79,9 @@ pub(crate) struct NotifyIconInner {
     context_menu: RefCell<Menu>,
     activated: Event,
     message_clicked: Event,
-    mouse_down: Event,
-    mouse_up: Event,
-    mouse_double_click: Event,
-    last_mouse: RefCell<Option<(i32, i32, MouseButton)>>,
+    mouse_down: PayloadEvent<(i32, i32, MouseButton)>,
+    mouse_up: PayloadEvent<(i32, i32, MouseButton)>,
+    mouse_double_click: PayloadEvent<(i32, i32, MouseButton)>,
 }
 
 thread_local! {
@@ -152,10 +151,9 @@ impl NotifyIcon {
             context_menu: RefCell::new(Menu::new()),
             activated: Event::new(),
             message_clicked: Event::new(),
-            mouse_down: Event::new(),
-            mouse_up: Event::new(),
-            mouse_double_click: Event::new(),
-            last_mouse: RefCell::new(None),
+            mouse_down: PayloadEvent::new(),
+            mouse_up: PayloadEvent::new(),
+            mouse_double_click: PayloadEvent::new(),
         });
         TRAY.with(|tray| tray.borrow_mut().insert(id, inner.clone()));
         Ok(NotifyIcon { inner })
@@ -289,44 +287,39 @@ impl NotifyIcon {
     }
 
     /// Published when a mouse button goes down over the icon
-    /// (walk's `MouseDown`).
-    pub fn mouse_down(&self) -> Event {
+    /// (walk's `MouseDown`); the handler receives the cursor
+    /// position and button as its payload.
+    pub fn mouse_down(&self) -> PayloadEvent<(i32, i32, MouseButton)> {
         self.inner.mouse_down.clone()
     }
 
     /// Convenience for [`NotifyIcon::mouse_down`].
-    pub fn on_mouse_down<F: Fn() + 'static>(&self, handler: F) {
+    pub fn on_mouse_down<F: Fn(&(i32, i32, MouseButton)) + 'static>(&self, handler: F) {
         self.inner.mouse_down.attach(handler);
     }
 
     /// Published when a mouse button comes up over the icon
-    /// (walk's `MouseUp`).
-    pub fn mouse_up(&self) -> Event {
+    /// (walk's `MouseUp`), with the same payload as
+    /// [`mouse_down`](Self::mouse_down).
+    pub fn mouse_up(&self) -> PayloadEvent<(i32, i32, MouseButton)> {
         self.inner.mouse_up.clone()
     }
 
     /// Convenience for [`NotifyIcon::mouse_up`].
-    pub fn on_mouse_up<F: Fn() + 'static>(&self, handler: F) {
+    pub fn on_mouse_up<F: Fn(&(i32, i32, MouseButton)) + 'static>(&self, handler: F) {
         self.inner.mouse_up.attach(handler);
     }
 
     /// Published when a mouse button is double clicked over the
-    /// icon (walk's `MouseDoubleClick`).
-    pub fn mouse_double_click(&self) -> Event {
+    /// icon (walk's `MouseDoubleClick`), with the same payload as
+    /// [`mouse_down`](Self::mouse_down).
+    pub fn mouse_double_click(&self) -> PayloadEvent<(i32, i32, MouseButton)> {
         self.inner.mouse_double_click.clone()
     }
 
     /// Convenience for [`NotifyIcon::mouse_double_click`].
-    pub fn on_mouse_double_click<F: Fn() + 'static>(&self, handler: F) {
+    pub fn on_mouse_double_click<F: Fn(&(i32, i32, MouseButton)) + 'static>(&self, handler: F) {
         self.inner.mouse_double_click.attach(handler);
-    }
-
-    /// The payload of the last mouse event — cursor position and
-    /// button (walk passes `(x, y, button)` to its handlers; xui
-    /// publishes first, reads after, as with the other payload
-    /// events).
-    pub fn current_mouse_event(&self) -> Option<(i32, i32, MouseButton)> {
-        *self.inner.last_mouse.borrow()
     }
 
     /// Removes the icon from the notification area (walk's
@@ -369,11 +362,11 @@ pub(crate) fn tray_callback(window_id: NativeId, lparam: u32) {
                 MouseButton::Right
             };
             let (x, y) = sys::cursor_position();
-            *inner.last_mouse.borrow_mut() = Some((x, y, button));
+            let payload = (x, y, button);
             match lparam {
-                WM_LBUTTONDOWN | WM_RBUTTONDOWN => inner.mouse_down.publish(),
-                WM_LBUTTONUP | WM_RBUTTONUP => inner.mouse_up.publish(),
-                _ => inner.mouse_double_click.publish(),
+                WM_LBUTTONDOWN | WM_RBUTTONDOWN => inner.mouse_down.publish(payload),
+                WM_LBUTTONUP | WM_RBUTTONUP => inner.mouse_up.publish(payload),
+                _ => inner.mouse_double_click.publish(payload),
             }
             // walk shows the context menu on the right-button up.
             if lparam == WM_RBUTTONUP {
@@ -425,10 +418,9 @@ mod tests {
             context_menu: RefCell::new(Menu::new()),
             activated: Event::new(),
             message_clicked: Event::new(),
-            mouse_down: Event::new(),
-            mouse_up: Event::new(),
-            mouse_double_click: Event::new(),
-            last_mouse: RefCell::new(None),
+            mouse_down: PayloadEvent::new(),
+            mouse_up: PayloadEvent::new(),
+            mouse_double_click: PayloadEvent::new(),
         });
         TRAY.with(|tray| tray.borrow_mut().insert(id, inner.clone()));
         let icon = NotifyIcon {
@@ -447,6 +439,7 @@ mod tests {
         let mouse_down = Rc::new(Cell::new(0u32));
         let mouse_up = Rc::new(Cell::new(0u32));
         let double_click = Rc::new(Cell::new(0u32));
+        let last_payload = Rc::new(std::cell::RefCell::new(None::<(i32, i32, MouseButton)>));
         icon.on_activated({
             let activated = activated.clone();
             move || activated.set(activated.get() + 1)
@@ -457,15 +450,19 @@ mod tests {
         });
         icon.on_mouse_down({
             let mouse_down = mouse_down.clone();
-            move || mouse_down.set(mouse_down.get() + 1)
+            let last_payload = last_payload.clone();
+            move |payload| {
+                mouse_down.set(mouse_down.get() + 1);
+                *last_payload.borrow_mut() = Some(*payload);
+            }
         });
         icon.on_mouse_up({
             let mouse_up = mouse_up.clone();
-            move || mouse_up.set(mouse_up.get() + 1)
+            move |_| mouse_up.set(mouse_up.get() + 1)
         });
         icon.on_mouse_double_click({
             let double_click = double_click.clone();
-            move || double_click.set(double_click.get() + 1)
+            move |_| double_click.set(double_click.get() + 1)
         });
 
         // Left click and the keyboard selection (walk's
@@ -478,17 +475,14 @@ mod tests {
         tray_callback(ID, NIN_BALLOONUSERCLICK);
         assert_eq!(message_clicked.get(), 1, "message_clicked");
 
-        // The mouse events, with the payload readable afterwards
-        // (the publish-then-read shape).
+        // The mouse events carry their payload to the handler.
         tray_callback(ID, WM_LBUTTONDOWN);
         assert_eq!(mouse_down.get(), 1, "mouse_down");
+        let (cursor_x, cursor_y) = sys::cursor_position();
         assert_eq!(
-            icon.current_mouse_event(),
-            Some((0, 0, MouseButton::Left)).map(|(_, _, button)| {
-                let (x, y) = sys::cursor_position();
-                (x, y, button)
-            }),
-            "the accessor carries the cursor position and button"
+            *last_payload.borrow(),
+            Some((cursor_x, cursor_y, MouseButton::Left)),
+            "the payload carries the cursor position and button"
         );
         tray_callback(ID, WM_LBUTTONUP);
         assert_eq!(mouse_up.get(), 1, "mouse_up");

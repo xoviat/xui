@@ -11,16 +11,14 @@
 //!
 //! walk also exposes per-link state (`Enabled`/`Focused`/
 //! `Visited` via `LM_GETITEM`/`LM_SETITEM`); that is not ported
-//! yet. And where walk passes the [`LinkLabelLink`] to the
-//! handler, xui publishes first — the handler reads
-//! [`current_link`](LinkLabel::current_link), the same shape as
-//! `current_index_changed`.
+//! yet. Like walk, the handler receives the [`LinkLabelLink`]
+//! directly — `link_activated` carries it as its typed payload.
 
 use std::rc::Rc;
 
 use crate::core::{Container, Core, Kind, Widget};
 use crate::error::Result;
-use crate::event::Event;
+use crate::event::{Event, PayloadEvent};
 use crate::layout::Orientation;
 use crate::sys;
 use crate::widgets::create_child;
@@ -91,22 +89,16 @@ impl LinkLabel {
         self.0.text_changed.attach(handler);
     }
 
-    /// The link the user just activated — read it from an
-    /// [`link_activated`](LinkLabel::link_activated) handler
-    /// (walk passes the link to its handler instead).
-    pub fn current_link(&self) -> Option<LinkLabelLink> {
-        self.0.current_link.borrow().clone()
-    }
-
     /// Published when the user activates a link (walk's
     /// `LinkActivated`, from `NM_CLICK`/`NM_RETURN` on Windows and
-    /// the label's `activate-link` on GTK).
-    pub fn link_activated(&self) -> Event {
+    /// the label's `activate-link` on GTK); the handler receives
+    /// the [`LinkLabelLink`] as its payload.
+    pub fn link_activated(&self) -> PayloadEvent<LinkLabelLink> {
         self.0.link_activated.clone()
     }
 
     /// Convenience for [`LinkLabel::link_activated`].
-    pub fn on_link_activated<F: Fn() + 'static>(&self, handler: F) {
+    pub fn on_link_activated<F: Fn(&LinkLabelLink) + 'static>(&self, handler: F) {
         self.0.link_activated.attach(handler);
     }
 }

@@ -6,7 +6,7 @@ use crate::core::{Container, Core, Kind, Widget};
 use crate::error::Result;
 use crate::geometry::{int_from_96dpi, Size, Size96};
 use crate::layout::Orientation;
-use crate::event::Event;
+use crate::event::PayloadEvent;
 use crate::sys;
 
 /// The application's top-level window.
@@ -73,22 +73,15 @@ impl MainWindow {
     }
 
     /// Published when files are dropped on the window (walk's
-    /// `OnDropFiles`); read the paths from
-    /// [`current_drop_files`](MainWindow::current_drop_files) in
-    /// the handler — walk passes them to it directly.
-    pub fn drop_files(&self) -> Event {
+    /// `OnDropFiles`); the handler receives the paths directly
+    /// as its payload — walk passes them to it the same way.
+    pub fn drop_files(&self) -> PayloadEvent<Vec<std::path::PathBuf>> {
         self.0.drop_files.clone()
     }
 
     /// Convenience for [`MainWindow::drop_files`].
-    pub fn on_drop_files<F: Fn() + 'static>(&self, handler: F) {
+    pub fn on_drop_files<F: Fn(&Vec<std::path::PathBuf>) + 'static>(&self, handler: F) {
         self.0.drop_files.attach(handler);
-    }
-
-    /// The paths of the drop a `drop_files` handler is running
-    /// for.
-    pub fn current_drop_files(&self) -> Vec<std::path::PathBuf> {
-        self.0.current_drop_files.borrow().clone()
     }
 
     /// Returns the window title.

@@ -70,19 +70,28 @@ pub(crate) fn start(host: NativeId) -> Result<()> {
     view.connect_load_changed(move |_, event| {
         if event == webkit6::LoadEvent::Finished {
             with_core(host, generation, |core| {
-                let completed = core.webview.borrow().navigation_completed.clone();
-                completed.publish();
+                // The payload is the document URI — the `uri`
+                // property notify keeps it fresh.
+                let (completed, uri) = {
+                    let state = core.webview.borrow();
+                    (
+                        state.navigation_completed.clone(),
+                        state.uri.borrow().clone(),
+                    )
+                };
+                completed.publish(uri);
             });
         }
     });
     view.connect_load_failed(move |_, _event, uri, error| {
         with_core(host, generation, |core| {
-            let failed = {
+            let (failed, message) = {
                 let state = core.webview.borrow();
-                *state.error.borrow_mut() = Some(format!("navigation to {uri} failed: {error}"));
-                state.navigation_failed.clone()
+                let message = format!("navigation to {uri} failed: {error}");
+                *state.error.borrow_mut() = Some(message.clone());
+                (state.navigation_failed.clone(), message)
             };
-            failed.publish();
+            failed.publish(message);
         });
         // Not handled: WebKit's default handling stands.
         false

@@ -65,7 +65,7 @@ fn webview_lifecycle_without_network() {
             let tx = tx.clone();
             let mw = mw.clone();
             let fixture = fixture.clone();
-            view.on_navigation_completed(move || match step.get() {
+            view.on_navigation_completed(move |_| match step.get() {
                 0 => {
                     let _ = tx.send("html1".into());
                     step.set(1);

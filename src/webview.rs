@@ -25,7 +25,7 @@ use std::rc::Rc;
 
 use crate::core::{Container, Core, Kind, Widget};
 use crate::error::{Error, Result};
-use crate::event::Event;
+use crate::event::PayloadEvent;
 use crate::sys;
 
 /// Where the engine is in its lifecycle (walk has no
@@ -50,8 +50,8 @@ pub(crate) struct WebViewState {
     pub(crate) title: RefCell<String>,
     pub(crate) phase: RefCell<WebViewPhase>,
     pub(crate) error: RefCell<Option<String>>,
-    pub(crate) navigation_completed: Event,
-    pub(crate) navigation_failed: Event,
+    pub(crate) navigation_completed: PayloadEvent<String>,
+    pub(crate) navigation_failed: PayloadEvent<String>,
 }
 
 impl WebViewState {
@@ -61,8 +61,8 @@ impl WebViewState {
             title: RefCell::new(String::new()),
             phase: RefCell::new(WebViewPhase::Initializing),
             error: RefCell::new(None),
-            navigation_completed: Event::new(),
-            navigation_failed: Event::new(),
+            navigation_completed: PayloadEvent::new(),
+            navigation_failed: PayloadEvent::new(),
         }
     }
 }
@@ -146,23 +146,25 @@ impl WebView {
 
     /// Published when a navigation finishes successfully
     /// (walk's `DocumentCompleted`).
-    pub fn navigation_completed(&self) -> Event {
+    pub fn navigation_completed(&self) -> PayloadEvent<String> {
         self.0.webview.borrow().navigation_completed.clone()
     }
 
-    /// Convenience for [`navigation_completed`](Self::navigation_completed).
-    pub fn on_navigation_completed<F: Fn() + 'static>(&self, handler: F) {
+    /// Convenience for [`navigation_completed`](Self::navigation_completed);
+    /// the handler receives the document URI.
+    pub fn on_navigation_completed<F: Fn(&String) + 'static>(&self, handler: F) {
         self.0.webview.borrow().navigation_completed.attach(handler);
     }
 
     /// Published when initialization or a navigation fails
     /// (walk's `NavigatedError`).
-    pub fn navigation_failed(&self) -> Event {
+    pub fn navigation_failed(&self) -> PayloadEvent<String> {
         self.0.webview.borrow().navigation_failed.clone()
     }
 
-    /// Convenience for [`navigation_failed`](Self::navigation_failed).
-    pub fn on_navigation_failed<F: Fn() + 'static>(&self, handler: F) {
+    /// Convenience for [`navigation_failed`](Self::navigation_failed);
+    /// the handler receives the failure's message.
+    pub fn on_navigation_failed<F: Fn(&String) + 'static>(&self, handler: F) {
         self.0.webview.borrow().navigation_failed.attach(handler);
     }
 }

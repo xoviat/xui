@@ -35,10 +35,8 @@ fn dropped_files_reach_the_handler() {
 
         // walk: OnDropFiles: func(files []string) { SetText(join) }
         {
-            let window = mw.clone();
             let edit = edit.clone();
-            mw.on_drop_files(move || {
-                let files = window.current_drop_files();
+            mw.on_drop_files(move |files| {
                 let text = files
                     .iter()
                     .map(|file| file.display().to_string())

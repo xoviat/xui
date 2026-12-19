@@ -102,7 +102,7 @@ pub use canvas::{BitmapCanvas, Canvas, Font, LineDash, PaintFunc, PaintMode};
 pub use color::Color;
 pub use core::{Container, RadioButtonGroup, Widget};
 pub use error::{Error, Result};
-pub use event::{Event, Subscription};
+pub use event::{Event, PayloadEvent, PayloadSubscription, Subscription};
 pub use gridlayout::GridLayout;
 pub use icon::Icon;
 pub use progressindicator::{ProgressHandle, ProgressIndicator, ProgressState};
@@ -121,7 +121,7 @@ pub use webview::{WebView, WebViewPhase};
 pub use menu::{Action, ActionInner, Menu, MenuBar};
 pub use splitter::Splitter;
 pub use tableview::{TableModel, TableView, TableViewColumn};
-pub use treeview::{downcast, TreeItem, TreeModel, TreeView, TreeViewWeak};
+pub use treeview::{downcast, TreeExpansion, TreeItem, TreeModel, TreeView, TreeViewWeak};
 pub use widgets::{
     register_window_class, BalloonKind, CheckBox, Composite, CustomWidget, Dialog,
     ExternalWidget, GradientComposite, GroupBox, HSpacer, ItemStyler, ListItemStyle, TextMeasurer,

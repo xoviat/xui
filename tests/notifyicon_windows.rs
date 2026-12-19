@@ -55,10 +55,10 @@ fn tray_callbacks_publish_the_events() {
                 ni.on_message_clicked(|| {
                     MESSAGE_CLICKED.fetch_add(1, Ordering::SeqCst);
                 });
-                ni.on_mouse_down(|| {
+                ni.on_mouse_down(|_| {
                     MOUSE_DOWN.fetch_add(1, Ordering::SeqCst);
                 });
-                ni.on_mouse_double_click(|| {
+                ni.on_mouse_double_click(|_| {
                     DOUBLE_CLICK.fetch_add(1, Ordering::SeqCst);
                 });
                 Some(ni)

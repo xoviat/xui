@@ -35,13 +35,13 @@ fn main() -> xui::Result<()> {
         widget.set_background(Some(Background::Solid(Color::rgb(0, 255, 0))));
         // walk logs WM_LBUTTONDOWN (with the position) from the
         // custom WndProc; our class runs our window procedure, so
-        // the portable mouse event carries it. The handler keeps
-        // only the name — capturing the widget itself would be
-        // the Rc cycle the widget docs warn about (the payload
-        // reads through `current_mouse_event` on a Weak handle).
+        // the portable mouse event carries `(x, y, button)` as
+        // its payload. The handler keeps only the name —
+        // capturing the widget itself would be the Rc cycle the
+        // widget docs warn about.
         widget.mouse_down().attach({
             let name = name.to_string();
-            move || println!("{name}: mouse down")
+            move |_| println!("{name}: mouse down")
         });
     }
 

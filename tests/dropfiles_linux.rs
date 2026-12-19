@@ -26,19 +26,15 @@ fn drop_handler_attaches_and_reads_cleanly() {
         mw.set_size(Size96::new(320, 240));
         mw.set_layout(BoxLayout::vertical());
 
-        assert!(mw.current_drop_files().is_empty(), "starts with no drop");
-
         let edit = TextEdit::new(&mw).expect("TextEdit::new");
         edit.set_read_only(true).expect("set_read_only");
 
         let fired = Rc::new(Cell::new(false));
         {
-            let window = mw.clone();
             let edit = edit.clone();
             let fired = fired.clone();
-            mw.on_drop_files(move || {
+            mw.on_drop_files(move |files| {
                 fired.set(true);
-                let files = window.current_drop_files();
                 let text = files
                     .iter()
                     .map(|file| file.display().to_string())
@@ -48,7 +44,6 @@ fn drop_handler_attaches_and_reads_cleanly() {
             });
         }
         assert!(!fired.get(), "no event before a drop");
-        assert!(mw.current_drop_files().is_empty(), "payload unchanged");
 
         let _ = gtk4::glib::timeout_add_local(Duration::from_millis(500), || {
             Application::get().exit(0);
