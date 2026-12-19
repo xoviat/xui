@@ -22,6 +22,7 @@ jobs:
         run: cargo build --all-targets
       - name: Test
         run: cargo test
+        timeout-minutes: 2
       - name: Clippy
         run: cargo clippy --all-targets -- -D warnings
       - name: Support matrix
@@ -59,6 +60,7 @@ jobs:
             grep "Gtk-CRITICAL" test-output.log
             exit 1
           fi
+        timeout-minutes: 2
       - name: Clippy
         run: cargo clippy --all-targets -- -D warnings
 
