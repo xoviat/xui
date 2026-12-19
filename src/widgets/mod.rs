@@ -21,6 +21,8 @@ mod radiobutton;
 mod listbox;
 mod linklabel;
 mod logview;
+pub(crate) mod mdi;
+pub use mdi::{MdiChildWindow, MdiMainWindow};
 mod slider;
 mod spacer;
 mod statusbar;

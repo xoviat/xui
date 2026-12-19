@@ -49,6 +49,7 @@ pub enum Kind {
     Splitter,
     Sash,
     External,
+    MdiChild,
 }
 
 impl Kind {
@@ -61,6 +62,7 @@ impl Kind {
                 | Kind::MainWindow
                 | Kind::Dialog
                 | Kind::Splitter
+                | Kind::MdiChild
         )
     }
 }

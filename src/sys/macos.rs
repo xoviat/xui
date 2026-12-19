@@ -317,6 +317,21 @@ pub(crate) fn create_widget(
             );
             Native::View(view)
         }
+        // MDI is Windows-only — never created here; the arm
+        // keeps the match total.
+        Kind::MdiChild => {
+            let view = NSView::initWithFrame(
+                NSView::alloc(mtm),
+                NSRect {
+                    origin: NSPoint { x: 0.0, y: 0.0 },
+                    size: NSSize {
+                        width: 0.0,
+                        height: 0.0,
+                    },
+                },
+            );
+            Native::View(view)
+        }
         Kind::Composite => {
             let view = NSView::initWithFrame(
                 NSView::alloc(mtm),
@@ -1098,6 +1113,63 @@ pub(crate) fn tree_set_expanded(
 /// Window classes are a Windows concept — no-op here.
 pub(crate) fn register_window_class(_name: &str) -> Result<()> {
     Ok(())
+}
+
+// MDI is Windows-only (see the Linux stubs' note).
+
+pub(crate) fn mdi_create_client(_frame: NativeId) -> Result<NativeId> {
+    Err(Error::Unsupported("MdiMainWindow"))
+}
+
+pub(crate) fn mdi_set_window_menu(
+    _frame: NativeId,
+    _client: NativeId,
+    _nodes: &[crate::menu::MenuNode],
+) -> Result<()> {
+    Err(Error::Unsupported("mdi_set_window_menu"))
+}
+
+pub(crate) fn mdi_arrange(_client: NativeId, _command: u8) -> Result<()> {
+    Err(Error::Unsupported("mdi_arrange"))
+}
+
+pub(crate) fn mdi_create_child(_frame: NativeId, _title: &str) -> Result<NativeId> {
+    Err(Error::Unsupported("mdi_create_child"))
+}
+
+pub(crate) fn mdi_child_added(_frame: NativeId, _child: NativeId) {}
+
+pub(crate) fn mdi_set_child_title(
+    _frame: NativeId,
+    _client: NativeId,
+    _child: NativeId,
+    _title: &str,
+) -> Result<()> {
+    Err(Error::Unsupported("mdi_set_child_title"))
+}
+
+pub(crate) fn mdi_destroy_child(_client: NativeId, _child: NativeId) {}
+
+pub(crate) fn mdi_activate_child(_client: NativeId, _child: NativeId) {}
+
+pub(crate) fn mdi_active_child(_client: NativeId) -> NativeId {
+    0
+}
+
+pub(crate) fn mdi_activate_sibling(_client: NativeId, _previous: bool) {}
+
+pub(crate) fn mdi_maximize(_client: NativeId, _child: NativeId) {}
+
+pub(crate) fn mdi_restore(_client: NativeId, _child: NativeId) {}
+
+pub(crate) fn mdi_minimize(_child: NativeId) {}
+
+pub(crate) fn mdi_is_maximized(_child: NativeId) -> bool {
+    false
+}
+
+pub(crate) fn mdi_is_minimized(_child: NativeId) -> bool {
+    false
 }
 
 /// Creates with the given class — ignored on macOS (a plain

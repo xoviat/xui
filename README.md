@@ -160,6 +160,8 @@ alignment) and stretch factors.
 | `ListBox` | current_index, item_styler, items | current_index_changed, item_activated | append_item, apply_item_heights, ensure_item_visible, item_text, item_visible | ✓ | ✓ | gated |
 | `LogView` | — | — | append_text, output, text | ✓ | ✓ | gated |
 | `MainWindow` | client_size, icon, menu, size, title | drop_files | build, child, children, current_drop_files, layout, on_wake, run, synchronize, wake_handle | ✓ | ✓ | ✓ |
+| `MdiChildWindow` | bounds, title | — | activate, close, is_active, is_maximized, is_minimized, maximize, minimize, restore | ✓ | gated | gated (`mdi_create_client`) |
+| `MdiMainWindow` | menu, size, title, window_menu | active_mdi_child_changed | activate_next_mdi_child, activate_previous_mdi_child, active_mdi_child, arrange_icons, cascade, close_all_mdi_children, mdi_children, new_child, run, tile_horizontally, tile_vertically | ✓ | gated | gated (`mdi_create_client`) |
 | `NotifyIcon` | context_menu, icon, tool_tip, visible | activated, message_clicked, mouse_down, mouse_up, mouse_double_click | current_mouse_event, dispose, downgrade, show_custom, show_error, show_info, show_message, show_warning | ✓ | ✓ | ✓ |
 | `NumberEdit` | increment, range, value | value_changed | — | ✓ | ✓ | gated |
 | `ProgressBar` | range, value | — | max_value, min_value | ✓ | ✓ | gated |
@@ -231,6 +233,8 @@ platform yet (walk's per-platform porting order).
 | `tests/splitter.rs` | ✓ | ✓ | — | sashes inserted between children, the row filling the client exactly (children + 2×handle), fixed children keeping their size through a re-layout, and the orientation/handle-width API |
 | `tests/listbox_ownerdrawing.rs` | ✓ | ✓ | — | the styler switch (a fixed-height styler's `item_height` runs per row), appended rows reading back through `item_text`, and the visibility pair after a pump |
 | `tests/externalwidgets.rs` | ✓ | ✓ | — | class registration (twice is fine), children of a registered class with name/background round-trips, and — on Windows — a real WM_LBUTTONDOWN arriving through our window procedure |
+| `tests/mdi.rs` | — | ✓ | ✓ | MDI reports `Error::Unsupported` off Windows, naming the API (the multiplatform.md resolution) |
+| `tests/mdi_windows.rs` | ✓ | — | — | two documents through WM_MDICREATE, activation publishing through WM_MDIACTIVATE, retitling, maximize/restore state, closing through the client, and the Window menu + arrange commands |
 
 - **`settings`** is a trait-based persistence layer (`SettingsStore`):
   install one with `settings::set_settings` (walk's `App().SetSettings`),
@@ -396,6 +400,21 @@ platform yet (walk's per-platform porting order).
   `MyPushButton` logs through `on_clicked` instead. Outside
   Windows the class name means nothing: the widget is a plain
   container/view with the same API (documented).
+
+- **`MdiMainWindow`/`MdiChildWindow`** (walk's `mdi.go`): a
+  frame whose client area is the system `MDICLIENT` and
+  documents as real MDI child windows — Cascade/Tile/Arrange,
+  the Window menu (Windows appends the child list through
+  `WM_MDISETMENU`), the active-child event, and the standard
+  MDI keyboard, all via `DefFrameProc`/`DefMDIChildProc` at the
+  end of our window procedures (our child class is registered
+  through `register_window_class`). **Windows-only**: this
+  resolves multiplatform.md's open question as *not available*
+  on Linux/macOS — every constructor returns
+  `Error::Unsupported` there (GTK has no child windows inside a
+  window), and the example bows out with a message. The dirty
+  prompt lives in the File→Close action because xui has no
+  cancelable closing event yet.
 
 The cross-backend scenario (one nested tree, the same visibility,
 enablement and event checks) lives in `tests/support/scenario.rs`

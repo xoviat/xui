@@ -100,6 +100,12 @@ const MAIN_WINDOW_CLASS: PCWSTR = w!("XUI_MainWindow_Class");
 /// `TEM_APPENDTEXT`); `lp` is the target control's id. Child
 /// controls keep their system window procedure, so it is sent to
 /// the parent, whose procedure is ours.
+/// The class MDI children are created with — registered through
+/// `register_window_class`, so they run our window procedure
+/// (whose tail ends at DefMDIChildProc), as walk's
+/// mdiChildWindowClass does.
+const MDI_CHILD_CLASS: &str = "xui MdiChild Class";
+
 const WM_XUI_POSTED_TEXT: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 1;
 // The tray callback (walk's notifyIconMessageId): the shell posts
 // it to the owner window with the mouse/NIN code in lParam.
@@ -364,6 +370,27 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
         return LRESULT(result);
     }
 
+    // MDI routing (walk): the frame's unhandled messages go to
+    // DefFrameProc (menu/child/activation behavior — the
+    // standard MDI keyboard included), the children's to
+    // DefMDIChildProc.
+    if let Some(core) = lookup(hwnd.0 as NativeId) {
+        // try_with: the OS may still deliver messages while the
+        // thread locals are tearing down at process exit.
+        let is_frame = MDI_FRAMES
+            .try_with(|frames| frames.borrow().contains(&core.id))
+            .unwrap_or(false);
+        if is_frame {
+            let client = MDI_CLIENTS
+                .try_with(|clients| clients.borrow().get(&core.id).copied())
+                .unwrap_or(None)
+                .map(|id| HWND(id as *mut c_void));
+            return unsafe { DefFrameProcW(hwnd, client, msg, wp, lp) };
+        }
+        if core.kind == Kind::MdiChild {
+            return unsafe { DefMDIChildProcW(hwnd, msg, wp, lp) };
+        }
+    }
     unsafe { DefWindowProcW(hwnd, msg, wp, lp) }
 }
 
@@ -667,6 +694,40 @@ fn dispatch(core: &Rc<Core>, msg: u32, wp: usize, lp: isize) -> Option<isize> {
 
 fn dispatch_form(core: &Rc<Core>, msg: u32, wp: usize, lp: isize) -> Option<isize> {
     match msg {
+        // An MDI child died: the portable frame drops it from
+        // its list and republishes the active child if needed
+        // (walk's removeChild via WM_DESTROY).
+        WM_DESTROY if core.kind == Kind::MdiChild => {
+            if let Some(frame) = MDI_CHILDREN
+                .try_with(|children| children.borrow().get(&core.id).copied())
+                .unwrap_or(None)
+            {
+                crate::widgets::mdi::child_destroyed(frame, core.id);
+            }
+            None
+        }
+        // WM_MDIACTIVATE goes to both children: lParam is the
+        // newly activated one (walk's updateActiveChild).
+        WM_MDIACTIVATE if core.kind == Kind::MdiChild => {
+            if let Some(frame) = MDI_CHILDREN
+                .try_with(|children| children.borrow().get(&core.id).copied())
+                .unwrap_or(None)
+            {
+                crate::widgets::mdi::active_child_changed(frame, lp as NativeId);
+            }
+            None
+        }
+        // An MDI frame has no layout: the status bar sits at the
+        // bottom and the client fills the rest (walk's
+        // layoutBars + layoutMDIClient).
+        WM_WINDOWPOSCHANGED
+            if MDI_FRAMES
+                .try_with(|frames| frames.borrow().contains(&core.id))
+                .unwrap_or(false) =>
+        {
+            mdi_layout(core);
+            None
+        }
         // A width-dependent styler re-measures every row when
         // the list is resized (walk's WM_WINDOWPOSCHANGED ->
         // ensureVisibleItemsHeightUpToDate).
@@ -1205,6 +1266,14 @@ pub(crate) fn create_widget(
             // instead of the table's class.
             Kind::External => (
                 PCWSTR::null(),
+                WS_CHILD | WS_VISIBLE,
+                Default::default(),
+            ),
+            // MDI children arrive through WM_MDICREATE (never
+            // through here); the arm keeps the match total, as
+            // walk's child windows are its own class.
+            Kind::MdiChild => (
+                COMPOSITE_CLASS,
                 WS_CHILD | WS_VISIBLE,
                 Default::default(),
             ),
@@ -3637,7 +3706,7 @@ pub(crate) fn measure(core: &Core) -> Measure {
         // `NewGreedyLayoutItem` for its LogView and TableView
         // (walk returns that item straight from tableview.go).
         Kind::CustomWidget | Kind::LogView | Kind::TableView | Kind::TreeView
-            | Kind::Splitter | Kind::Sash | Kind::External => {
+            | Kind::Splitter | Kind::Sash | Kind::External | Kind::MdiChild => {
             let dpi = dpi(core.id) as i32;
             Measure {
                 min: Size::new(mul_div(50, dpi, 96), mul_div(50, dpi, 96)),
@@ -4870,4 +4939,343 @@ pub(crate) fn list_set_item_height(id: NativeId, index: usize, height: i32) {
             Some(LPARAM(height as isize)),
         );
     }
+}
+
+
+// ---------------------------------------------------------------------------
+// MDI (walk's mdi.go): the system MDICLIENT in a frame window,
+// documents as real MDI child windows. Unsupported elsewhere —
+// see the seam's other backends.
+// ---------------------------------------------------------------------------
+
+thread_local! {
+    /// Frames hosting an MDICLIENT (their unhandled messages go
+    /// to DefFrameProc).
+    static MDI_FRAMES: RefCell<HashSet<NativeId>> = RefCell::new(HashSet::new());
+    /// frame -> client child.
+    static MDI_CLIENTS: RefCell<HashMap<NativeId, NativeId>> = RefCell::new(HashMap::new());
+    /// Live MDI children (their messages go to DefMDIChildProc)
+    /// — child -> frame, so WM_DESTROY can find the portable
+    /// frame for the bookkeeping.
+    static MDI_CHILDREN: RefCell<HashMap<NativeId, NativeId>> = RefCell::new(HashMap::new());
+}
+
+/// Creates the system MDICLIENT inside the frame (walk's
+/// `NewMdiMainWindowWithCfg`): `CLIENTCREATESTRUCT` with walk's
+/// first-child id, the styles walk uses (MDIS_ALLCHILDSTYLES so
+/// children choose their own visibility).
+pub(crate) fn mdi_create_client(frame: NativeId) -> Result<NativeId> {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        CreateWindowExW, CLIENTCREATESTRUCT, MDIS_ALLCHILDSTYLES, WS_CHILD, WS_CLIPCHILDREN,
+        WS_EX_CLIENTEDGE, WS_HSCROLL, WS_VSCROLL, WS_VISIBLE,
+    };
+    let frame_hwnd = HWND(frame as *mut c_void);
+    let ccs = CLIENTCREATESTRUCT {
+        hWindowMenu: windows::Win32::Foundation::HANDLE::default(),
+        idFirstChild: 0xFF00, // walk's mdiFirstChildID
+    };
+    let client = unsafe {
+        CreateWindowExW(
+            WS_EX_CLIENTEDGE,
+            w!("MDICLIENT"),
+            PCWSTR::null(),
+            WINDOW_STYLE(
+                (WS_CHILD | WS_CLIPCHILDREN | WS_VSCROLL | WS_HSCROLL | WS_VISIBLE).0
+                    | MDIS_ALLCHILDSTYLES,
+            ),
+            0,
+            0,
+            0,
+            0,
+            Some(frame_hwnd),
+            None,
+            Some(HINSTANCE(hinstance_handle()?)),
+            Some(&ccs as *const CLIENTCREATESTRUCT as *const c_void),
+        )
+    }
+    .map_err(|e| Error::Platform(format!("CreateWindowEx(MDICLIENT): {e}")))?;
+    let client_id = client.0 as isize;
+    MDI_FRAMES.with(|frames| frames.borrow_mut().insert(frame));
+    MDI_CLIENTS.with(|clients| clients.borrow_mut().insert(frame, client_id));
+    Ok(client_id)
+}
+
+fn hinstance_handle() -> Result<*mut c_void> {
+    let module = unsafe { GetModuleHandleW(PCWSTR::null()) }
+        .map_err(|e| Error::Platform(format!("GetModuleHandleW: {e}")))?;
+    Ok(module.0 as isize as *mut c_void)
+}
+
+/// The window menu (walk's `SetWindowMenu`): a submenu built
+/// from `nodes`, handed to the client with WM_MDISETMENU so
+/// Windows appends the child list to it, then the frame's menu
+/// bar is redrawn.
+pub(crate) fn mdi_set_window_menu(
+    frame: NativeId,
+    client: NativeId,
+    nodes: &[MenuNode],
+) -> Result<()> {
+    use windows::Win32::UI::WindowsAndMessaging::{DrawMenuBar, WM_MDISETMENU};
+    let frame_hwnd = HWND(frame as *mut c_void);
+    let bar = MENU_BARS
+        .with(|bars| bars.borrow().get(&frame).copied())
+        .ok_or_else(|| Error::Invalid("the frame has no menu bar".into()))?;
+    let submenu = unsafe { CreatePopupMenu() }
+        .map_err(|e| Error::Platform(format!("CreatePopupMenu: {e}")))?;
+    unsafe {
+        build_menu(submenu, nodes)?;
+    }
+    let client_hwnd = HWND(client as *mut c_void);
+    unsafe {
+        SendMessageW(
+            client_hwnd,
+            WM_MDISETMENU,
+            Some(WPARAM(bar.0 as usize)),
+            Some(LPARAM(submenu.0 as isize)),
+        );
+        let _ = DrawMenuBar(frame_hwnd);
+    }
+    Ok(())
+}
+
+/// One of the four arrange commands (walk's Cascade /
+/// TileHorizontally / TileVertically / ArrangeIcons): 0 cascade,
+/// 1 tile horizontally, 2 tile vertically, 3 arrange icons.
+pub(crate) fn mdi_arrange(client: NativeId, command: u8) -> Result<()> {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        WM_MDICASCADE, WM_MDIICONARRANGE, WM_MDITILE, MDITILE_HORIZONTAL, MDITILE_VERTICAL,
+    };
+    let hwnd = HWND(client as *mut c_void);
+    let (message, wparam) = match command {
+        0 => (WM_MDICASCADE, WPARAM(0)),
+        1 => (WM_MDITILE, WPARAM(MDITILE_HORIZONTAL.0 as usize)),
+        2 => (WM_MDITILE, WPARAM(MDITILE_VERTICAL.0 as usize)),
+        _ => (WM_MDIICONARRANGE, WPARAM(0)),
+    };
+    unsafe {
+        SendMessageW(hwnd, message, Some(wparam), None);
+    }
+    Ok(())
+}
+
+/// Creates a document window inside the client (walk's
+/// `NewMdiChildWindow`): WM_MDICREATE with our registered child
+/// class (so it runs our window procedure, which ends at
+/// DefMDIChildProc) and walk's style (no WS_VISIBLE — the
+/// client would activate it before we are ready).
+pub(crate) fn mdi_create_child(frame: NativeId, title: &str) -> Result<NativeId> {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        MDICREATESTRUCTW, WS_CHILD, WS_CLIPSIBLINGS, WS_CLIPCHILDREN, WM_MDICREATE,
+        WS_OVERLAPPEDWINDOW,
+    };
+    let Some(client) = MDI_CLIENTS
+        .with(|clients| clients.borrow().get(&frame).copied())
+    else {
+        return Err(Error::Invalid("the frame has no MDI client".into()));
+    };
+    register_window_class(MDI_CHILD_CLASS)?;
+    let wide_title: Vec<u16> = title.encode_utf16().chain(std::iter::once(0)).collect();
+    let wide_class: Vec<u16> = MDI_CHILD_CLASS
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
+    let mcs = MDICREATESTRUCTW {
+        szClass: PCWSTR(wide_class.as_ptr()),
+        szTitle: PCWSTR(wide_title.as_ptr()),
+        hOwner: windows::Win32::Foundation::HANDLE(hinstance_handle()?),
+        x: windows::Win32::UI::WindowsAndMessaging::CW_USEDEFAULT,
+        y: windows::Win32::UI::WindowsAndMessaging::CW_USEDEFAULT,
+        cx: windows::Win32::UI::WindowsAndMessaging::CW_USEDEFAULT,
+        cy: windows::Win32::UI::WindowsAndMessaging::CW_USEDEFAULT,
+        style: WS_CHILD | WS_CLIPSIBLINGS | WS_CLIPCHILDREN | WS_OVERLAPPEDWINDOW,
+        ..Default::default()
+    };
+    let client_hwnd = HWND(client as *mut c_void);
+    let child = unsafe {
+        SendMessageW(
+            client_hwnd,
+            WM_MDICREATE,
+            None,
+            Some(LPARAM(&mcs as *const MDICREATESTRUCTW as isize)),
+        )
+    }
+    .0;
+    if child == 0 {
+        return Err(Error::Platform("WM_MDICREATE".into()));
+    }
+    mdi_child_added(frame, child as NativeId);
+    Ok(child as NativeId)
+}
+
+/// Records a child for its frame (walk's `frame.children`
+/// append) — also used by the portable `new_child`.
+pub(crate) fn mdi_child_added(frame: NativeId, child: NativeId) {
+    MDI_CHILDREN.with(|children| {
+        children.borrow_mut().insert(child, frame);
+    });
+}
+
+/// Destroys a document through the client (WM_MDIDESTROY), so
+/// the client activates the next one and updates the window
+/// menu (walk's `MdiChildWindow.Dispose`).
+pub(crate) fn mdi_destroy_child(client: NativeId, child: NativeId) {
+    use windows::Win32::UI::WindowsAndMessaging::WM_MDIDESTROY;
+    MDI_CHILDREN.with(|children| {
+        children.borrow_mut().remove(&child);
+    });
+    let hwnd = HWND(client as *mut c_void);
+    unsafe {
+        SendMessageW(
+            hwnd,
+            WM_MDIDESTROY,
+            Some(WPARAM(child as usize)),
+            None,
+        );
+    }
+}
+
+/// A child's title: SetWindowText, and for the active child the
+/// frame's title and the window-menu item follow, as walk's
+/// DefMDIChildProc does (our child class runs our window
+/// procedure instead).
+pub(crate) fn mdi_set_child_title(
+    frame: NativeId,
+    client: NativeId,
+    child: NativeId,
+    title: &str,
+) -> Result<()> {
+    set_title(child, title)?;
+    if mdi_active_child(client) == child {
+        set_title(frame, title)?;
+        use windows::Win32::UI::WindowsAndMessaging::{DrawMenuBar, WM_MDIREFRESHMENU};
+        let client_hwnd = HWND(client as *mut c_void);
+        unsafe {
+            SendMessageW(client_hwnd, WM_MDIREFRESHMENU, None, None);
+            let _ = DrawMenuBar(HWND(frame as *mut c_void));
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn mdi_activate_child(client: NativeId, child: NativeId) {
+    use windows::Win32::UI::WindowsAndMessaging::WM_MDIACTIVATE;
+    let hwnd = HWND(client as *mut c_void);
+    unsafe {
+        SendMessageW(
+            hwnd,
+            WM_MDIACTIVATE,
+            Some(WPARAM(child as usize)),
+            None,
+        );
+    }
+}
+
+/// Positions the frame's status bar (bottom strip) and the MDI
+/// client (the rest) — walk's layoutBars + layoutMDIClient.
+fn mdi_layout(frame: &Rc<Core>) {
+    let Some(client) = MDI_CLIENTS
+        .try_with(|clients| clients.borrow().get(&frame.id).copied())
+        .unwrap_or(None)
+    else {
+        return;
+    };
+    let client_size = client_size(frame.id);
+    let status = frame
+        .children
+        .borrow()
+        .iter()
+        .find(|child| child.kind == Kind::StatusBar)
+        .cloned();
+    let status_height = status
+        .as_ref()
+        .map(|status| measure(status).ideal.height.max(1))
+        .unwrap_or(0);
+    let client_hwnd = HWND(client as *mut c_void);
+    unsafe {
+        let _ = SetWindowPos(
+            client_hwnd,
+            None,
+            0,
+            0,
+            client_size.width,
+            (client_size.height - status_height).max(1),
+            SWP_NOZORDER | SWP_NOACTIVATE,
+        );
+    }
+    if let Some(status) = status {
+        let bounds = Rectangle::new(
+            0,
+            (client_size.height - status_height).max(0),
+            client_size.width,
+            status_height,
+        );
+        set_bounds(status.id, bounds);
+    }
+}
+
+pub(crate) fn mdi_active_child(client: NativeId) -> NativeId {
+    use windows::Win32::UI::WindowsAndMessaging::WM_MDIGETACTIVE;
+    let hwnd = HWND(client as *mut c_void);
+    let active = unsafe { SendMessageW(hwnd, WM_MDIGETACTIVE, None, None) }.0;
+    if active == 0 {
+        0
+    } else {
+        active as NativeId
+    }
+}
+
+/// Activates the next (or previous, with `previous`) child —
+/// walk's ActivateNext/PreviousMdiChild (the Ctrl+F6 family is
+/// Windows' own through DefFrameProc; this is the programmatic
+/// path).
+pub(crate) fn mdi_activate_sibling(client: NativeId, previous: bool) {
+    use windows::Win32::UI::WindowsAndMessaging::WM_MDINEXT;
+    let hwnd = HWND(client as *mut c_void);
+    unsafe {
+        SendMessageW(
+            hwnd,
+            WM_MDINEXT,
+            None,
+            Some(LPARAM(previous as isize)),
+        );
+    }
+}
+
+pub(crate) fn mdi_maximize(client: NativeId, child: NativeId) {
+    use windows::Win32::UI::WindowsAndMessaging::WM_MDIMAXIMIZE;
+    let hwnd = HWND(client as *mut c_void);
+    unsafe {
+        SendMessageW(hwnd, WM_MDIMAXIMIZE, Some(WPARAM(child as usize)), None);
+    }
+}
+
+pub(crate) fn mdi_restore(client: NativeId, child: NativeId) {
+    use windows::Win32::UI::WindowsAndMessaging::WM_MDIRESTORE;
+    let hwnd = HWND(client as *mut c_void);
+    unsafe {
+        SendMessageW(hwnd, WM_MDIRESTORE, Some(WPARAM(child as usize)), None);
+    }
+}
+
+pub(crate) fn mdi_minimize(child: NativeId) {
+    use windows::Win32::UI::WindowsAndMessaging::{SC_MINIMIZE, WM_SYSCOMMAND};
+    let hwnd = HWND(child as *mut c_void);
+    unsafe {
+        SendMessageW(
+            hwnd,
+            WM_SYSCOMMAND,
+            Some(WPARAM(SC_MINIMIZE as usize)),
+            None,
+        );
+    }
+}
+
+pub(crate) fn mdi_is_maximized(child: NativeId) -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::IsZoomed;
+    unsafe { IsZoomed(HWND(child as *mut c_void)) }.as_bool()
+}
+
+pub(crate) fn mdi_is_minimized(child: NativeId) -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::IsIconic;
+    unsafe { IsIconic(HWND(child as *mut c_void)) }.as_bool()
 }
