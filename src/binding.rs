@@ -18,7 +18,13 @@
 //!   drop** (dropping a bare `Subscription` does not detach —
 //!   fire-and-forget attachment is the `on_*` helpers' contract),
 //!   an update guard suppresses model→widget→model feedback, and
-//!   equal values are deduplicated by the property.
+//!   equal values are deduplicated by the property. Two modes:
+//!   [`Binding::two_way`] writes widget edits into the model
+//!   immediately (live models), while [`Binding::staged`] holds
+//!   them in the widget until [`DataBinder::submit`] — with
+//!   [`DataBinder::reset`] restoring the model's last accepted
+//!   state, the Accept/Cancel shape walk's `DataBinder` defaults
+//!   to.
 //! - [`DataBinder`] — a group coordinator: reset (model →
 //!   widgets), submit (widgets → model, validation-gated), dirty
 //!   tracking, and `changed`/`submitted`/`reset` events, with
@@ -173,6 +179,11 @@ impl<T: Clone + 'static> Observable<T> for Computed<T> {
 /// state the review asks for).
 pub struct Binding<T> {
     get: Rc<dyn Fn() -> T>,
+    /// The widget's current value, when the binding has a widget
+    /// side: validation runs against what the user can see (for
+    /// a staged binding that is the pending edit, not the
+    /// model's last accepted value).
+    widget_get: Option<Rc<dyn Fn() -> T>>,
     /// Model → widget (guarded; used for the initial sync and
     /// `DataBinder::reset`).
     push: Rc<dyn Fn()>,
@@ -214,8 +225,14 @@ impl<T: Clone + PartialEq + 'static> BinderEntry for Binding<T> {
     }
 
     fn check(&self) -> Result<(), String> {
+        // Validate what the user can see: a staged binding's
+        // pending edit lives in the widget, not yet in the model.
+        let current = match &self.widget_get {
+            Some(get_widget) => get_widget(),
+            None => (self.get)(),
+        };
         let result = match &self.validator {
-            Some(validator) => validator(&(self.get)()),
+            Some(validator) => validator(&current),
             None => Ok(()),
         };
         *self.error.borrow_mut() = result.clone().err();
@@ -253,6 +270,39 @@ impl<T: Clone + PartialEq + 'static> Binding<T> {
         get_widget: impl Fn() -> T + 'static,
         set_widget: impl Fn(&T) + 'static,
         widget_changed: Event,
+    ) -> Binding<T> {
+        Self::connect(model, get_widget, set_widget, widget_changed, true)
+    }
+
+    /// A **staged** two-way binding: the model's value is pushed
+    /// to the widget on creation and on every model change, but
+    /// widget edits stay *in the widget* — they only mark the
+    /// [`DataBinder`] dirty. [`DataBinder::submit`] pulls them
+    /// into the model and [`DataBinder::reset`] pushes the
+    /// model's last accepted state back, the Accept/Cancel shape
+    /// walk's `DataBinder` defaults to (REVIEW: staged submit/
+    /// reset semantics — the live [`two_way`](Self::two_way)
+    /// writes through immediately, for models that are the
+    /// running source of truth).
+    pub fn staged(
+        model: &Property<T>,
+        get_widget: impl Fn() -> T + 'static,
+        set_widget: impl Fn(&T) + 'static,
+        widget_changed: Event,
+    ) -> Binding<T> {
+        Self::connect(model, get_widget, set_widget, widget_changed, false)
+    }
+
+    /// The shared body of [`two_way`](Self::two_way) and
+    /// [`staged`](Self::staged): `live` decides whether the
+    /// widget's change event writes to the model immediately or
+    /// only notifies the binder's dirty hook.
+    fn connect(
+        model: &Property<T>,
+        get_widget: impl Fn() -> T + 'static,
+        set_widget: impl Fn(&T) + 'static,
+        widget_changed: Event,
+        live: bool,
     ) -> Binding<T> {
         let guard = Rc::new(Cell::new(false));
         let set_widget = Rc::new(set_widget);
@@ -295,9 +345,18 @@ impl<T: Clone + PartialEq + 'static> Binding<T> {
                 }
             })
         };
-        let widget_sub = {
+        let widget_sub = if live {
             let pull = pull.clone();
             widget_changed.attach(move || pull())
+        } else {
+            // Staged: the edit lives in the widget; only the
+            // binder learns something changed.
+            let hook = hook.clone();
+            widget_changed.attach(move || {
+                if let Some(hook) = hook.borrow().as_ref() {
+                    hook();
+                }
+            })
         };
 
         // Initial synchronization, guarded: a setter that
@@ -309,6 +368,7 @@ impl<T: Clone + PartialEq + 'static> Binding<T> {
         let model_for_get = model.clone();
         Binding {
             get: Rc::new(move || model_for_get.get()),
+            widget_get: Some(get_widget),
             push,
             pull,
             model_sub,
@@ -345,6 +405,7 @@ impl<T: Clone + PartialEq + 'static> Binding<T> {
         let model_for_get = model.clone();
         Binding {
             get: Rc::new(move || model_for_get.get()),
+            widget_get: None,
             push,
             // No widget event: `DataBinder::submit` has
             // nothing to pull from a one-way binding.
@@ -395,6 +456,7 @@ impl<T: Clone + PartialEq + 'static> Binding<T> {
         let model_for_get = model.clone();
         Binding {
             get: Rc::new(move || model_for_get.get()),
+            widget_get: Some(get_widget),
             push,
             pull,
             model_sub: None,
@@ -469,6 +531,20 @@ impl Binding<bool> {
         Binding::to_widget(model, move |value| writer.set_visible(*value))
     }
 
+    /// [`checked`](Binding::checked) with staged semantics:
+    /// toggles stay in the check box until [`DataBinder::submit`].
+    pub fn staged_checked(model: &Property<bool>, widget: &CheckBox) -> Binding<bool> {
+        let reader = widget.clone();
+        let writer = widget.clone();
+        Binding::staged(
+            model,
+            move || reader.checked(),
+            move |value| writer.set_checked(*value),
+            widget.checked_changed(),
+        )
+    }
+
+
     /// One-way enabled state for any widget.
     pub fn enabled<M: Observable<bool> + Clone + 'static, W: Widget + Clone + 'static>(
         model: &M,
@@ -489,7 +565,43 @@ impl Binding<bool> {
     }
 }
 
+impl Binding<String> {
+    /// [`text`](Binding::text) with staged semantics: edits stay
+    /// in the line edit until [`DataBinder::submit`].
+    pub fn staged_text(model: &Property<String>, widget: &LineEdit) -> Binding<String> {
+        let reader = widget.clone();
+        let writer = widget.clone();
+        Binding::staged(
+            model,
+            move || reader.text(),
+            move |value| {
+                let _ = writer.set_text(value);
+            },
+            widget.text_changed(),
+        )
+    }
+}
+
+impl Binding<String> {
+}
+
 impl Binding<f64> {
+    /// [`number`](Binding::number) with staged semantics: edits
+    /// stay in the number edit until [`DataBinder::submit`].
+    pub fn staged_number(model: &Property<f64>, widget: &NumberEdit) -> Binding<f64> {
+        let reader = widget.clone();
+        let writer = widget.clone();
+        Binding::staged(
+            model,
+            move || reader.value(),
+            move |value| {
+                let _ = writer.set_value(*value);
+            },
+            widget.value_changed(),
+        )
+    }
+
+
     /// Two-way numeric value: `NumberEdit::value` / `set_value` /
     /// `value_changed`.
     pub fn number(model: &Property<f64>, widget: &NumberEdit) -> Binding<f64> {
@@ -563,7 +675,11 @@ impl DataBinder {
     }
 
     /// Re-pushes the model into every widget (walk's
-    /// `DataBinder.Reset`).
+    /// `DataBinder.Reset`): for a [`staged`](Binding::staged)
+    /// binding this discards the pending edit and restores the
+    /// model's last accepted state; a live
+    /// [`two_way`](Binding::two_way) binding already matches,
+    /// so it just clears the dirty flag.
     pub fn reset(&self) {
         for entry in &self.entries {
             entry.resync();
@@ -573,22 +689,27 @@ impl DataBinder {
     }
 
     /// Pulls every widget into the model and revalidates
-    /// (walk's `DataBinder.Submit`): on success the form is
-    /// clean and [`submitted`](Self::submitted) publishes; with
-    /// validation errors the dirty flag stays set and the errors
-    /// come back.
+    /// (walk's `DataBinder.Submit`): for a
+    /// [`staged`](Binding::staged) binding this is where the
+    /// user's edits arrive — but only when every validator
+    /// passes: a rejected submit leaves the model at its last
+    /// accepted values. On success the form is clean and
+    /// [`submitted`](Self::submitted) publishes; with validation
+    /// errors the dirty flag stays set and the errors come back.
     pub fn submit(&self) -> Result<(), Vec<String>> {
+        // Validate first, against what the user can see: a
+        // rejected submit must leave the model at its last
+        // accepted values (REVIEW: staged Accept semantics).
+        let errors = self.validate_inner();
+        if !errors.is_empty() {
+            return Err(errors);
+        }
         for entry in &self.entries {
             entry.pull();
         }
-        let errors = self.validate_inner();
-        if errors.is_empty() {
-            self.state.dirty.set(false);
-            self.state.submitted.publish();
-            Ok(())
-        } else {
-            Err(errors)
-        }
+        self.state.dirty.set(false);
+        self.state.submitted.publish();
+        Ok(())
     }
 
     /// Runs every validator against the current model values.
@@ -947,5 +1068,77 @@ mod tests {
         assert!(binder.dirty(), "the edit marked the binder dirty");
         binder.submit().expect("submit");
         assert!(!binder.dirty(), "submit cleans the form");
+    }
+
+    #[test]
+    fn staged_edits_wait_for_submit_and_reset_restores() {
+        let model = Property::new("original".to_string());
+        let slot = Slot::new(String::new());
+        let mut binder = DataBinder::new();
+        binder.add(Binding::staged(
+            &model,
+            {
+                let slot = slot.clone();
+                move || slot.get()
+            },
+            {
+                let slot = slot.clone();
+                move |value| slot.set(value)
+            },
+            slot.changed(),
+        ));
+        assert_eq!(slot.get(), "original", "the model's state is pushed initially");
+        assert!(!binder.dirty());
+
+        // The user edits: the value stays in the widget.
+        slot.edit("typed".to_string());
+        assert_eq!(slot.get(), "typed");
+        assert_eq!(model.get(), "original", "the model is untouched until submit");
+        assert!(binder.dirty(), "the edit is tracked");
+
+        // Cancel: reset restores the model's last accepted state.
+        binder.reset();
+        assert_eq!(slot.get(), "original", "reset discards the pending edit");
+        assert!(!binder.dirty());
+
+        // Accept: the edit reaches the model on submit.
+        slot.edit("accepted".to_string());
+        binder.submit().expect("a valid form submits");
+        assert_eq!(model.get(), "accepted", "submit pulls the staged edit");
+        assert!(!binder.dirty());
+    }
+
+    #[test]
+    fn staged_validation_sees_the_pending_widget_value() {
+        let model = Property::new("42".to_string());
+        let slot = Slot::new(String::new());
+        let mut binder = DataBinder::new();
+        binder.add(
+            Binding::staged(
+                &model,
+                {
+                    let slot = slot.clone();
+                    move || slot.get()
+                },
+                {
+                    let slot = slot.clone();
+                    move |value| slot.set(value)
+                },
+                slot.changed(),
+            )
+            .validated(|text| {
+                text.parse::<f64>()
+                    .map(|_| ())
+                    .map_err(|_| format!("not a number: {text}"))
+            }),
+        );
+        // The pending edit is invalid even though the model
+        // still holds the last accepted value — validation reads
+        // the widget (REVIEW: gating on what the user sees).
+        slot.edit("abc".to_string());
+        assert!(!binder.validate(), "the stale model must not mask the bad edit");
+        assert_eq!(binder.errors().len(), 1);
+        assert!(binder.submit().is_err(), "submit refuses the invalid edit");
+        assert_eq!(model.get(), "42", "the model keeps the accepted value");
     }
 }

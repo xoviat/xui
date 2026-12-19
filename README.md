@@ -120,7 +120,9 @@ Three backends work end to end on CI (Windows, Linux, macOS):
   action state are ready-made pairs; widgets never learn about
   bindings and no `sys` code changes), and a group binder with
   explicit reset/submit, dirty tracking, per-binding validators
-  and `changed`/`submitted`/`reset` events. Deliberately *not*
+  and `changed`/`submitted`/`reset` events — `Binding::two_way`
+  writes through live, `Binding::staged` holds edits in the
+  widget until submit (walk's Accept/Cancel shape). Deliberately *not*
   walk's reflection or expression engine: no `Bind("...")`
   strings, no derive macro, no serde — a computed value is a
   closure over explicitly listed sources. A binding owns its
