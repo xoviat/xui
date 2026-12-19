@@ -33,7 +33,7 @@ jobs:
       - name: Doc
         run: cargo doc --no-deps
       - name: Feature check
-        run: cargo check --features full-image-formats --all-targets
+        run: cargo check --features full-image-formats,raw-window-handle --all-targets
 
   linux:
     name: Linux
