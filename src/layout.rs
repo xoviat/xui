@@ -716,9 +716,10 @@ fn leaf_layout_flags(core: &Core) -> LayoutFlags {
             }
             flags
         }
-        // walk's ListBox: shrinkable/growable/greedy in both
-        // directions.
-        Kind::ListBox => LayoutFlags::SHRINKABLE_HORZ
+        // walk's ListBox and TreeView: shrinkable/growable/greedy
+        // in both directions (the tree returns
+        // NewGreedyLayoutItem from CreateLayoutItem).
+        Kind::ListBox | Kind::TreeView => LayoutFlags::SHRINKABLE_HORZ
             | LayoutFlags::SHRINKABLE_VERT
             | LayoutFlags::GROWABLE_HORZ
             | LayoutFlags::GROWABLE_VERT

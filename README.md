@@ -142,6 +142,7 @@ alignment) and stretch factors.
 | `Menu` | — | — | action, separator, submenu | ✓ | ✓ | gated (`set_menu`) |
 | `MenuBar` | — | — | menu | ✓ | ✓ | gated (`set_menu`) |
 | `TableView` | check_boxes, columns_orderable, model, multi_selection, selected_indexes | selection_changed | add_column, columns, refresh | ✓ | ✓ | gated |
+| `TreeView` | current_item, expanded, model | current_item_changed, item_activated, expanded_changed | ensure_visible, expanded_item | ✓ | ✓ | gated |
 | `CheckBox` | checked, text | checked_changed, clicked | — | ✓ | ✓ | gated |
 | `Composite` | — | — | child, children, layout | ✓ | ✓ | ✓ |
 | `CustomWidget` | invalidates_on_resize, paint_mode | — | invalidate | ✓ | ✓ | gated |
@@ -223,6 +224,7 @@ platform yet (walk's per-platform porting order).
 | `tests/progressindicator.rs` | ✓ | ✓ | — | the state machine (walk's PIState/total/completed) and the `ProgressHandle` sharing state with a worker thread's write; skips with a note where the taskbar object cannot be created (environmental) |
 | `tests/gradientcomposite.rs` | ✓ | ✓ | — | the three properties with deduped change events, the gradient background appearing on a color change, and the solid/clear round-trip through `Widget::set_background` |
 | `tests/gradientcomposite_windows.rs` | ✓ | — | — | the backgrounds reach the pixels: a solid red fill and a white-to-blue gradient read back through PrintWindow (tolerance-matched — the GDI+ + capture round trip is off by a few points per channel) |
+| `tests/treeview.rs` | ✓ | ✓ | — | the model traits with lazy children (child_count proven untouched until the first expansion), selection through current_item, the expansion state and event payload — one test function per file (gtk4-rs pins GTK to the first test thread) |
 
 - **`settings`** is a trait-based persistence layer (`SettingsStore`):
   install one with `settings::set_settings` (walk's `App().SetSettings`),
@@ -311,6 +313,28 @@ platform yet (walk's per-platform porting order).
   events, rebuilding the gradient on every change — the
   gradientcomposite example drives it by hand where walk uses
   `Bind` expressions.
+
+- **`TreeView`** (walk's `treeview.go`) shows a hierarchy from
+  the `TreeItem`/`TreeModel` traits: items expose text, parent
+  and children lazily (a model may populate on first count, as
+  the filebrowser example's `Directory` does; `has_child` has a
+  `child_count` default with walk's optional-`HasChilder`
+  override), the model exposes its roots plus one change event
+  (walk's four model events collapsed into one refresh for v1 —
+  the filebrowser publishes none for the tree). Selection,
+  activation and expansion are the three view events with the
+  publish-then-read payload (`current_item()` /
+  `expanded_item()`), `set_current_item` walks the ancestor
+  chain, and the first expansion populates the children (walk's
+  lazy `insertChildren` — Windows through `TVN_ITEMEXPANDING`,
+  GTK through `row_expanded` with a dummy row). Windows drives
+  `SysTreeView32`; GTK uses `GtkTreeView` + `TreeStore` (the
+  soft-deprecated family, scoped like TableView); macOS is
+  gated. Item images and `ItemAt`/`ItemHeight` are not ported
+  yet; a Windows quirk the tests document: the control reports
+  `TVN_ITEMEXPANDED` for the first programmatic expansion and
+  stays quiet through further `TVM_EXPAND`s — the arm publishes
+  whenever the control reports, as walk's does.
 
 The cross-backend scenario (one nested tree, the same visibility,
 enablement and event checks) lives in `tests/support/scenario.rs`

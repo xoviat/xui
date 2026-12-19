@@ -45,6 +45,7 @@ pub enum Kind {
     Spacer,
     MainWindow,
     Dialog,
+    TreeView,
 }
 
 impl Kind {
@@ -193,6 +194,21 @@ pub struct Core {
     /// The table selection changed (walk's
     /// `SelectedIndexesChanged`).
     pub(crate) table_selection_changed: Event,
+    /// The tree selection changed (walk's TreeView
+    /// `CurrentItemChanged`).
+    #[cfg_attr(target_os = "macos", allow(dead_code))]
+    pub(crate) tree_current_item_changed: Event,
+    /// A tree item was activated (walk's `ItemActivated`).
+    #[cfg_attr(target_os = "macos", allow(dead_code))]
+    pub(crate) tree_item_activated: Event,
+    /// A tree item was expanded or collapsed (walk's
+    /// `ExpandedChanged`).
+    #[cfg_attr(target_os = "macos", allow(dead_code))]
+    pub(crate) tree_expanded_changed: Event,
+    /// The item of the last tree expansion event (walk's
+    /// TreeItemEvent payload, read after the publish).
+    #[cfg_attr(target_os = "macos", allow(dead_code))]
+    pub(crate) tree_expanded_item: RefCell<Option<Rc<dyn crate::treeview::TreeItem>>>,
     /// The widget's persistent name — the key its state is saved
     /// under (walk's `Name`, needed for settings persistence).
     pub(crate) name: RefCell<String>,
@@ -254,6 +270,10 @@ impl Core {
             current_page_changed: Event::new(),
             table: RefCell::new(crate::tableview::TableState::default()),
             table_selection_changed: Event::new(),
+            tree_current_item_changed: Event::new(),
+            tree_item_activated: Event::new(),
+            tree_expanded_changed: Event::new(),
+            tree_expanded_item: RefCell::new(None),
             name: RefCell::new(String::new()),
             drop_files: Event::new(),
             current_drop_files: RefCell::new(Vec::new()),
@@ -329,6 +349,22 @@ impl Core {
     /// Only the backends with a table view raise this one; macOS
     /// gates TableView.
     #[cfg(any(target_os = "windows", target_os = "linux"))]
+    #[cfg_attr(target_os = "macos", allow(dead_code))]
+    pub(crate) fn raise_tree_current_item_changed(&self) {
+        self.tree_current_item_changed.publish();
+    }
+
+    #[cfg_attr(target_os = "macos", allow(dead_code))]
+    pub(crate) fn raise_tree_item_activated(&self) {
+        self.tree_item_activated.publish();
+    }
+
+    #[cfg_attr(target_os = "macos", allow(dead_code))]
+    pub(crate) fn raise_tree_expanded_changed(&self) {
+        self.tree_expanded_changed.publish();
+    }
+
+    #[cfg_attr(target_os = "macos", allow(dead_code))]
     pub(crate) fn raise_table_selection_changed(&self) {
         self.table_selection_changed.publish();
     }
@@ -413,6 +449,10 @@ impl Core {
             background: RefCell::new(None),
             dialog_default: RefCell::new(Weak::new()),
             dialog_cancel: RefCell::new(Weak::new()),
+            tree_current_item_changed: Event::new(),
+            tree_item_activated: Event::new(),
+            tree_expanded_changed: Event::new(),
+            tree_expanded_item: RefCell::new(None),
         }
     }
 }
