@@ -1277,20 +1277,23 @@ pub(crate) fn table_set_content(id: NativeId, spec: &crate::sys::TableContentSpe
         }
     }
 
-    let mut types: Vec<gtk4::glib::Type> = spec
-        .columns
-        .iter()
+    // The store's shape is the widget's column count (a refresh
+    // with skipped native columns still carries it); one dummy
+    // column if the table has none yet, so GTK never sees
+    // `n_columns > 0` violated.
+    let store_columns = spec.column_count.max(1);
+    let mut types: Vec<gtk4::glib::Type> = (0..store_columns)
         .map(|_| String::static_type())
         .collect();
     if spec.check_boxes {
         types.push(bool::static_type());
     }
     let store = ListStore::new(&types);
-    let checkbox_column = spec.columns.len() as u32;
+    let checkbox_column = store_columns as u32;
 
     for cells in &spec.rows {
         let iter = store.append();
-        for (index, cell) in cells.iter().enumerate() {
+        for (index, cell) in cells.iter().enumerate().take(store_columns) {
             store.set_value(&iter, index as u32, &cell.to_value());
         }
         if spec.check_boxes {

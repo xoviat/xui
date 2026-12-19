@@ -240,6 +240,7 @@ pub(crate) fn apply(core: &Rc<Core>) -> Result<()> {
         } else {
             Vec::new()
         },
+        column_count: state.columns.len(),
         check_boxes: state.check_boxes,
         multi_selection: state.multi_selection,
         columns_orderable: state.columns_orderable,
