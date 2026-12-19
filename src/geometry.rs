@@ -2,12 +2,39 @@
 //! and DPI scaling helpers.
 //!
 //! Port of walk's `simpletypes.go` and the `...From96DPI`/`...To96DPI`
-//! helpers in `util.go`. Two unit systems are in use, as in walk:
-//! `Size`/`Rectangle` values expressed in *native pixels* carry no suffix
-//! in the API docs of the platform layer, while values in 1/96 inch units
-//! are converted with the helpers below.
+//! helpers in `util.go`. Two unit systems are in use, as in walk, and
+//! the public API keeps them apart by type: [`Size`], [`Point`] and
+//! [`Rectangle`] are *native pixels*, [`Size96`] and [`Margins`] are
+//! 1/96 inch units (walk's unit for top-level window sizes and box
+//! layout margins). The `...From96DPI`/`...To96DPI` helpers below
+//! convert between them.
 
-/// A size in native pixels or 1/96 inch units, depending on context.
+/// A size in **1/96 inch units** — walk's unit for top-level
+/// window sizes ([`MainWindow::set_size`](crate::MainWindow::set_size),
+/// `set_client_size` and the declarative `.size`), scaled to the
+/// window's DPI at the seam. Deliberately a different type from
+/// [`Size`]: passing pixels where 1/96 inch is expected (or the
+/// other way round) is now a compile error, not a silent
+/// mis-size (REVIEW: unambiguous geometry units).
+///
+/// [`MainWindow::set_size`]: crate::MainWindow::set_size
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Size96 {
+    pub width: i32,
+    pub height: i32,
+}
+
+impl Size96 {
+    /// A size of `width`×`height` in 1/96 inch units.
+    pub const fn new(width: i32, height: i32) -> Self {
+        Self { width, height }
+    }
+}
+
+/// A size in **native pixels** — widget bounds, min/max sizes,
+/// layout results. Top-level window sizes use [`Size96`] instead,
+/// so the two unit systems never mix at a call site (REVIEW:
+/// unambiguous geometry units).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Size {
     pub width: i32,
@@ -62,7 +89,9 @@ impl Rectangle {
     }
 }
 
-/// Margins in 1/96 inch units (when stored in a layout) or native pixels.
+/// Margins in **1/96 inch units** — what `set_margins` takes and
+/// `margins()` returns (the layout converts to native pixels
+/// internally through `margins_from_96dpi`), walk's unit.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Margins {
     pub h_near: i32,
@@ -169,7 +198,7 @@ pub fn int_to_96dpi(value: i32, dpi: u32) -> i32 {
 }
 
 /// Converts from 1/96 inch units to native pixels.
-pub fn size_from_96dpi(size: Size, dpi: u32) -> Size {
+pub fn size_from_96dpi(size: Size96, dpi: u32) -> Size {
     Size::new(
         int_from_96dpi(size.width, dpi),
         int_from_96dpi(size.height, dpi),
@@ -177,8 +206,8 @@ pub fn size_from_96dpi(size: Size, dpi: u32) -> Size {
 }
 
 /// Converts from native pixels to 1/96 inch units.
-pub fn size_to_96dpi(size: Size, dpi: u32) -> Size {
-    Size::new(
+pub fn size_to_96dpi(size: Size, dpi: u32) -> Size96 {
+    Size96::new(
         int_to_96dpi(size.width, dpi),
         int_to_96dpi(size.height, dpi),
     )

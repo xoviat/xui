@@ -23,7 +23,7 @@ use windows::Win32::UI::WindowsAndMessaging::{BM_GETCHECK, WM_HSCROLL};
 use xui::{
     AccRole, AccState, Alignment2D, BoxLayout, CheckBox, Color, Container, CustomWidget,
     GroupBox, Label, LineEdit, MainWindow, PaintMode, ProgressBar, PushButton, RadioButton,
-    Rectangle, Size, Slider, Widget,
+    Rectangle, Size96, Slider, Widget,
 };
 
 const TITLE: &str = "xui ui test";
@@ -43,7 +43,7 @@ fn control_events_work() {
     // `WM_GETTEXT`.
     let app = thread::spawn(|| {
         let mw = MainWindow::new().expect("MainWindow::new");
-        mw.set_size(Size::new(320, 640));
+        mw.set_size(Size96::new(320, 640));
         mw.set_layout(BoxLayout::vertical());
         // A layout property change relayouts through the container's
         // layout (exercise the contract; the exact gap has no

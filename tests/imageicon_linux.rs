@@ -10,7 +10,7 @@ use std::thread;
 use std::time::Duration;
 
 use support::UiTestLock;
-use xui::{Application, BoxLayout, Container, Icon, MainWindow, Size};
+use xui::{Application, BoxLayout, Container, Icon, MainWindow, Size96};
 
 #[test]
 fn icons_are_portable_data() {
@@ -19,7 +19,7 @@ fn icons_are_portable_data() {
 
     let app = thread::spawn(move || {
         let mw = MainWindow::new().expect("MainWindow::new");
-        mw.set_size(Size::new(300, 150));
+        mw.set_size(Size96::new(300, 150));
         mw.set_layout(BoxLayout::vertical());
 
         // from_image round-trips the size.

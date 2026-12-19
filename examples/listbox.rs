@@ -11,13 +11,13 @@ use std::env;
 
 use xui::{
     msg_box, BoxLayout, Composite, Container, ListBox, MainWindow, Margins, MsgBoxStyle,
-    Size, TextEdit,
+    Size96, TextEdit,
 };
 
 fn main() -> xui::Result<()> {
     let mw = MainWindow::new()?;
     mw.set_title("Walk ListBox Example")?;
-    mw.set_size(Size::new(300, 400));
+    mw.set_size(Size96::new(300, 400));
     let layout = BoxLayout::vertical();
     layout.set_margins(Margins::new(0, 0, 0, 0));
     mw.set_layout(layout);

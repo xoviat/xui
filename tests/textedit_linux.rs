@@ -14,7 +14,7 @@ use std::thread;
 use std::time::Duration;
 
 use support::UiTestLock;
-use xui::{Application, Container, Label, MainWindow, Size, TextEdit};
+use xui::{Application, Container, Label, MainWindow, Size96, TextEdit};
 
 #[test]
 fn textedit_events_readonly_and_append() {
@@ -23,7 +23,7 @@ fn textedit_events_readonly_and_append() {
 
     let app = thread::spawn(move || {
         let mw = MainWindow::new().expect("MainWindow::new");
-        mw.set_size(Size::new(320, 300));
+        mw.set_size(Size96::new(320, 300));
         mw.set_layout(xui::BoxLayout::vertical());
 
         let label = Label::new(&mw).expect("Label::new");

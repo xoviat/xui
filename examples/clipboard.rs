@@ -6,12 +6,12 @@
 //! **example-only** dependency: xui's library does not depend on
 //! it, and walk's `Clipboard()` has no xui counterpart yet.
 
-use xui::{BoxLayout, Container, MainWindow, PushButton, Size, TextEdit};
+use xui::{BoxLayout, Container, MainWindow, PushButton, Size96, TextEdit};
 
 fn main() -> xui::Result<()> {
     let mw = MainWindow::new()?;
     mw.set_title("Walk Clipboard Example")?;
-    mw.set_size(Size::new(300, 200));
+    mw.set_size(Size96::new(300, 200));
     mw.set_layout(BoxLayout::vertical());
 
     let copy = PushButton::new(&mw)?;

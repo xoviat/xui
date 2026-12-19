@@ -11,7 +11,7 @@ use std::thread;
 use std::time::Duration;
 
 use support::UiTestLock;
-use xui::{Action, Application, Container, Label, MainWindow, Menu, MenuBar, Size};
+use xui::{Action, Application, Container, Label, MainWindow, Menu, MenuBar, Size96};
 
 #[test]
 fn menu_builds_and_rebuilds() {
@@ -20,7 +20,7 @@ fn menu_builds_and_rebuilds() {
 
     let app = thread::spawn(move || {
         let mw = MainWindow::new().expect("MainWindow::new");
-        mw.set_size(Size::new(320, 240));
+        mw.set_size(Size96::new(320, 240));
         mw.set_layout(xui::BoxLayout::vertical());
 
         let label = Label::new(&mw).expect("Label::new");

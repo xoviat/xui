@@ -13,7 +13,7 @@ use std::time::Duration;
 use support::UiTestLock;
 use xui::{
     Action, Application, BoxLayout, Composite, Container, HSpacer, Label, MainWindow, Orientation,
-    Size, ToolBar, Widget,
+    Size96, ToolBar, Widget,
 };
 
 #[test]
@@ -23,7 +23,7 @@ fn page_container_and_vertical_toolbar() {
 
     let app = thread::spawn(move || {
         let mw = MainWindow::new().expect("MainWindow::new");
-        mw.set_size(Size::new(420, 320));
+        mw.set_size(Size96::new(420, 320));
         mw.set_layout(BoxLayout::vertical());
 
         let nav = ToolBar::with_orientation(&mw, Orientation::Vertical).expect("vertical bar");

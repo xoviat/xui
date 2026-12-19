@@ -12,7 +12,7 @@
 
 use xui::{
     Alignment2D, Bitmap, BitmapCanvas, Canvas, Color, Container, CustomWidget, Font, LineDash,
-    MainWindow, Margins, Point, Rectangle, Size, Widget,
+    MainWindow, Margins, Point, Rectangle, Size, Size96, Widget,
 };
 
 /// walk: `../img/plus.png` from the example's directory.
@@ -22,7 +22,7 @@ fn main() -> xui::Result<()> {
     let mw = MainWindow::new()?;
     mw.set_title("Walk Drawing Example")?;
     mw.set_min_max_size(Size::new(320, 240), Size::default());
-    mw.set_size(Size::new(800, 600));
+    mw.set_size(Size96::new(800, 600));
     let layout = xui::BoxLayout::vertical();
     layout.set_margins(Margins::new(0, 0, 0, 0));
     mw.set_layout(layout);

@@ -16,7 +16,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use xui::{
-    Alignment1D, BoxLayout, Container, MainWindow, PushButton, Size, TableModel, TableView,
+    Alignment1D, BoxLayout, Container, MainWindow, PushButton, Size96, TableModel, TableView,
     TableViewColumn,
 };
 
@@ -110,7 +110,7 @@ fn format_quux(unix_seconds: i64) -> String {
 fn main() -> xui::Result<()> {
     let mw = MainWindow::new()?;
     mw.set_title("Walk TableView Example")?;
-    mw.set_size(Size::new(800, 600));
+    mw.set_size(Size96::new(800, 600));
     let layout = BoxLayout::vertical();
     layout.set_margins(xui::Margins::new(0, 0, 0, 0));
     mw.set_layout(layout);

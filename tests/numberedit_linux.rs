@@ -12,7 +12,7 @@ use std::thread;
 use std::time::Duration;
 
 use support::UiTestLock;
-use xui::{Application, BoxLayout, Container, MainWindow, NumberEdit, Size};
+use xui::{Application, BoxLayout, Container, MainWindow, NumberEdit, Size96};
 
 #[test]
 fn numberedit_contracts() {
@@ -21,7 +21,7 @@ fn numberedit_contracts() {
 
     let app = thread::spawn(move || {
         let mw = MainWindow::new().expect("MainWindow::new");
-        mw.set_size(Size::new(300, 200));
+        mw.set_size(Size96::new(300, 200));
         mw.set_layout(BoxLayout::vertical());
 
         let number = NumberEdit::new(&mw).expect("NumberEdit::new");

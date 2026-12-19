@@ -35,7 +35,7 @@ mod macos {
     use super::support::UiTestLock;
     use xui::{
         msg_box, Application, BoxLayout, Container, CustomWidget, ImageView, Label, LinkLabel,
-        ListBox, LogView, MainWindow, MsgBoxStyle, PushButton, Size, StatusBar, TextEdit,
+        ListBox, LogView, MainWindow, MsgBoxStyle, PushButton, Size96, StatusBar, TextEdit,
         Widget,
     };
 
@@ -155,7 +155,7 @@ mod macos {
         let _lock = UiTestLock::acquire();
 
         let mw = MainWindow::new().expect("MainWindow::new");
-        mw.set_size(Size::new(320, 240));
+        mw.set_size(Size96::new(320, 240));
         mw.set_layout(BoxLayout::vertical());
 
         let label = Label::new(&mw).expect("Label::new");

@@ -13,7 +13,7 @@ use std::thread;
 use std::time::Duration;
 
 use support::UiTestLock;
-use xui::{Application, BoxLayout, Container, ImageView, ImageViewMode, Label, MainWindow, Size};
+use xui::{Application, BoxLayout, Container, ImageView, ImageViewMode, Label, MainWindow, Size, Size96};
 
 #[test]
 fn imageview_events_and_getters() {
@@ -27,7 +27,7 @@ fn imageview_events_and_getters() {
 
     let app = thread::spawn(move || {
         let mw = MainWindow::new().expect("MainWindow::new");
-        mw.set_size(Size::new(240, 200));
+        mw.set_size(Size96::new(240, 200));
         mw.set_layout(BoxLayout::vertical());
 
         let status = Label::new(&mw).expect("Label::new");

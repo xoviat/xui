@@ -14,7 +14,7 @@ use std::thread;
 use std::time::Duration;
 
 use support::UiTestLock;
-use xui::{Application, BoxLayout, Container, MainWindow, Size, TextEdit};
+use xui::{Application, BoxLayout, Container, MainWindow, Size96, TextEdit};
 
 #[test]
 fn drop_handler_attaches_and_reads_cleanly() {
@@ -23,7 +23,7 @@ fn drop_handler_attaches_and_reads_cleanly() {
 
     let app = thread::spawn(move || {
         let mw = MainWindow::new().expect("MainWindow::new");
-        mw.set_size(Size::new(320, 240));
+        mw.set_size(Size96::new(320, 240));
         mw.set_layout(BoxLayout::vertical());
 
         assert!(mw.current_drop_files().is_empty(), "starts with no drop");

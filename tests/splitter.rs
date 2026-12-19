@@ -13,7 +13,7 @@ mod support;
 
 use support::UiTestLock;
 use xui::{
-    Application, BoxLayout, Container, MainWindow, Size, Splitter, Widget,
+    Application, BoxLayout, Container, MainWindow, Size96, Splitter, Widget,
 };
 
 #[test]
@@ -22,7 +22,7 @@ fn splitter_lays_out_children_around_sashes() {
 
     let mw = MainWindow::new().expect("MainWindow::new");
     mw.set_title("xui splitter test").expect("set_title");
-    mw.set_size(Size::new(600, 300));
+    mw.set_size(Size96::new(600, 300));
     mw.set_layout(BoxLayout::vertical());
 
     let splitter = Splitter::new(&mw).expect("Splitter::new");

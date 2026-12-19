@@ -14,7 +14,7 @@ use std::time::Duration;
 use support::UiTestLock;
 use xui::{
     Alignment2D, Bitmap, Canvas, Color, Container, CustomWidget, Font, LineDash, MainWindow,
-    Margins, Point, Rectangle, Size,
+    Margins, Point, Rectangle, Size96,
 };
 
 /// COLORREF order.
@@ -54,7 +54,7 @@ fn drawing_primitives_render() {
 
     let app = thread::spawn(move || {
         let mw = MainWindow::new().expect("MainWindow::new");
-        mw.set_size(Size::new(400, 450));
+        mw.set_size(Size96::new(400, 450));
         let layout = xui::BoxLayout::vertical();
         layout.set_margins(Margins::new(0, 0, 0, 0));
         mw.set_layout(layout);

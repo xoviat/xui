@@ -15,7 +15,7 @@ mod support;
 use std::time::{Duration, Instant};
 
 use support::UiTestLock;
-use xui::{Dialog, MainWindow, PushButton, Size};
+use xui::{Dialog, MainWindow, PushButton, Size96};
 
 #[test]
 fn dialog_result_protocol_and_modal_wait() {
@@ -57,7 +57,7 @@ fn dialog_result_protocol_and_modal_wait() {
     // --- the modal wait ---
     let dlg = Dialog::new(&mw).expect("Dialog::new");
     dlg.set_title("xui dialog linux test").expect("set_title");
-    dlg.set_client_size(Size::new(320, 160));
+    dlg.set_client_size(Size96::new(320, 160));
 
     let yes = PushButton::new(&dlg).expect("PushButton::new");
     yes.set_text("Yes").expect("set_text");

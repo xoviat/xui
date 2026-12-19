@@ -14,7 +14,7 @@ use std::time::Duration;
 use support::UiTestLock;
 use windows::Win32::UI::Controls::PBM_GETPOS;
 use xui::declarative as d;
-use xui::{Color, Container, Size, Widget};
+use xui::{Color, Container, Size, Size96, Widget};
 
 const TITLE: &str = "xui declarative test";
 const ROLLBACK_TITLE: &str = "xui declarative rollback";
@@ -80,7 +80,7 @@ fn declarative_build_lookup_options_and_events() {
         let built = std::rc::Rc::new(std::cell::Cell::new(false));
 
         let ui = d::MainWindow::new(TITLE)
-            .size(Size::new(360, 560))
+            .size(Size96::new(360, 560))
             .layout(d::Layout::vbox().spacing(6))
             .children(vec![
                 d::Label::new("status", "declared").into(),
@@ -270,7 +270,7 @@ fn macro_and_builder_build_the_same_tree() {
         {
             let ui = xui::d! {
                 MainWindow("xui dsl test") {
-                    size: Size::new(240, 200),
+                    size: Size96::new(240, 200),
                     layout: d::Layout::vbox(),
                     children: vec![
                         xui::d!(Label("status", "declared")).into(),
@@ -291,7 +291,7 @@ fn macro_and_builder_build_the_same_tree() {
         // The builder spelling of the same tree.
         {
             let ui = d::MainWindow::new("xui dsl test")
-                .size(Size::new(240, 200))
+                .size(Size96::new(240, 200))
                 .layout(d::Layout::vbox())
                 .children(vec![
                     d::Label::new("status", "declared").into(),

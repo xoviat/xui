@@ -13,7 +13,7 @@ use std::time::Duration;
 use support::UiTestLock;
 use windows::Win32::UI::Controls::{LITEM, NMLINK, NM_CLICK};
 use xui::{
-    BoxLayout, Container, Label, LinkLabel, MainWindow, Size, Widget,
+    BoxLayout, Container, Label, LinkLabel, MainWindow, Size, Size96, Widget,
 };
 
 const WALK_TEXT: &str = "I can contain multiple links like <a id=\"this\" href=\"https://golang.org\">this</a> or <a id=\"that\" href=\"https://github.com/lxn/walk\">that one</a>.";
@@ -40,7 +40,7 @@ fn linklabel_markup_wrapping_and_activation() {
 
     let app = thread::spawn(move || {
         let mw = MainWindow::new().expect("MainWindow::new");
-        mw.set_size(Size::new(400, 300));
+        mw.set_size(Size96::new(400, 300));
         mw.set_layout(BoxLayout::vertical());
 
         let status = Label::new(&mw).expect("Label::new");

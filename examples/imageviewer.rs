@@ -13,7 +13,7 @@ use std::rc::Rc;
 
 use xui::{
     msg_box, Action, Application, BoxLayout, Container, FileDialog, ImageView, ImageViewMode,
-    MainWindow, Margins, Menu, MenuBar, MsgBoxStyle, Size, TabWidget, ToolBar, Widget,
+    MainWindow, Margins, Menu, MenuBar, MsgBoxStyle, Size, Size96, TabWidget, ToolBar, Widget,
 };
 
 /// walk: `path.Base(strings.Replace(filePath, "\\", "/", -1))`.
@@ -27,7 +27,7 @@ fn main() -> xui::Result<()> {
     let mw = MainWindow::new()?;
     mw.set_title("Walk Image Viewer Example")?;
     mw.set_min_max_size(Size::new(320, 240), Size::default());
-    mw.set_size(Size::new(800, 600));
+    mw.set_size(Size96::new(800, 600));
     let layout = BoxLayout::vertical();
     layout.set_margins(Margins::new(0, 0, 0, 0));
     mw.set_layout(layout);

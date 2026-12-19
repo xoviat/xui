@@ -13,7 +13,7 @@ mod support;
 use support::UiTestLock;
 use xui::{
     register_window_class, Background, BoxLayout, Color, Container, ExternalWidget, MainWindow,
-    Size, Widget,
+    Size96, Widget,
 };
 
 #[test]
@@ -27,7 +27,7 @@ fn external_widget_of_a_registered_class() {
 
     let mw = MainWindow::new().expect("MainWindow::new");
     mw.set_title("xui external widgets test").expect("set_title");
-    mw.set_size(Size::new(320, 240));
+    mw.set_size(Size96::new(320, 240));
     mw.set_layout(BoxLayout::horizontal());
 
     let widget = ExternalWidget::new(&mw, "Xui Test Widget Class").expect("create");

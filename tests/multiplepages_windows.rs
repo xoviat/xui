@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use support::UiTestLock;
 use xui::{
-    Action, BoxLayout, Composite, Container, HSpacer, Label, MainWindow, Orientation, Size,
+    Action, BoxLayout, Composite, Container, HSpacer, Label, MainWindow, Orientation, Size96,
     ToolBar,
 };
 
@@ -24,7 +24,7 @@ fn vertical_toolbar_and_remove_child() {
 
     let app = thread::spawn(move || {
         let mw = MainWindow::new().expect("MainWindow::new");
-        mw.set_size(Size::new(420, 320));
+        mw.set_size(Size96::new(420, 320));
         let layout = BoxLayout::horizontal();
         layout.set_margins(xui::Margins::new(0, 0, 0, 0));
         layout.set_spacing(0);

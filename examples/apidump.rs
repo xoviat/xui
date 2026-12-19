@@ -234,7 +234,7 @@ impl Api {
 
     fn row(&self, name: &str) -> Option<Row> {
         // The matrix covers widgets and the dialog/menu surface —
-        // pure data types (Color, Size, ...) and geometry helpers
+        // pure data types (Color, ...) and geometry helpers
         // are public API but not matrix rows.
         // TabPage has no inherent methods (its API is the shared
         // Container/Widget traits), so the method-empty check below

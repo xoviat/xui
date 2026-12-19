@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use support::UiTestLock;
 use xui::{
-    Action, Application, BoxLayout, Container, MainWindow, Size, TabWidget, ToolBar,
+    Action, Application, BoxLayout, Container, MainWindow, Size96, TabWidget, ToolBar,
 };
 
 #[test]
@@ -23,7 +23,7 @@ fn tabs_and_toolbar_contracts() {
 
     let app = thread::spawn(move || {
         let mw = MainWindow::new().expect("MainWindow::new");
-        mw.set_size(Size::new(400, 300));
+        mw.set_size(Size96::new(400, 300));
         mw.set_layout(BoxLayout::vertical());
 
         let tabs = TabWidget::new(&mw).expect("TabWidget::new");

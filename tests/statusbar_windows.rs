@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use support::UiTestLock;
 use windows::Win32::UI::Controls::{NM_CLICK, NMMOUSE};
-use xui::{BoxLayout, Container, Label, MainWindow, Size, StatusBar, StatusBarItem, Widget};
+use xui::{BoxLayout, Container, Label, MainWindow, Size96, StatusBar, StatusBarItem, Widget};
 
 /// `SB_GETPARTS`/`SB_GETTEXTW` — windows-rs exports neither. The
 /// SB_ message numbers were probed empirically: `WM_USER+6` is
@@ -29,7 +29,7 @@ fn statusbar_parts_and_clicks() {
 
     let app = thread::spawn(move || {
         let mw = MainWindow::new().expect("MainWindow::new");
-        mw.set_size(Size::new(400, 240));
+        mw.set_size(Size96::new(400, 240));
         mw.set_layout(BoxLayout::vertical());
 
         // A label above the bar to show clicks (walk keeps the

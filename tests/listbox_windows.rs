@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use support::UiTestLock;
 use windows::Win32::UI::WindowsAndMessaging::WM_COMMAND;
-use xui::{BoxLayout, Container, Label, ListBox, MainWindow, Size};
+use xui::{BoxLayout, Container, Label, ListBox, MainWindow, Size96};
 
 /// The list box notifications (walk's `LBN_SELCHANGE`, `LBN_DBLCLK`).
 const LBN_SELCHANGE: usize = 1;
@@ -31,7 +31,7 @@ fn listbox_items_selection_and_activation() {
 
     let app = thread::spawn(move || {
         let mw = MainWindow::new().expect("MainWindow::new");
-        mw.set_size(Size::new(240, 320));
+        mw.set_size(Size96::new(240, 320));
         mw.set_layout(BoxLayout::vertical());
 
         let status = Label::new(&mw).expect("Label::new");
