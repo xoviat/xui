@@ -99,6 +99,16 @@ mod macos;
 #[cfg(target_os = "macos")]
 pub(crate) use macos::*;
 
+// The browser backend modules: separate files so hosting
+// WebView2/WebKit never grows the main backend files (REVIEW:
+// split large implementation files at subsystem boundaries).
+#[cfg(all(target_os = "windows", feature = "webview"))]
+mod webview_windows;
+#[cfg(all(target_os = "linux", feature = "webview"))]
+mod webview_linux;
+#[cfg(all(target_os = "macos", feature = "webview"))]
+mod webview_macos;
+
 #[cfg(not(any(target_os = "windows", target_os = "linux", target_os = "macos")))]
 compile_error!("xui supports only Windows, Linux and macOS");
 

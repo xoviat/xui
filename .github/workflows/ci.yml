@@ -71,6 +71,54 @@ jobs:
       - name: Clippy
         run: cargo clippy --all-targets -- -D warnings
 
+  # REVIEW: a dedicated browser job — the `webview` feature is
+  # off in the default build, so its engines need their own
+  # build/test pass with the system requirements installed
+  # (WebView2 Runtime on the Windows runner, WebKitGTK 6 on
+  # Ubuntu). macOS only checks the feature compiles: the backend
+  # reports Unsupported and keeps a WKWebView slot.
+  webview:
+    name: WebView
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install WebKitGTK
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkitgtk-6.0-dev xvfb xauth
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: webview
+      - name: Build
+        run: cargo build --all-targets --features webview
+      - name: Test
+        if: runner.os == 'Windows'
+        run: cargo test --features webview
+        timeout-minutes: 2
+      - name: Test
+        if: runner.os == 'Linux'
+        env:
+          GTK_A11Y: none
+        run: |
+          set -o pipefail
+          xvfb-run -a cargo test --features webview 2>&1 | tee test-output.log
+          if grep -q "Gtk-CRITICAL" test-output.log; then
+            echo "::error::Gtk-CRITICAL messages in the test output:"
+            grep "Gtk-CRITICAL" test-output.log
+            exit 1
+          fi
+        timeout-minutes: 2
+      - name: Clippy
+        run: cargo clippy --all-targets --features webview -- -D warnings
+
   macos:
     name: macOS
     runs-on: macos-latest
@@ -90,3 +138,7 @@ jobs:
         timeout-minutes: 2
       - name: Clippy
         run: cargo clippy --all-targets -- -D warnings
+      # The webview feature compiles everywhere (Unsupported on
+      # macOS) — keep that honest without system dependencies.
+      - name: Feature check (webview)
+        run: cargo check --features webview

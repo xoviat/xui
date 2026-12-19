@@ -86,6 +86,8 @@ mod sys;
 mod tableview;
 mod treeview;
 mod widgets;
+#[cfg(feature = "webview")]
+mod webview;
 
 pub use accessibility::{AccLiveSetting, AccRole, AccState};
 pub use application::{Application, WakeHandle};
@@ -109,6 +111,8 @@ pub use dialog::{
     IDNO, IDOK, IDRETRY, IDTRY, IDYES,
 };
 pub use drives::drive_names;
+#[cfg(feature = "webview")]
+pub use webview::{WebView, WebViewPhase};
 pub use menu::{Action, ActionInner, Menu, MenuBar, MenuNode};
 pub use splitter::Splitter;
 pub use tableview::{TableModel, TableView, TableViewColumn};

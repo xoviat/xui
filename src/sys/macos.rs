@@ -318,6 +318,23 @@ pub(crate) fn create_widget(
             );
             Native::View(view)
         }
+        // The browser: WKWebView is a documented slot — the
+        // constructor reports Unsupported before reaching here
+        // (webview_create), so this arm only keeps the match
+        // total, as External's does.
+        Kind::WebView => {
+            let view = NSView::initWithFrame(
+                NSView::alloc(mtm),
+                NSRect {
+                    origin: NSPoint { x: 0.0, y: 0.0 },
+                    size: NSSize {
+                        width: 0.0,
+                        height: 0.0,
+                    },
+                },
+            );
+            Native::View(view)
+        }
         // MDI is Windows-only — never created here; the arm
         // keeps the match total.
         Kind::MdiChild => {
@@ -697,6 +714,31 @@ pub(crate) fn pump_events() {
 /// id-keyed maps beyond the portable ones (REVIEW: removal
 /// paths), so there is nothing to drop here.
 pub(crate) fn forget_native_window(_id: NativeId) {}
+
+/// The window with this id is gone: this backend keeps no
+/// browser engine (REVIEW: removal paths).
+pub(crate) fn forget_webview(_id: NativeId) {}
+
+/// The browser entry point: WKWebView is a documented slot for
+/// later — for now the feature builds everywhere and the
+/// constructor reports Unsupported here (multiplatform.md's
+/// WebView question answered like MDI: not available).
+/// Cfg'd for the build, present in the source: apidump reads
+/// files, so the gating row still appears.
+#[cfg(feature = "webview")]
+pub(crate) fn webview_create(_host: NativeId) -> Result<()> {
+    Err(Error::Unsupported("WebView"))
+}
+
+#[cfg(feature = "webview")]
+pub(crate) fn webview_navigate(_id: NativeId, _uri: &str) -> Result<()> {
+    Err(Error::Unsupported("WebView"))
+}
+
+#[cfg(feature = "webview")]
+pub(crate) fn webview_load_html(_id: NativeId, _html: &str) -> Result<()> {
+    Err(Error::Unsupported("WebView"))
+}
 
 pub(crate) fn post_wake(id: NativeId, generation: u32) {
     // The macOS backend has no cross-thread post (AppKit runs on

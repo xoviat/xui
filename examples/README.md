@@ -28,7 +28,7 @@ Status of every walk example:
 | `drawing` | **ported** (`drawing.rs`) | — (adapted: the paint callback receives the full client area — walk reads `ClientBounds` — and the dash pattern comes from GDI+ on Windows and a width-scaled one on GTK) |
 | `dropfiles` | **ported** (`dropfiles.rs`) | — (adapted: the handler reads `current_drop_files()` — walk passes the slice to `OnDropFiles`) |
 | `externalwidgets` | **ported** (`externalwidgets.rs`) | — (adaptations: MyPushButton's custom `WndProc` wrapper is not ported — system-class controls do not route to our window procedure — so its log goes through `on_clicked`; the class runs our wnd proc for the registered `MyWidget`s, where walk subclasses system classes; Linux/macOS treat the class name as a Windows concept and make plain containers) |
-| `filebrowser` | **ported** (`filebrowser.rs`) | — (adapted: the WebView preview pane is dropped — webview is out of scope — so the splitter holds two panes and the table's selection handler went with it; `walk.DriveNames` is `xui::drive_names()`, the sorted reflect model is the `TableModel` trait formatting its own cells, item images are not ported yet) |
+| `filebrowser` | **ported** (`filebrowser.rs`) | — (adapted: the WebView preview pane is dropped (written before xui's own WebView existed — it could come back in a later stage) so the splitter holds two panes and the table's selection handler went with it; `walk.DriveNames` is `xui::drive_names()`, the sorted reflect model is the `TableModel` trait formatting its own cells, item images are not ported yet) |
 | `gradientcomposite` | **ported** (`gradientcomposite.rs`) | — (adapted: walk's `Bind(...)` expressions are direct handlers — the databinding example is out of scope; the `Border` flag is not ported; the background paints on Windows and Linux, macOS has no widget background API) |
 | `imageicon` | **ported** (`imageicon.rs`) | — (adapted: `set_icon` applies on Windows only — GTK4 and macOS have no per-window icon API; walk's explicit icon disposal is unnecessary for pixel-data icons) |
 | `imageview` | **ported** (`imageview.rs`) | — (adapted: row boxes instead of `Grid{Columns: 2}`) |
@@ -45,8 +45,8 @@ Status of every walk example:
 | `slider` | **ported** (`slider.rs`) | — (adapted: cells placed directly through `GridLayout::place_next` — the same row-major flow walk's declarative builder computes; the button prints to stdout instead of Go's `log`) |
 | `statusbar` | **ported** (`statusbar.rs`) | — (adapted: no icons yet — the clicked item toggles its text only and the icon-only item is left out; the bar is the last box child instead of walk's docked window edge) |
 | `tableview` | **ported** (`tableview.rs`) | — (adapted: no StyleCell/alternating backgrounds — cell-level custom draw is not ported; no sorting; timestamps via `jiff`, Go's `time` stand-in) |
-| `webview` | blocked | `WebView` |
-| `webview_events` | blocked | `WebView` |
+| `webview` | **ported** (`webview.rs`) | requires the `webview` feature (WebView2/WebKitGTK, documented in the README); Enter→Go button because xui has no key events yet, the address bar follows the navigation events instead of `Bind`, walk's IE chrome toggles are ActiveX surface xui does not carry |
+| `webview_events` | blocked | walk's IE `WebBrowserEvents` surface — xui's `navigation_completed`/`navigation_failed` events cover the same ground and are exercised by `webview.rs`; the per-IE-event list has no 1:1 counterpart |
 
 "Blocked" means the example needs an xui widget or feature that
 does not exist yet; each is a candidate for the batch that
