@@ -144,6 +144,7 @@ alignment) and stretch factors.
 | `CheckBox` | checked, text | checked_changed, clicked | — | ✓ | ✓ | gated |
 | `Composite` | — | — | child, children, layout | ✓ | ✓ | ✓ |
 | `CustomWidget` | invalidates_on_resize, paint_mode | — | invalidate | ✓ | ✓ | gated |
+| `Dialog` | cancel_button, center_in_owner, client_size, default_button, title | — | accept, cancel, close, result, run, show | ✓ | ✓ | ✓ |
 | `GroupBox` | title | — | child, children, layout | ✓ | ✓ | gated |
 | `HSpacer` | — | — | — | ✓ | ✓ | gated |
 | `ImageView` | background, image, margin, mode | image_changed, margin_changed | clear_image, image_path, invalidate | ✓ | ✓ | gated |
@@ -215,6 +216,8 @@ platform yet (walk's per-platform porting order).
 | `tests/settings_windows.rs` | ✓ | — | — | geometry (100 50 640 480) restored before show and saved back, plus the TableView's column order and widths surviving a real run — read back through the live control at close time |
 | `tests/notifyicon.rs` | ✓ | ✓ | ✓ | the portable `NotifyIcon` contract: hidden start, deduplicating setters, balloons, one-icon-per-window, dispose and the weak handle — the shell is optional (a session whose job object blocks the shell skips with a note, like an environmental Gtk-WARNING) |
 | `tests/notifyicon_windows.rs` | ✓ | — | — | the tray callback as the shell delivers it: a fabricated WM_APP+2 with NIN_SELECT/NIN_KEYSELECT, the balloon click and the mouse codes publish exactly the walk events, and nothing fires after dispose |
+| `tests/dialog_modal_windows.rs` | ✓ | — | — | the modal round trip: run blocks with the owner disabled, the default button's real BM_CLICK accepts (Dialog::OK), a fabricated IDCANCEL presses the cancel button (Dialog::CANCEL), and the owner is re-enabled and keeps its loop |
+| `tests/dialog_linux.rs` | — | ✓ | — | the result protocol (accept/cancel/close, the descendant rule) and the nested-loop wait: run blocks until a scheduled accept destroys the dialog, then reports the result — one test function, because gtk4-rs pins GTK to the first test thread |
 
 - **`settings`** is a trait-based persistence layer (`SettingsStore`):
   install one with `settings::set_settings` (walk's `App().SetSettings`),
@@ -249,6 +252,22 @@ platform yet (walk's per-platform porting order).
   `NotifyIcon::new` reports the shell error and the integration
   tests skip with a note — the dispatch itself is covered by
   shell-free unit tests.
+
+- **`Dialog`** (walk's `dialog.go`) is a modal form: owned top-
+  level window (`Dialog::new(&owner)`), `run()` pumps until it is
+  destroyed and returns the `result` (`accept`/`cancel`/`close`),
+  default and cancel buttons follow walk's command protocol (the
+  default takes `BS_DEFPUSHBUTTON` and is what Enter presses;
+  IDCANCEL/Escape presses the cancel button), and it centers
+  itself in the owner on show. The modal wait is per backend:
+  Windows disables the owner and pumps until the dialog's
+  `WM_DESTROY` (a wake through the owner covers destroys that
+  happen inside `GetMessage`'s synchronous wait), GTK runs a
+  nested `glib::MainLoop` quit by the close request, and macOS
+  waits in run-loop slices until the window is gone (documented
+  v1 — AppKit's `runModalForWindow` comes later). The dialog role
+  goes through the accessibility seam, so screen readers announce
+  it as a dialog.
 
 The cross-backend scenario (one nested tree, the same visibility,
 enablement and event checks) lives in `tests/support/scenario.rs`

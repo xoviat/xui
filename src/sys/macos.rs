@@ -27,7 +27,7 @@ use objc2_app_kit::{
     NSWindowStyleMask,
 };
 use objc2_core_foundation::CFRunLoop;
-use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
+use objc2_foundation::{NSDate, NSPoint, NSRect, NSRunLoop, NSSize, NSString};
 
 use super::{Measure, NativeId, lookup, without_accelerators};
 use crate::accessibility::{AccRole, AccState};
@@ -197,8 +197,14 @@ define_class!(
         #[unsafe(method(windowShouldClose:))]
         fn window_should_close(&self, _sender: &NSWindow) -> bool {
             let id = self.ivars().id.get();
-            if lookup(id).is_some() {
-                post_quit(0);
+            if let Some(core) = lookup(id) {
+                if core.kind == Kind::MainWindow {
+                    post_quit(0);
+                } else {
+                    // A dialog's close ends its modal wait, not
+                    // the app (the loop watches the widget map).
+                    WIDGETS.with(|widgets| widgets.borrow_mut().remove(&id));
+                }
             }
             true
         }
@@ -261,6 +267,36 @@ pub(crate) fn create_widget(
 
             // The delegate drives resize relayout and closing; the
             // window's weak delegate reference is backed by ours.
+            let delegate = ResizeDelegate::new(id, mtm);
+            window.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
+
+            Native::Window { window, delegate }
+        }
+        // walk's dialogWindowClass: a titled, resizable toplevel
+        // (its owner is not wired on macOS yet — centering and
+        // owner-disable are Windows/Linux behavior for now).
+        Kind::Dialog => {
+            let content_rect = NSRect {
+                origin: NSPoint { x: 0.0, y: 0.0 },
+                size: NSSize {
+                    width: 800.0,
+                    height: 600.0,
+                },
+            };
+            let window = unsafe {
+                NSWindow::initWithContentRect_styleMask_backing_defer(
+                    NSWindow::alloc(mtm),
+                    content_rect,
+                    NSWindowStyleMask::Titled
+                        | NSWindowStyleMask::Closable
+                        | NSWindowStyleMask::Resizable,
+                    NSBackingStoreType::Buffered,
+                    false,
+                )
+            };
+            unsafe { window.setReleasedWhenClosed(false) };
+            window.setTitle(&nsstring(title));
+
             let delegate = ResizeDelegate::new(id, mtm);
             window.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
 
@@ -908,3 +944,34 @@ pub(crate) fn tray_show_context_menu(_window: NativeId, _nodes: &[crate::menu::M
 pub(crate) fn cursor_position() -> (i32, i32) {
     (0, 0)
 }
+
+// ---------------------------------------------------------------------------
+// Dialog (walk's Dialog.Run): AppKit's runModalForWindow would be
+// the full modal; v1 waits in run-loop slices until the dialog's
+// window is gone (documented — same observable behavior for the
+// example: run blocks, then the result is read).
+// ---------------------------------------------------------------------------
+
+pub(crate) fn run_modal_loop(dialog: NativeId, owner: Option<NativeId>) -> Result<i32> {
+    let _ = owner;
+    while WIDGETS.with(|widgets| widgets.borrow().contains_key(&dialog)) {
+        // A slice of the main run loop so the dialog's events
+        // (including its close) are processed.
+        let mode = NSString::from_str("kCFRunLoopDefaultMode");
+        let until = NSDate::dateWithTimeIntervalSinceNow(0.05);
+        let _ =
+            NSRunLoop::currentRunLoop().runMode_beforeDate(&mode, &until);
+    }
+    Ok(0)
+}
+
+/// The default-button style has no macOS equivalent (Enter in a
+/// dialog activates the default button through AppKit's default
+/// button cell — not staged yet).
+pub(crate) fn set_button_default(_id: NativeId, _default: bool) -> Result<()> {
+    Ok(())
+}
+
+/// macOS has no dialog command dispatch yet; Escape is handled by
+/// AppKit's key equivalents.
+pub(crate) fn dialog_set_cancel(_dialog: NativeId, _button: Option<NativeId>) {}

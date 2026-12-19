@@ -44,6 +44,7 @@ pub enum Kind {
     Composite,
     Spacer,
     MainWindow,
+    Dialog,
 }
 
 impl Kind {
@@ -51,7 +52,7 @@ impl Kind {
     pub fn is_container(self) -> bool {
         matches!(
             self,
-            Kind::GroupBox | Kind::Composite | Kind::MainWindow
+            Kind::GroupBox | Kind::Composite | Kind::MainWindow | Kind::Dialog
         )
     }
 }
@@ -144,6 +145,13 @@ pub struct Core {
     /// round-trip on every platform.
     pub(crate) accessible_name: RefCell<String>,
     pub(crate) accessible_role: Cell<Option<AccRole>>,
+ /// A dialog's default button (walk's `Dialog.SetDefaultButton`):
+ /// IDOK presses it; the weak handle avoids a cycle (the button
+ /// does not own the dialog).
+ pub(crate) dialog_default: RefCell<Weak<Core>>,
+ /// A dialog's cancel button (walk's `Dialog.SetCancelButton`):
+ /// IDCANCEL / Escape presses it.
+ pub(crate) dialog_cancel: RefCell<Weak<Core>>,
     pub(crate) accessible_state: Cell<AccState>,
     /// The list box selection changed (walk's ListBox
     /// `CurrentIndexChanged`).
@@ -226,6 +234,8 @@ impl Core {
             compact_height: Cell::new(false),
             accessible_name: RefCell::new(String::new()),
             accessible_role: Cell::new(None),
+            dialog_default: RefCell::new(Weak::new()),
+            dialog_cancel: RefCell::new(Weak::new()),
             accessible_state: Cell::new(AccState::NORMAL),
             current_index_changed: Event::new(),
             item_activated: Event::new(),
@@ -396,6 +406,8 @@ impl Core {
             number_min: Cell::new(f64::MIN),
             number_max: Cell::new(f64::MAX),
             number_increment: Cell::new(1.0),
+            dialog_default: RefCell::new(Weak::new()),
+            dialog_cancel: RefCell::new(Weak::new()),
         }
     }
 }
