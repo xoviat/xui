@@ -650,6 +650,12 @@ pub(crate) fn height_for_width(_id: NativeId, _width: i32) -> i32 {
 /// directly to complete the seam (the queue is always empty).
 /// One non-blocking slice of the AppKit run loop (see
 /// `Application::pump_events`).
+/// The root directory — Unix has the one (walk's `DriveNames`
+/// returns the drives on Windows).
+pub(crate) fn drive_names() -> Vec<String> {
+    vec!["/".to_string()]
+}
+
 pub(crate) fn pump_events() {
     let mode = NSString::from_str("kCFRunLoopDefaultMode");
     let until = NSDate::dateWithTimeIntervalSinceNow(0.0);

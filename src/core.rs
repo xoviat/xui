@@ -46,6 +46,8 @@ pub enum Kind {
     MainWindow,
     Dialog,
     TreeView,
+    Splitter,
+    Sash,
 }
 
 impl Kind {
@@ -53,7 +55,11 @@ impl Kind {
     pub fn is_container(self) -> bool {
         matches!(
             self,
-            Kind::GroupBox | Kind::Composite | Kind::MainWindow | Kind::Dialog
+            Kind::GroupBox
+                | Kind::Composite
+                | Kind::MainWindow
+                | Kind::Dialog
+                | Kind::Splitter
         )
     }
 }
@@ -157,6 +163,19 @@ pub struct Core {
     /// IDCANCEL / Escape presses it.
     pub(crate) dialog_cancel: RefCell<Weak<Core>>,
     pub(crate) accessible_state: Cell<AccState>,
+    /// The mouse went down/up/moved/double-clicked on this
+    /// widget (walk's `MouseDown`/`MouseUp`/`MouseMove`/
+    /// `MouseDoubleClick` — only widgets with our own window
+    /// class receive them; the splitter's sashes are).
+    pub(crate) mouse_down: Event,
+    pub(crate) mouse_up: Event,
+    pub(crate) mouse_move: Event,
+    pub(crate) mouse_double_click: Event,
+    /// The position and button of the last mouse event (walk
+    /// passes them to the handler; xui publishes first, reads
+    /// after).
+    pub(crate) mouse_event:
+        RefCell<Option<(i32, i32, crate::widgets::MouseButton)>>,
     /// The list box selection changed (walk's ListBox
     /// `CurrentIndexChanged`).
     pub(crate) current_index_changed: Event,
@@ -270,6 +289,11 @@ impl Core {
             current_page_changed: Event::new(),
             table: RefCell::new(crate::tableview::TableState::default()),
             table_selection_changed: Event::new(),
+            mouse_down: Event::new(),
+            mouse_up: Event::new(),
+            mouse_move: Event::new(),
+            mouse_double_click: Event::new(),
+            mouse_event: RefCell::new(None),
             tree_current_item_changed: Event::new(),
             tree_item_activated: Event::new(),
             tree_expanded_changed: Event::new(),
@@ -349,6 +373,27 @@ impl Core {
     /// Only the backends with a table view raise this one; macOS
     /// gates TableView.
     #[cfg(any(target_os = "windows", target_os = "linux"))]
+    /// Records the event's position and button, then publishes
+    /// one of the four mouse events (the backends' window
+    /// procedures call this; `which` is 0 down, 1 up, 2 move, 3
+    /// double).
+    #[cfg_attr(target_os = "macos", allow(dead_code))]
+    pub(crate) fn raise_mouse(
+        &self,
+        which: u8,
+        x: i32,
+        y: i32,
+        button: crate::widgets::MouseButton,
+    ) {
+        *self.mouse_event.borrow_mut() = Some((x, y, button));
+        match which {
+            0 => self.mouse_down.publish(),
+            1 => self.mouse_up.publish(),
+            2 => self.mouse_move.publish(),
+            _ => self.mouse_double_click.publish(),
+        }
+    }
+
     #[cfg_attr(target_os = "macos", allow(dead_code))]
     pub(crate) fn raise_tree_current_item_changed(&self) {
         self.tree_current_item_changed.publish();
@@ -453,6 +498,11 @@ impl Core {
             tree_item_activated: Event::new(),
             tree_expanded_changed: Event::new(),
             tree_expanded_item: RefCell::new(None),
+            mouse_down: Event::new(),
+            mouse_up: Event::new(),
+            mouse_move: Event::new(),
+            mouse_double_click: Event::new(),
+            mouse_event: RefCell::new(None),
         }
     }
 }
@@ -698,6 +748,41 @@ pub trait Widget {
 
     /// Sets the accessible name screen readers announce, pushing
     /// it to the platform (walk's `Accessibility.SetName`).
+    /// Published when a mouse button goes down on this widget
+    /// (walk's `MouseDown`); the position and button are
+    /// [`current_mouse_event`](Widget::current_mouse_event).
+    /// Only widgets with our own window class receive mouse
+    /// messages — system-class controls (buttons, edits) do not.
+    fn mouse_down(&self) -> Event {
+        self.core().mouse_down.clone()
+    }
+
+    /// Published when a mouse button goes up on this widget
+    /// (walk's `MouseUp`).
+    fn mouse_up(&self) -> Event {
+        self.core().mouse_up.clone()
+    }
+
+    /// Published when the mouse moves over this widget (walk's
+    /// `MouseMove`) — during a sash drag the platform keeps the
+    /// events coming (capture on Windows, the gesture on GTK).
+    fn mouse_move(&self) -> Event {
+        self.core().mouse_move.clone()
+    }
+
+    /// Published when a mouse button is double clicked on this
+    /// widget (walk's `MouseDoubleClick`).
+    fn mouse_double_click(&self) -> Event {
+        self.core().mouse_double_click.clone()
+    }
+
+    /// The position (client coordinates) and button of the last
+    /// mouse event — walk passes them to the handler; xui
+    /// publishes first, reads after (the payload pattern).
+    fn current_mouse_event(&self) -> Option<(i32, i32, crate::widgets::MouseButton)> {
+        *self.core().mouse_event.borrow()
+    }
+
     /// Sets what this widget paints behind its children (walk's
     /// `SetBackground` — the `Background` property): a solid or a
     /// gradient. `None` restores the platform default. Rendered

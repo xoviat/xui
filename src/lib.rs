@@ -70,6 +70,7 @@ mod color;
 mod core;
 pub mod declarative;
 mod dialog;
+mod drives;
 mod error;
 mod event;
 mod geometry;
@@ -80,6 +81,7 @@ mod menu;
 pub mod brush;
 pub mod progressindicator;
 pub mod settings;
+mod splitter;
 mod sys;
 mod tableview;
 mod treeview;
@@ -106,9 +108,11 @@ pub use dialog::{
     msg_box, FileDialog, FileDialogKind, FileDialogSpec, MsgBoxStyle, IDCONTINUE, IDCANCEL,
     IDNO, IDOK, IDRETRY, IDTRY, IDYES,
 };
+pub use drives::drive_names;
 pub use menu::{Action, Menu, MenuBar, MenuNode};
+pub use splitter::Splitter;
 pub use tableview::{TableModel, TableView, TableViewColumn};
-pub use treeview::{TreeItem, TreeModel, TreeView};
+pub use treeview::{downcast, TreeItem, TreeModel, TreeView, TreeViewWeak};
 pub use widgets::{
     BalloonKind, CheckBox, Composite, CustomWidget, Dialog, GradientComposite, GroupBox, HSpacer,
     ImageView, ImageViewMode, Label, LineEdit, LinkLabel, LinkLabelLink, ListBox, LogOutput,

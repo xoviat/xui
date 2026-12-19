@@ -532,6 +532,47 @@ pub(crate) fn create_widget(
             });
             (view.upcast(), None, None)
         }
+        // walk's splitterWindowClass: a plain container that
+        // positions its children itself; the resize tick drives
+        // the reposition (start_layout routes to the splitter).
+        Kind::Splitter => {
+            let fixed = Fixed::new();
+            relayout_on_resize(&fixed, id);
+            (fixed.upcast(), None, None)
+        }
+        // walk's splitterHandle: a thin child that carries the
+        // drag events — motion plus press/release, with the
+        // payload read after the publish.
+        Kind::Sash => {
+            use gtk4::gdk::prelude::*;
+            let fixed = Fixed::new();
+            let motion = gtk4::EventControllerMotion::new();
+            let _ = motion.connect_motion(move |_, x, y| {
+                if let Some(core) = lookup(id) {
+                    core.raise_mouse(2, x as i32, y as i32, crate::widgets::MouseButton::Left);
+                }
+            });
+            fixed.add_controller(motion);
+            let click = gtk4::GestureClick::new();
+            let _ = click.connect_pressed(move |_, _, x, y| {
+                if let Some(core) = lookup(id) {
+                    core.raise_mouse(0, x as i32, y as i32, crate::widgets::MouseButton::Left);
+                }
+            });
+            let _ = click.connect_released(move |gesture, n_press, x, y| {
+                if let Some(core) = lookup(id) {
+                    let button = if gesture.current_button() == gtk4::gdk::BUTTON_SECONDARY {
+                        crate::widgets::MouseButton::Right
+                    } else {
+                        crate::widgets::MouseButton::Left
+                    };
+                    let which = if n_press >= 2 { 3 } else { 1 };
+                    core.raise_mouse(which, x as i32, y as i32, button);
+                }
+            });
+            fixed.add_controller(click);
+            (fixed.upcast(), None, None)
+        }
         Kind::GroupBox => (Fixed::new().upcast(), None, None),
         // GTK has no status bar control (walk's
         // msctls_statusbar32): a plain box whose children the
@@ -684,6 +725,12 @@ fn schedule_layout(id: NativeId) {
 /// threads), which looks the control up on the UI thread.
 /// One non-blocking pass of the GLib main context (see
 /// `Application::pump_events`).
+/// The root directory — Unix has the one (walk's `DriveNames`
+/// returns the drives on Windows).
+pub(crate) fn drive_names() -> Vec<String> {
+    vec!["/".to_string()]
+}
+
 pub(crate) fn pump_events() {
     while gtk4::glib::MainContext::default().iteration(false) {}
 }
@@ -2607,7 +2654,7 @@ pub(crate) fn measure(core: &Core) -> Measure {
     // TableView.
     if matches!(
         core.kind,
-        Kind::CustomWidget | Kind::LogView | Kind::TableView | Kind::TreeView
+        Kind::CustomWidget | Kind::LogView | Kind::TableView | Kind::TreeView | Kind::Splitter | Kind::Sash
     ) {
         if let Ok(widget) = widget(core.id) {
             widget.set_size_request(-1, -1);

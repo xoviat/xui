@@ -290,7 +290,7 @@ impl Default for ItemInfo {
 pub(crate) fn request_layout(core: &Rc<Core>) {
     let mut current = core.clone();
     loop {
-        if matches!(current.kind, Kind::MainWindow | Kind::Dialog) {
+        if matches!(current.kind, Kind::MainWindow | Kind::Dialog | Kind::Splitter) {
             if current.visible.get() {
                 start_layout(&current);
             }
@@ -316,10 +316,21 @@ pub(crate) fn request_layout(core: &Rc<Core>) {
 /// if its client area is smaller than the content's minimum size.
 /// Port of walk's `FormBase.startLayout`.
 pub(crate) fn start_layout(form: &Rc<Core>) {
-    debug_assert!(matches!(form.kind, Kind::MainWindow | Kind::Dialog));
+    debug_assert!(matches!(
+        form.kind,
+        Kind::MainWindow | Kind::Dialog | Kind::Splitter
+    ));
     if form.in_layout.replace(true) {
         // A nested resize message arrived while growing the window;
         // the outer pass continues with the new client size.
+        return;
+    }
+
+    if form.kind == Kind::Splitter {
+        // walk's splitterLayout: the container positions its own
+        // children (sash positions are the split).
+        crate::splitter::reposition(form);
+        form.in_layout.set(false);
         return;
     }
 
@@ -420,9 +431,15 @@ pub(crate) fn int_from_96dpi(value: i32, dpi: u32) -> i32 {
 /// returns a nil layout item for a container without a layout, and nil
 /// items are excluded everywhere.
 fn is_layout_participant(core: &Rc<Core>) -> bool {
-    !(core.kind.is_container()
-        && core.layout.borrow().is_none()
-        && core.grid.borrow().is_none())
+    // The splitter participates in its PARENT's layout (it
+    // receives bounds like any child) while positioning its own
+    // children itself — walk gives it a layout object of its
+    // own (splitterLayout), which is why walk's check passes
+    // there too.
+    core.kind == Kind::Splitter
+        || !(core.kind.is_container()
+            && core.layout.borrow().is_none()
+            && core.grid.borrow().is_none())
 }
 
 /// Port of walk's `shouldLayoutItem`.
@@ -738,9 +755,13 @@ fn leaf_layout_flags(core: &Core) -> LayoutFlags {
                 LayoutFlags::SHRINKABLE_HORZ | LayoutFlags::GROWABLE_HORZ
             }
         }
-        Kind::Label | Kind::GroupBox | Kind::Composite | Kind::MainWindow | Kind::Dialog => {
-            LayoutFlags::NONE
-        }
+        Kind::Label
+        | Kind::GroupBox
+        | Kind::Composite
+        | Kind::MainWindow
+        | Kind::Dialog
+        | Kind::Splitter
+        | Kind::Sash => LayoutFlags::NONE,
         // walk's linkLabelLayoutItem: flags zero.
         Kind::LinkLabel => LayoutFlags::NONE,
         // walk's numberEditLayoutItem: flags zero (its sizes come

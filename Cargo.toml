@@ -14,6 +14,7 @@ windows = { version = "0.101", features = [
     "Win32_Graphics_Gdi",
     "Win32_Graphics_GdiPlus", # GDI+ draws images on a canvas (walk's GDI+ path)
     "Win32_Storage_Xps", # PrintWindow lives here in windows-rs
+    "Win32_Storage_FileSystem", # GetLogicalDriveStringsW for drive_names
     "Win32_System_Com", # CoTaskMemFree for the folder picker
     "Win32_System_Memory", # GlobalAlloc in the drop-files test
     "Win32_System_LibraryLoader",

@@ -141,8 +141,9 @@ alignment) and stretch factors.
 | `Action` | checkable, checked, enabled, text, visible | triggered | — | ✓ | ✓ | gated (`set_menu`) |
 | `Menu` | — | — | action, separator, submenu | ✓ | ✓ | gated (`set_menu`) |
 | `MenuBar` | — | — | menu | ✓ | ✓ | gated (`set_menu`) |
+| `Splitter` | fixed, handle_width | — | is_fixed, orientation, with_orientation | ✓ | ✓ | gated |
 | `TableView` | check_boxes, columns_orderable, model, multi_selection, selected_indexes | selection_changed | add_column, columns, refresh | ✓ | ✓ | gated |
-| `TreeView` | current_item, expanded, model | current_item_changed, item_activated, expanded_changed | ensure_visible, expanded_item | ✓ | ✓ | gated |
+| `TreeView` | current_item, expanded, model | current_item_changed, item_activated, expanded_changed | downgrade, ensure_visible, expanded_item | ✓ | ✓ | gated |
 | `CheckBox` | checked, text | checked_changed, clicked | — | ✓ | ✓ | gated |
 | `Composite` | — | — | child, children, layout | ✓ | ✓ | ✓ |
 | `CustomWidget` | invalidates_on_resize, paint_mode | — | invalidate | ✓ | ✓ | gated |
@@ -225,6 +226,7 @@ platform yet (walk's per-platform porting order).
 | `tests/gradientcomposite.rs` | ✓ | ✓ | — | the three properties with deduped change events, the gradient background appearing on a color change, and the solid/clear round-trip through `Widget::set_background` |
 | `tests/gradientcomposite_windows.rs` | ✓ | — | — | the backgrounds reach the pixels: a solid red fill and a white-to-blue gradient read back through PrintWindow (tolerance-matched — the GDI+ + capture round trip is off by a few points per channel) |
 | `tests/treeview.rs` | ✓ | ✓ | — | the model traits with lazy children (child_count proven untouched until the first expansion), selection through current_item, the expansion state and event payload — one test function per file (gtk4-rs pins GTK to the first test thread) |
+| `tests/splitter.rs` | ✓ | ✓ | — | sashes inserted between children, the row filling the client exactly (children + 2×handle), fixed children keeping their size through a re-layout, and the orientation/handle-width API |
 
 - **`settings`** is a trait-based persistence layer (`SettingsStore`):
   install one with `settings::set_settings` (walk's `App().SetSettings`),
@@ -340,6 +342,25 @@ platform yet (walk's per-platform porting order).
   `TVN_ITEMEXPANDED` for the first programmatic expansion and
   stays quiet through further `TVM_EXPAND`s — the arm publishes
   whenever the control reports, as walk's does.
+
+- **`Splitter`** (walk's `splitter.go`) puts children next to
+  each other with draggable sashes: children alternate with
+  internal `Sash` children (`[widget, sash, widget, ...]`) and
+  the sash positions *are* the split — the first reposition
+  distributes the space (equal shares, `set_fixed` children
+  keeping their size, walk's stretch-1 model), later passes
+  follow the sashes, so a drag survives resizes. The sashes
+  carry new **mouse events** on the `Widget` trait
+  (`mouse_down`/`mouse_up`/`mouse_move`/`mouse_double_click`
+  with the publish-then-read `current_mouse_event()` payload):
+  Windows gets them from its window procedure (with capture, so
+  a drag keeps its events outside the sash), GTK from
+  `EventControllerMotion` + `GestureClick`; only widgets with
+  our own window class receive them (system-class controls
+  don't). macOS gets the container but never fires the events
+  (no public AppKit route — documented). `Sash` is internal —
+  applications construct `Splitter` only (the apidump matrix
+  skips it).
 
 The cross-backend scenario (one nested tree, the same visibility,
 enablement and event checks) lives in `tests/support/scenario.rs`
