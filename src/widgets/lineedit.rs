@@ -56,6 +56,8 @@ impl LineEdit {
     }
 }
 
+impl crate::core::sealed::Sealed for LineEdit {}
+
 impl Widget for LineEdit {
     fn core(&self) -> &Rc<Core> {
         &self.0

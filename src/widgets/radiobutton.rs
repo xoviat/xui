@@ -118,6 +118,8 @@ impl RadioButton {
     }
 }
 
+impl crate::core::sealed::Sealed for RadioButton {}
+
 impl Widget for RadioButton {
     fn core(&self) -> &Rc<Core> {
         &self.0

@@ -204,6 +204,8 @@ impl TableView {
     }
 }
 
+impl crate::core::sealed::Sealed for TableView {}
+
 impl Widget for TableView {
     fn core(&self) -> &Rc<Core> {
         &self.0

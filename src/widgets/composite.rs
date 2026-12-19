@@ -24,6 +24,8 @@ impl Composite {
     }
 }
 
+impl crate::core::sealed::Sealed for Composite {}
+
 impl Widget for Composite {
     fn core(&self) -> &Rc<Core> {
         &self.0

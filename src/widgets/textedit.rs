@@ -121,6 +121,8 @@ pub(crate) fn drain_posted_text(id: sys::NativeId, generation: u32) {
     }
 }
 
+impl crate::core::sealed::Sealed for TextEdit {}
+
 impl Widget for TextEdit {
     fn core(&self) -> &Rc<Core> {
         &self.0

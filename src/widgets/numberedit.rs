@@ -131,6 +131,8 @@ impl NumberEdit {
     }
 }
 
+impl crate::core::sealed::Sealed for NumberEdit {}
+
 impl Widget for NumberEdit {
     fn core(&self) -> &Rc<Core> {
         &self.0

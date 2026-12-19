@@ -228,6 +228,8 @@ impl MdiMainWindow {
     }
 }
 
+impl crate::core::sealed::Sealed for MdiMainWindow {}
+
 impl Widget for MdiMainWindow {
     fn core(&self) -> &Rc<Core> {
         self.inner.window.core()
@@ -313,6 +315,8 @@ impl MdiChildWindow {
         }
     }
 }
+
+impl crate::core::sealed::Sealed for MdiChildWindow {}
 
 impl Widget for MdiChildWindow {
     fn core(&self) -> &Rc<Core> {

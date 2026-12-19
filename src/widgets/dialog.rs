@@ -229,6 +229,8 @@ impl Dialog {
     }
 }
 
+impl crate::core::sealed::Sealed for Dialog {}
+
 impl Widget for Dialog {
     fn core(&self) -> &Rc<Core> {
         &self.core

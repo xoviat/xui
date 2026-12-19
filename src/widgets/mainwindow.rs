@@ -168,6 +168,8 @@ fn int_from_96dpi_size(size: Size96, dpi: u32) -> Size {
     )
 }
 
+impl crate::core::sealed::Sealed for MainWindow {}
+
 impl Widget for MainWindow {
     fn core(&self) -> &Rc<Core> {
         &self.0

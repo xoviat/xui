@@ -69,6 +69,8 @@ impl ToolBar {
     }
 }
 
+impl crate::core::sealed::Sealed for ToolBar {}
+
 impl Widget for ToolBar {
     fn core(&self) -> &Rc<Core> {
         &self.0

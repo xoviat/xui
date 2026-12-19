@@ -146,6 +146,8 @@ impl StatusBar {
     }
 }
 
+impl crate::core::sealed::Sealed for StatusBar {}
+
 impl Widget for StatusBar {
     fn core(&self) -> &Rc<Core> {
         &self.0

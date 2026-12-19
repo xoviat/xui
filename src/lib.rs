@@ -112,13 +112,13 @@ pub use geometry::{
 };
 pub use layout::{BoxLayout, LayoutFlags, Orientation};
 pub use dialog::{
-    msg_box, FileDialog, FileDialogKind, FileDialogSpec, MsgBoxStyle, IDCONTINUE, IDCANCEL,
+    msg_box, FileDialog, FileDialogKind, MsgBoxStyle, IDCONTINUE, IDCANCEL,
     IDNO, IDOK, IDRETRY, IDTRY, IDYES,
 };
 pub use drives::drive_names;
 #[cfg(feature = "webview")]
 pub use webview::{WebView, WebViewPhase};
-pub use menu::{Action, ActionInner, Menu, MenuBar, MenuNode};
+pub use menu::{Action, ActionInner, Menu, MenuBar};
 pub use splitter::Splitter;
 pub use tableview::{TableModel, TableView, TableViewColumn};
 pub use treeview::{downcast, TreeItem, TreeModel, TreeView, TreeViewWeak};

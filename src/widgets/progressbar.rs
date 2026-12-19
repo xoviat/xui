@@ -46,6 +46,8 @@ impl ProgressBar {
     }
 }
 
+impl crate::core::sealed::Sealed for ProgressBar {}
+
 impl Widget for ProgressBar {
     fn core(&self) -> &Rc<Core> {
         &self.0

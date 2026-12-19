@@ -69,6 +69,8 @@ impl Slider {
     }
 }
 
+impl crate::core::sealed::Sealed for Slider {}
+
 impl Widget for Slider {
     fn core(&self) -> &Rc<Core> {
         &self.0

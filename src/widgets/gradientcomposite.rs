@@ -138,6 +138,8 @@ impl GradientComposite {
     }
 }
 
+impl crate::core::sealed::Sealed for GradientComposite {}
+
 impl Widget for GradientComposite {
     fn core(&self) -> &Rc<Core> {
         self.composite.core()

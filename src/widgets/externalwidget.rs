@@ -49,6 +49,8 @@ impl ExternalWidget {
     }
 }
 
+impl crate::core::sealed::Sealed for ExternalWidget {}
+
 impl Widget for ExternalWidget {
     fn core(&self) -> &Rc<Core> {
         &self.0

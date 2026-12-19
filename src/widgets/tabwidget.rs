@@ -28,6 +28,8 @@ use crate::widgets::create_child;
 #[derive(Clone)]
 pub struct TabPage(pub(crate) Rc<Core>);
 
+impl crate::core::sealed::Sealed for TabPage {}
+
 impl Widget for TabPage {
     fn core(&self) -> &Rc<Core> {
         &self.0
@@ -133,6 +135,8 @@ impl TabWidget {
         self.0.current_page_changed.attach(handler);
     }
 }
+
+impl crate::core::sealed::Sealed for TabWidget {}
 
 impl Widget for TabWidget {
     fn core(&self) -> &Rc<Core> {
