@@ -41,7 +41,7 @@ Status of every walk example:
 | `multiplepages` | **ported** (`multiplepages.rs`) | — (adapted: the machinery composes a MainWindow instead of Go-embedding one, the vertical nav bar is not wrapped in a `ScrollView`, toolbar buttons are text-only until icons reach bars, and the title update runs inline where walk publishes an event) |
 | `notifyicon` | blocked | tray icons |
 | `progressindicator` | blocked | `Dialog`, fonts |
-| `settings` | blocked | the settings/ini persistence API (its `TableView` now exists) |
+| `settings` | **ported** (`settings.rs`) | — (adapted: the store is example-local — `IniFileSettings` in walk's exact `key[\|date]=value` format — because the library ships a `SettingsStore` trait instead of walk's concrete file store; the app installs it with `set_settings`) |
 | `slider` | **ported** (`slider.rs`) | — (adapted: cells placed directly through `GridLayout::place_next` — the same row-major flow walk's declarative builder computes; the button prints to stdout instead of Go's `log`) |
 | `statusbar` | **ported** (`statusbar.rs`) | — (adapted: no icons yet — the clicked item toggles its text only and the icon-only item is left out; the bar is the last box child instead of walk's docked window edge) |
 | `tableview` | **ported** (`tableview.rs`) | — (adapted: no StyleCell/alternating backgrounds — cell-level custom draw is not ported; no sorting; timestamps via `jiff`, Go's `time` stand-in) |

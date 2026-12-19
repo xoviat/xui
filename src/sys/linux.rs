@@ -1268,26 +1268,32 @@ pub(crate) fn table_set_content(id: NativeId, spec: &crate::sys::TableContentSpe
         return Err(Error::Invalid("not a table view".into()));
     };
 
-    // Columns from scratch (walk rebuilds its column list too).
-    let old_columns = TABLE_COLUMNS.with(|columns| columns.borrow_mut().remove(&id));
-    for column in old_columns.into_iter().flatten() {
-        view.remove_column(&column);
+    // Columns from scratch only when they changed (walk's
+    // SetModel leaves them alone; user drags survive a refresh).
+    if !spec.skip_columns {
+        let old_columns = TABLE_COLUMNS.with(|columns| columns.borrow_mut().remove(&id));
+        for column in old_columns.into_iter().flatten() {
+            view.remove_column(&column);
+        }
     }
 
-    let mut types: Vec<gtk4::glib::Type> = spec
-        .columns
-        .iter()
+    // The store's shape is the widget's column count (a refresh
+    // with skipped native columns still carries it); one dummy
+    // column if the table has none yet, so GTK never sees
+    // `n_columns > 0` violated.
+    let store_columns = spec.column_count.max(1);
+    let mut types: Vec<gtk4::glib::Type> = (0..store_columns)
         .map(|_| String::static_type())
         .collect();
     if spec.check_boxes {
         types.push(bool::static_type());
     }
     let store = ListStore::new(&types);
-    let checkbox_column = spec.columns.len() as u32;
+    let checkbox_column = store_columns as u32;
 
     for cells in &spec.rows {
         let iter = store.append();
-        for (index, cell) in cells.iter().enumerate() {
+        for (index, cell) in cells.iter().enumerate().take(store_columns) {
             store.set_value(&iter, index as u32, &cell.to_value());
         }
         if spec.check_boxes {
@@ -1295,57 +1301,69 @@ pub(crate) fn table_set_content(id: NativeId, spec: &crate::sys::TableContentSpe
         }
     }
 
+    if spec.skip_columns {
+        // Rows only: the existing columns and their toggle column
+        // stay as the user left them.
+    } else {
     if spec.check_boxes {
         // Walk's CheckBoxes are view state (its example reads the
-        // model, but the toggle itself lives in the control); the
-        // toggle column writes the row's boolean back.
+        // model, but the toggle itself lives in the control). The
+        // closure reads the view's *current* model, so it survives
+        // row refreshes that swap the store underneath.
         let toggle = CellRendererToggle::new();
-        let store_for_toggle = store.clone();
+        let view_for_toggle = view.clone();
         let _ = toggle.connect_toggled(move |_, path| {
-            if let Some(iter) = store_for_toggle.iter(&path) {
-                let current: bool = store_for_toggle
+            let Some(model) = view_for_toggle.model() else {
+                return;
+            };
+            let Ok(store) = model.clone().downcast::<ListStore>() else {
+                return;
+            };
+            if let Some(iter) = store.iter(&path) {
+                let current: bool = store
                     .get_value(&iter, checkbox_column as i32)
                     .get()
                     .unwrap_or(false);
-                store_for_toggle.set_value(&iter, checkbox_column, &(!current).to_value());
+                store.set_value(&iter, checkbox_column, &(!current).to_value());
             }
         });
         let toggle_column = TreeViewColumn::new();
         toggle_column.pack_start(&toggle, true);
         toggle_column.add_attribute(&toggle, "active", checkbox_column as i32);
         view.append_column(&toggle_column);
-        TABLE_COLUMNS.with(|columns| {
-            columns
-                .borrow_mut()
-                .entry(id)
-                .or_default()
-                .push(toggle_column)
-        });
-    }
+            TABLE_COLUMNS.with(|columns| {
+                columns
+                    .borrow_mut()
+                    .entry(id)
+                    .or_default()
+                    .push(toggle_column);
+            });
+        }
 
-    let mut built = Vec::new();
-    for (index, column) in spec.columns.iter().enumerate() {
-        let renderer = CellRendererText::new();
-        let widget = TreeViewColumn::new();
-        widget.set_title(&column.title);
-        widget.set_min_width(column.width96);
-        widget.set_resizable(true);
-        // walk's ColumnsOrderable maps to the tree view's header
-        // reordering.
-        widget.set_reorderable(spec.columns_orderable);
-        widget.set_alignment(match column.halign {
-            HAlign::Near => 0.0,
-            HAlign::Center => 0.5,
-            HAlign::Far => 1.0,
+        let mut built = Vec::new();
+        for (index, column) in spec.columns.iter().enumerate() {
+            let renderer = CellRendererText::new();
+            let widget = TreeViewColumn::new();
+            widget.set_title(&column.title);
+            widget.set_min_width(column.width96);
+            widget.set_resizable(true);
+            // walk's ColumnsOrderable maps to the tree view's header
+            // reordering.
+            widget.set_reorderable(spec.columns_orderable);
+            widget.set_alignment(match column.halign {
+                HAlign::Near => 0.0,
+                HAlign::Center => 0.5,
+                HAlign::Far => 1.0,
+            });
+            widget.pack_start(&renderer, true);
+            widget.add_attribute(&renderer, "text", index as i32);
+            view.insert_column(&widget, -1);
+            built.push(widget);
+        }
+        TABLE_COLUMNS.with(|columns| {
+            columns.borrow_mut().insert(id, built);
         });
-        widget.pack_start(&renderer, true);
-        widget.add_attribute(&renderer, "text", index as i32);
-        view.insert_column(&widget, -1);
-        built.push(widget);
     }
-    TABLE_COLUMNS.with(|columns| {
-        columns.borrow_mut().insert(id, built);
-    });
 
     // Replacing the model re-emits the selection signal; content
     // changes are not selection changes.
@@ -1401,6 +1419,86 @@ pub(crate) fn table_set_selection(id: NativeId, indexes: &[usize]) -> Result<()>
         core.raise_table_selection_changed();
     }
     Ok(())
+}
+
+/// The live column state in display order: `(insertion index,
+/// width in pixels)` per display position — walk's SaveState input.
+#[allow(deprecated)]
+pub(crate) fn table_live_state(id: NativeId, count: usize) -> Vec<(usize, i32)> {
+    let Ok(view_widget) = widget(id) else {
+        return Vec::new();
+    };
+    let Ok(view) = view_widget.downcast::<TreeView>() else {
+        return Vec::new();
+    };
+    let built = TABLE_COLUMNS.with(|columns| columns.borrow().get(&id).cloned());
+    let Some(built) = built else {
+        return Vec::new();
+    };
+    // The view lists its columns in display order; match them back
+    // to the built (insertion) ones.
+    let display_order = view.columns();
+    let mut live = vec![(0usize, 0i32); count];
+    for (position, column) in display_order.iter().enumerate().take(count) {
+        let Some(insertion) = built.iter().position(|candidate| candidate == column) else {
+            continue;
+        };
+        live[position] = (insertion, column.width());
+    }
+    live
+}
+
+/// Applies a saved display order (insertion index per position).
+#[allow(deprecated)]
+pub(crate) fn table_apply_order(id: NativeId, order: &[usize]) -> Result<()> {
+    let Ok(view_widget) = widget(id) else {
+        return Ok(());
+    };
+    let Ok(view) = view_widget.downcast::<TreeView>() else {
+        return Ok(());
+    };
+    let built = TABLE_COLUMNS.with(|columns| columns.borrow().get(&id).cloned());
+    let Some(built) = built else {
+        return Ok(());
+    };
+    // Walk the target positions left to right, moving each saved
+    // column behind its predecessor (None = first).
+    for (position, insertion) in order.iter().enumerate() {
+        let Some(column) = built.get(*insertion).cloned() else {
+            continue;
+        };
+        let before = if position == 0 {
+            None
+        } else {
+            order
+                .get(position - 1)
+                .and_then(|previous| built.get(*previous).cloned())
+        };
+        view.move_column_after(&column, before.as_ref());
+    }
+    Ok(())
+}
+
+/// The window's outer frame, live — GTK reports no position (the
+/// compositor owns it), so x/y stay `-1` in the saved state.
+pub(crate) fn window_frame(id: NativeId) -> Option<crate::geometry::Rectangle> {
+    let window = widget(id).ok()?;
+    Some(crate::geometry::Rectangle::new(
+        -1,
+        -1,
+        window.width(),
+        window.height(),
+    ))
+}
+
+pub(crate) fn set_window_outer_size(id: NativeId, size: crate::geometry::Size) {
+    // Outer and client are the same on GTK (see set_bounds).
+    set_size_pixels(id, size);
+}
+
+pub(crate) fn set_window_position(_id: NativeId, _point: crate::geometry::Point) {
+    // No position to set on wayland; on X11 it would still be a
+    // request the compositor may refuse. v1 persists size only.
 }
 
 /// The spin button shows the value (walk's setTextFromValue);

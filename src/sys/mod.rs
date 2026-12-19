@@ -46,12 +46,22 @@ pub struct TableColumnSpec {
 #[cfg_attr(target_os = "macos", allow(dead_code))]
 #[derive(Debug)]
 pub struct TableContentSpec {
+    /// Empty with `skip_columns`: leave the native columns alone
+    /// (row refresh — walk's SetModel does not touch them).
     pub columns: Vec<TableColumnSpec>,
+    /// The widget's full column count — the store's shape even when
+    /// `columns` is empty (a refresh must not resize it to zero).
+    /// Read by the backends that keep a store (GTK); the others
+    /// drive native columns directly (same type-wide pattern as
+    /// `StatusItemSpec`'s gated reads).
+    #[cfg_attr(target_os = "windows", allow(dead_code))]
+    pub column_count: usize,
     pub check_boxes: bool,
     pub multi_selection: bool,
     pub columns_orderable: bool,
     /// Display strings per row, already formatted by the model.
     pub rows: Vec<Vec<String>>,
+    pub skip_columns: bool,
 }
 
 /// One status bar item as the backends apply it (built portably

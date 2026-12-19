@@ -27,8 +27,8 @@ use windows::Win32::UI::Controls::{
     ICC_LINK_CLASS, ICC_LISTVIEW_CLASSES, ICC_PROGRESS_CLASS, ICC_TAB_CLASSES,
     ICC_TREEVIEW_CLASSES, INITCOMMONCONTROLSEX, InitCommonControlsEx, LM_GETIDEALSIZE,
     LVCFMT_CENTER, LVCFMT_LEFT, LVCFMT_RIGHT, LVCF_TEXT, LVCF_WIDTH, LVCF_FMT, LVCOLUMNW,
-    LVIF_STATE, LVIF_TEXT, LVIS_SELECTED, LVITEMW, LVM_DELETEALLITEMS, LVM_DELETECOLUMN, LVM_GETNEXTITEM,
-    LVM_INSERTCOLUMNW, LVM_INSERTITEMW, LVM_SETITEMSTATE, LVM_SETITEMTEXTW,
+    LVCF_ORDER, LVIF_STATE, LVIF_TEXT, LVIS_SELECTED, LVITEMW, LVM_DELETEALLITEMS, LVM_DELETECOLUMN, LVM_GETCOLUMN, LVM_GETCOLUMNORDERARRAY, LVM_GETNEXTITEM,
+    LVM_INSERTCOLUMNW, LVM_INSERTITEMW, LVM_SETCOLUMN, LVM_SETITEMSTATE, LVM_SETITEMTEXTW,
     LVM_SETEXTENDEDLISTVIEWSTYLE, LVN_ITEMCHANGED, LVNI_SELECTED, LVS_EX_CHECKBOXES,
     LVS_EX_DOUBLEBUFFER, LVS_EX_FULLROWSELECT, LVS_EX_HEADERDRAGDROP, LVS_EX_LABELTIP,
     LVS_REPORT, LVS_SHOWSELALWAYS, LVS_SINGLESEL, NMLINK, NM_CLICK, NMHDR, NM_RETURN,
@@ -533,8 +533,14 @@ fn dispatch(core: &Rc<Core>, msg: u32, wp: usize, lp: isize) -> Option<isize> {
 
 fn dispatch_form(core: &Rc<Core>, msg: u32, wp: usize, lp: isize) -> Option<isize> {
     match msg {
-        // Only forms lay themselves out (walk's FormBase.WndProc).
+        // Only forms lay themselves out (walk's FormBase.WndProc)
+        // — and forms record their frame for the settings save
+        // (walk reads its WINDOWPLACEMENT in close(), after our
+        // loop has already seen the destroy).
         WM_WINDOWPOSCHANGED if core.kind == Kind::MainWindow => {
+            if let Some(frame) = window_frame(core.id) {
+                core.geometry.borrow_mut().window_frame = frame;
+            }
             let pos = unsafe { &*(lp as *const WINDOWPOS) };
             if pos.flags.0 & SWP_SHOWWINDOW.0 != 0 {
                 crate::layout::start_layout(core);
@@ -699,6 +705,13 @@ fn dispatch_form(core: &Rc<Core>, msg: u32, wp: usize, lp: isize) -> Option<isiz
             None
         }
 
+        // walk's FormBase.close: persist while the window is
+        // still alive — this runs before DefWindowProc destroys it
+        // (the post-loop backstop covers exits without a close).
+        WM_CLOSE if core.kind == Kind::MainWindow => {
+            crate::settings::save_window_persistence(core);
+            None
+        }
         // Only a form's destruction ends the loop (walk's
         // FormBase.WndProc); children are destroyed with it.
         WM_DESTROY if core.kind == Kind::MainWindow => {
@@ -1655,17 +1668,25 @@ fn table_set_content_inner(
             SetWindowLongW(hwnd, GWL_STYLE, wanted as i32);
         }
 
-        // Columns from scratch (walk clears its column list on
-        // updates); a bounded loop so a control that keeps
-        // answering cannot spin.
-        for _ in 0..1024 {
-            if SendMessageW(hwnd, LVM_DELETECOLUMN, Some(WPARAM(0)), None).0 == 0 {
-                break;
+        // Columns from scratch when they changed (walk clears its
+        // column list on updates, but a row refresh leaves them —
+        // user drags survive); a bounded loop so a control that
+        // keeps answering cannot spin.
+        if !spec.skip_columns {
+            for _ in 0..1024 {
+                if SendMessageW(hwnd, LVM_DELETECOLUMN, Some(WPARAM(0)), None).0 == 0 {
+                    break;
+                }
             }
         }
         let _ = SendMessageW(hwnd, LVM_DELETEALLITEMS, None, None);
         let dpi = dpi(id);
-        for (index, column) in spec.columns.iter().enumerate() {
+        let columns: Vec<&crate::sys::TableColumnSpec> = if spec.skip_columns {
+            Vec::new()
+        } else {
+            spec.columns.iter().collect()
+        };
+        for (index, column) in columns.iter().enumerate() {
             let fmt = match column.halign {
                 HAlign::Near => LVCFMT_LEFT,
                 HAlign::Center => LVCFMT_CENTER,
@@ -1790,6 +1811,122 @@ pub(crate) fn table_set_selection(id: NativeId, indexes: &[usize]) -> Result<()>
         core.raise_table_selection_changed();
     }
     Ok(())
+}
+
+/// The live column state in display order: `(insertion index,
+/// width in native pixels)` per display position — walk reads its
+/// widths, order array and title overrides here for SaveState.
+pub(crate) fn table_live_state(id: NativeId, count: usize) -> Vec<(usize, i32)> {
+    let hwnd = HWND(id as *mut c_void);
+    if count == 0 {
+        return Vec::new();
+    }
+    // Probe: the control answers at all?
+    // Display order: which insertion index sits at each position
+    // (defaults to the built order if the control refuses).
+    let mut order: Vec<u32> = (0..count as u32).collect();
+    unsafe {
+        let result = SendMessageW(
+            hwnd,
+            LVM_GETCOLUMNORDERARRAY,
+            Some(WPARAM(count)),
+            Some(LPARAM(order.as_mut_ptr() as isize)),
+        )
+        .0;
+        if result == 0 {
+            order = (0..count as u32).collect();
+        }
+    }
+    let order: Vec<usize> = order.into_iter().map(|slot| slot as usize).collect();
+    let mut widths = vec![0i32; count];
+    for (index, width) in widths.iter_mut().enumerate() {
+        let mut column = LVCOLUMNW {
+            mask: LVCF_WIDTH,
+            ..Default::default()
+        };
+        let ok = unsafe {
+            SendMessageW(
+                hwnd,
+                LVM_GETCOLUMN,
+                Some(WPARAM(index)),
+                Some(LPARAM(&mut column as *mut LVCOLUMNW as isize)),
+            )
+        }
+        .0;
+        if ok != 0 {
+            *width = column.cx;
+        }
+    }
+    order
+        .into_iter()
+        .map(|insertion| (insertion, widths.get(insertion).copied().unwrap_or(0)))
+        .collect()
+}
+
+/// Applies a saved display order (insertion index per display
+/// position) — walk's RestoreState setting column orders.
+pub(crate) fn table_apply_order(id: NativeId, order: &[usize]) -> Result<()> {
+    let hwnd = HWND(id as *mut c_void);
+    for (display_position, insertion) in order.iter().enumerate() {
+        let mut column = LVCOLUMNW {
+            mask: LVCF_ORDER,
+            iOrder: display_position as i32,
+            ..Default::default()
+        };
+        unsafe {
+            let _ = SendMessageW(
+                hwnd,
+                LVM_SETCOLUMN,
+                Some(WPARAM(*insertion)),
+                Some(LPARAM(&mut column as *mut LVCOLUMNW as isize)),
+            );
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn set_window_outer_size(id: NativeId, size: Size) {
+    unsafe {
+        let _ = SetWindowPos(
+            HWND(id as *mut _),
+            None,
+            0,
+            0,
+            size.width.max(0),
+            size.height.max(0),
+            SWP_NOMOVE | SWP_NOACTIVATE | SWP_NOZORDER,
+        );
+    }
+}
+
+/// The window's outer frame, live: `None` once the window is gone
+/// (the core's last-known frame takes over — see
+/// `settings::window_state_string`).
+pub(crate) fn window_frame(id: NativeId) -> Option<crate::geometry::Rectangle> {
+    let mut rect = RECT::default();
+    unsafe {
+        GetWindowRect(HWND(id as *mut _), &mut rect).ok()?;
+    }
+    Some(crate::geometry::Rectangle::new(
+        rect.left,
+        rect.top,
+        rect.right - rect.left,
+        rect.bottom - rect.top,
+    ))
+}
+
+pub(crate) fn set_window_position(id: NativeId, point: crate::geometry::Point) {
+    unsafe {
+        let _ = SetWindowPos(
+            HWND(id as *mut _),
+            None,
+            point.x,
+            point.y,
+            0,
+            0,
+            SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOZORDER,
+        );
+    }
 }
 
 /// Formats a value as walk's zero-decimal edit does (integers

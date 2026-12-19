@@ -744,6 +744,9 @@ impl BuildContext {
                 "duplicate name {name:?} in the declared tree"
             )));
         }
+        // The name is also the widget's settings key (walk's
+        // Name property), so it lives on the core too.
+        *core.name.borrow_mut() = name.to_string();
         self.handles.insert(name.to_owned(), core);
         Ok(())
     }

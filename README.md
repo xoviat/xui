@@ -210,6 +210,25 @@ platform yet (walk's per-platform porting order).
 | `tests/multiplepages_linux.rs` | — | ✓ | — | portable contracts: page container bookkeeping through remove + re-create, vertical toolbar action list. Native styles are a Windows-only stage limit |
 | `tests/tableview_windows.rs` | ✓ | — | — | rows and columns through the native list view (cell text, header count, checkbox style), and the exactly-once selection event driven through a button click |
 | `tests/tableview_linux.rs` | — | ✓ | — | portable contracts: columns, refresh with and without a model, selection round-trips with once-per-set events. Native rendering is a Windows-only stage limit |
+| `tests/settings.rs` | ✓ | ✓ | — | the `SettingsStore` contract on a memory store: geometry save/restore round-trip, a named child's table state surviving a store swap, the WM_CLOSE/loop-exit save shapes |
+| `tests/settings_windows.rs` | ✓ | — | — | geometry (100 50 640 480) restored before show and saved back, plus the TableView's column order and widths surviving a real run — read back through the live control at close time |
+
+- **`settings`** is a trait-based persistence layer (`SettingsStore`):
+  install one with `settings::set_settings` (walk's `App().SetSettings`),
+  and every widget's **`name`** becomes its persistence key. A named
+  main window saves its **frame** (x y w h in 96-dpi pixels) and its
+  named descendants' state **before it closes** (walk's
+  `FormBase.close` — on Windows via WM_CLOSE, while the window is
+  still alive) and restores it **before it is shown** (walk's
+  `FormBase.Show`); `TableView` additionally persists its **column
+  order and widths** (display order from the control, live widths — a
+  dragged width survives; a row refresh leaves the columns alone so the
+  state is not reset). Walk's concrete `IniFileSettings` lives in
+  `examples/settings.rs` as one implementation of the trait: the
+  library ships no file format — apps bring their store (the example's
+  format is walk's: `key[|YYYY-MM-DD]=value`). Deviation: the store is
+  a trait rather than walk's concrete type, so an app can persist to
+  anything (a file, a registry, a test's memory).
 
 The cross-backend scenario (one nested tree, the same visibility,
 enablement and event checks) lives in `tests/support/scenario.rs`

@@ -721,6 +721,27 @@ pub(crate) fn show_file_dialog(
 /// The parts of a status bar. StatusBar is gated on macOS, so
 /// nothing applies there; the entry completes the seam (the live
 /// backends read the specs' fields).
+/// macOS window geometry is not persisted in v1 (the AppKit frame
+/// API is not wired into the hooks yet); the frame reports none
+/// and restores no-op, which the hooks skip.
+pub(crate) fn window_frame(_id: NativeId) -> Option<crate::geometry::Rectangle> {
+    None
+}
+
+pub(crate) fn set_window_outer_size(_id: NativeId, _size: crate::geometry::Size) {}
+
+pub(crate) fn set_window_position(_id: NativeId, _point: crate::geometry::Point) {}
+
+#[allow(dead_code)]
+pub(crate) fn table_live_state(_id: NativeId, _count: usize) -> Vec<(usize, i32)> {
+    Vec::new()
+}
+
+#[allow(dead_code)]
+pub(crate) fn table_apply_order(_id: NativeId, _order: &[usize]) -> Result<()> {
+    Err(Error::Unsupported("table_apply_order"))
+}
+
 /// TableView is gated with the other widgets on macOS.
 pub(crate) fn table_set_content(_id: NativeId, _spec: &crate::sys::TableContentSpec) -> Result<()> {
     Err(Error::Unsupported("table_set_content"))
