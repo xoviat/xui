@@ -73,6 +73,7 @@ mod canvas;
 mod color;
 mod core;
 pub mod declarative;
+pub mod platform;
 mod dialog;
 mod drives;
 mod error;
