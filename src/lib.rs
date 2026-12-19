@@ -104,8 +104,9 @@ pub use dialog::{
 pub use menu::{Action, Menu, MenuBar, MenuNode};
 pub use tableview::{TableModel, TableView, TableViewColumn};
 pub use widgets::{
-    BalloonKind, CheckBox, Composite, CustomWidget, GroupBox, HSpacer, ImageView, ImageViewMode,
-    Label, LineEdit, LinkLabel, LinkLabelLink, ListBox, LogOutput, LogView, MainWindow, MouseButton,
-    NotifyIcon, NotifyIconWeak, NumberEdit, ProgressBar, PushButton, RadioButton, Slider, StatusBar, StatusBarItem,
-    StatusBarItems, TabPage, TabWidget, TextEdit, ToolBar, VSpacer,
+    BalloonKind, CheckBox, Composite, CustomWidget, Dialog, GroupBox, HSpacer, ImageView,
+    ImageViewMode, Label, LineEdit, LinkLabel, LinkLabelLink, ListBox, LogOutput, LogView,
+    MainWindow, MouseButton, NotifyIcon, NotifyIconWeak, NumberEdit, ProgressBar, PushButton,
+    RadioButton, Slider, StatusBar, StatusBarItem, StatusBarItems, TabPage, TabWidget, TextEdit,
+    ToolBar, VSpacer,
 };

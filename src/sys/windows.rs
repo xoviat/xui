@@ -544,7 +544,7 @@ fn dispatch_form(core: &Rc<Core>, msg: u32, wp: usize, lp: isize) -> Option<isiz
         // — and forms record their frame for the settings save
         // (walk reads its WINDOWPLACEMENT in close(), after our
         // loop has already seen the destroy).
-        WM_WINDOWPOSCHANGED if core.kind == Kind::MainWindow => {
+        WM_WINDOWPOSCHANGED if matches!(core.kind, Kind::MainWindow | Kind::Dialog) => {
             if let Some(frame) = window_frame(core.id) {
                 core.geometry.borrow_mut().window_frame = frame;
             }
@@ -701,6 +701,15 @@ fn dispatch_form(core: &Rc<Core>, msg: u32, wp: usize, lp: isize) -> Option<isiz
                 return Some(0);
             }
             if lp == 0 && high == 0 && low == IDOK.0 as u32 {
+                // walk's Dialog.WndProc: the dialog's default
+                // button; without one, the focused push button
+                // (what walk's PushButton subclass does for Enter).
+                if core.kind == Kind::Dialog
+                    && let Some(default) = core.dialog_default.borrow().upgrade()
+                {
+                    default.raise_clicked();
+                    return Some(0);
+                }
                 let focus = unsafe { GetFocus() };
                 if let Some(focused) = lookup(focus.0 as NativeId)
                     && focused.kind == Kind::PushButton
@@ -708,6 +717,16 @@ fn dispatch_form(core: &Rc<Core>, msg: u32, wp: usize, lp: isize) -> Option<isiz
                     focused.raise_clicked();
                     return Some(0);
                 }
+            }
+            if lp == 0
+                && high == 0
+                && low == IDCANCEL.0 as u32
+                && core.kind == Kind::Dialog
+                && let Some(cancel) = core.dialog_cancel.borrow().upgrade()
+            {
+                // Escape / the cancel button (walk's cancelButton).
+                cancel.raise_clicked();
+                return Some(0);
             }
             None
         }
@@ -717,6 +736,38 @@ fn dispatch_form(core: &Rc<Core>, msg: u32, wp: usize, lp: isize) -> Option<isiz
         // (the post-loop backstop covers exits without a close).
         WM_CLOSE if core.kind == Kind::MainWindow => {
             crate::settings::save_window_persistence(core);
+            None
+        }
+        // A dialog's destruction ends its modal wait only — the
+        // owner keeps running (walk's Dialog.Run returns).
+        WM_DESTROY if core.kind == Kind::Dialog => {
+            // Two separate borrows: the condition's temporary
+            // would otherwise live into the block and
+            // `borrow_mut` would panic inside the window
+            // procedure (the loop then never sees `done`).
+            let is_modal = MODAL.with(|modal| modal.borrow().running == Some(core.id));
+            if is_modal {
+                let owner = MODAL.with(|modal| {
+                    let mut modal = modal.borrow_mut();
+                    modal.done = true;
+                    modal.owner
+                });
+                // The destroy may have run inside GetMessage's
+                // synchronous wait (a SendMessage chain), where the
+                // loop cannot see `done` until something arrives in
+                // the queue — nudge it through the owner, which is
+                // alive by construction.
+                if let Some(owner) = owner {
+                    unsafe {
+                        let _ = PostMessageW(
+                            Some(HWND(owner as *mut c_void)),
+                            WM_NULL,
+                            WPARAM(0),
+                            LPARAM(0),
+                        );
+                    }
+                }
+            }
             None
         }
         // Only a form's destruction ends the loop (walk's
@@ -761,6 +812,14 @@ pub(crate) fn create_widget(
         // BS_PUSHBUTTON is 0, so the push button style needs no bit.
         let (class, style, exstyle) = match kind {
             Kind::MainWindow => (MAIN_WINDOW_CLASS, WS_OVERLAPPEDWINDOW, WS_EX_CONTROLPARENT),
+            // walk's dialogWindowClass: caption, system menu and a
+            // thick frame (resizable, as NewDialog asks), with the
+            // control-parent extended style for tab navigation.
+            Kind::Dialog => (
+                MAIN_WINDOW_CLASS,
+                WS_CAPTION | WS_SYSMENU | WS_THICKFRAME,
+                WS_EX_CONTROLPARENT,
+            ),
             Kind::Composite => (COMPOSITE_CLASS, WS_CHILD | WS_VISIBLE, WS_EX_CONTROLPARENT),
             Kind::Label => (w!("STATIC"), WS_CHILD | WS_VISIBLE, Default::default()),
             // walk's TableView: the system list view in report
@@ -930,12 +989,15 @@ pub(crate) fn create_widget(
             ),
         };
 
-        let hwnd = if kind == Kind::MainWindow {
+        let hwnd = if matches!(kind, Kind::MainWindow | Kind::Dialog) {
             // Position by the system, size at the system DPI; the size
             // is re-applied below so that it is honored even if the
             // position is CW_USEDEFAULT.
             let system_dpi = GetDpiForSystem();
             let size = size_from_96dpi(DEFAULT_WINDOW_SIZE, system_dpi);
+            // A dialog's owner is the Win32 owner window (walk's
+            // InitWindow passes it); a main window has none.
+            let owner = parent.map(|id| HWND(id as *mut c_void));
             let hwnd = CreateWindowExW(
                 exstyle,
                 class,
@@ -945,7 +1007,7 @@ pub(crate) fn create_widget(
                 CW_USEDEFAULT,
                 size.width,
                 size.height,
-                None,
+                owner,
                 None,
                 Some(HINSTANCE(hinstance.0)),
                 None,
@@ -3759,3 +3821,121 @@ pub(crate) fn cursor_position() -> (i32, i32) {
     }
     (point.x, point.y)
 }
+
+// ---------------------------------------------------------------------------
+// Dialog (walk's Dialog.Run): a modal wait over the same message
+// pump — the owner is disabled, tab navigation follows the dialog,
+// and the loop ends when the dialog is destroyed.
+// ---------------------------------------------------------------------------
+
+thread_local! {
+    static MODAL: RefCell<ModalState> = const { RefCell::new(ModalState {
+        running: None,
+        done: false,
+        owner: None,
+    }) };
+}
+
+#[derive(Default)]
+struct ModalState {
+    running: Option<NativeId>,
+    done: bool,
+    /// The owner window — the wake target: the destroy can run
+    /// inside GetMessage's synchronous wait, so a WM_NULL posted
+    /// to the (still alive) owner makes the loop notice `done`.
+    owner: Option<NativeId>,
+}
+
+pub(crate) fn run_modal_loop(dialog: NativeId, owner: Option<NativeId>) -> Result<i32> {
+    use windows::Win32::UI::Input::KeyboardAndMouse::EnableWindow;
+    use windows::Win32::UI::WindowsAndMessaging::IsDialogMessageW;
+
+    MODAL.with(|modal| {
+        let mut modal = modal.borrow_mut();
+        modal.running = Some(dialog);
+        modal.done = false;
+        modal.owner = owner.filter(|id| *id != 0);
+    });
+    let owner_hwnd = owner.filter(|id| *id != 0).map(|id| HWND(id as *mut c_void));
+    if let Some(owner) = owner_hwnd {
+        unsafe {
+            let _ = EnableWindow(owner, false);
+        }
+    }
+
+    let code = unsafe {
+        let mut code = 0i32;
+        loop {
+            let mut msg = MSG::default();
+            let result = GetMessageW(&mut msg, None, 0, 0);
+            if result.0 == 0 {
+                // WM_QUIT: hand it back out so the owner's loop
+                // sees the exit too (walk's loop would return it).
+                PostQuitMessage(msg.wParam.0 as i32);
+                code = msg.wParam.0 as i32;
+                break;
+            }
+            if result.0 < 0 {
+                code = -1;
+                break;
+            }
+            if MODAL.with(|modal| modal.borrow().done) {
+                break;
+            }
+            let handled = IsDialogMessageW(HWND(dialog as *mut c_void), &msg).as_bool();
+            if handled {
+                continue;
+            }
+            let _ = TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+            if MODAL.with(|modal| modal.borrow().done) {
+                break;
+            }
+        }
+        code
+    };
+
+    if let Some(owner) = owner_hwnd {
+        unsafe {
+            let _ = EnableWindow(owner, true);
+        }
+        unsafe {
+            let _ = SetForegroundWindow(owner);
+        }
+    }
+    MODAL.with(|modal| {
+        let mut modal = modal.borrow_mut();
+        modal.running = None;
+        modal.done = false;
+        modal.owner = None;
+    });
+    if code < 0 {
+        Err(Error::Platform("GetMessageW".into()))
+    } else {
+        Ok(code)
+    }
+}
+
+/// The default-button style (walk's `setAndClearStyleBits` on
+/// BS_DEFPUSHBUTTON): Enter presses it while the dialog is up.
+pub(crate) fn set_button_default(id: NativeId, default: bool) -> Result<()> {
+    use windows::Win32::UI::WindowsAndMessaging::{BS_DEFPUSHBUTTON, GWL_STYLE};
+    let hwnd = HWND(id as *mut c_void);
+    unsafe {
+        let style = GetWindowLongW(hwnd, GWL_STYLE) as u32;
+        let def = BS_DEFPUSHBUTTON as u32;
+        let wanted = if default {
+            style | def
+        } else {
+            style & !def
+        };
+        if wanted != style {
+            SetWindowLongW(hwnd, GWL_STYLE, wanted as i32);
+        }
+    }
+    Ok(())
+}
+
+/// Windows reads the cancel button from the dialog's core in the
+/// command dispatch; nothing to stage here.
+pub(crate) fn dialog_set_cancel(_dialog: NativeId, _button: Option<NativeId>) {}

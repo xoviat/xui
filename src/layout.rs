@@ -290,7 +290,7 @@ impl Default for ItemInfo {
 pub(crate) fn request_layout(core: &Rc<Core>) {
     let mut current = core.clone();
     loop {
-        if current.kind == Kind::MainWindow {
+        if matches!(current.kind, Kind::MainWindow | Kind::Dialog) {
             if current.visible.get() {
                 start_layout(&current);
             }
@@ -316,7 +316,7 @@ pub(crate) fn request_layout(core: &Rc<Core>) {
 /// if its client area is smaller than the content's minimum size.
 /// Port of walk's `FormBase.startLayout`.
 pub(crate) fn start_layout(form: &Rc<Core>) {
-    debug_assert_eq!(form.kind, Kind::MainWindow);
+    debug_assert!(matches!(form.kind, Kind::MainWindow | Kind::Dialog));
     if form.in_layout.replace(true) {
         // A nested resize message arrived while growing the window;
         // the outer pass continues with the new client size.
@@ -737,7 +737,9 @@ fn leaf_layout_flags(core: &Core) -> LayoutFlags {
                 LayoutFlags::SHRINKABLE_HORZ | LayoutFlags::GROWABLE_HORZ
             }
         }
-        Kind::Label | Kind::GroupBox | Kind::Composite | Kind::MainWindow => LayoutFlags::NONE,
+        Kind::Label | Kind::GroupBox | Kind::Composite | Kind::MainWindow | Kind::Dialog => {
+            LayoutFlags::NONE
+        }
         // walk's linkLabelLayoutItem: flags zero.
         Kind::LinkLabel => LayoutFlags::NONE,
         // walk's numberEditLayoutItem: flags zero (its sizes come

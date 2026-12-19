@@ -92,6 +92,15 @@ thread_local! {
     /// The message loop, while `run_message_loop` is active.
     static MAIN_LOOP: RefCell<Option<glib::MainLoop>> = const { RefCell::new(None) };
 
+    /// A running dialog's nested loop (walk's Dialog.Run) — quit
+    /// by the dialog's close, never the app loop.
+    static MODAL_LOOPS: RefCell<HashMap<NativeId, glib::MainLoop>> =
+        RefCell::new(HashMap::new());
+
+    /// Dialog id -> cancel button id (walk's cancelButton; the
+    /// Escape handler reads it when the key arrives).
+    static DIALOG_CANCEL: RefCell<HashMap<NativeId, NativeId>> = RefCell::new(HashMap::new());
+
     /// The exit code for the message loop, plus whether an exit was
     /// requested — also before the loop started, like a queued
     /// `WM_QUIT` on Windows.
@@ -217,6 +226,52 @@ pub(crate) fn create_widget(
                 }
                 glib::Propagation::Proceed
             });
+            (window.upcast(), None, None)
+        }
+        // walk's dialogWindowClass: a titled, resizable toplevel
+        // owned by the form (transient + modal in GTK terms); its
+        // close ends a modal wait, never the app loop.
+        Kind::Dialog => {
+            use gtk4::{EventControllerKey, Window};
+            let window = Window::new();
+            window.set_title(Some(title));
+            window.set_modal(true);
+            if let Some(owner) = parent
+                && let Ok(owner_widget) = widget(owner)
+                && let Some(owner_window) = owner_widget.downcast_ref::<Window>()
+            {
+                window.set_transient_for(Some(owner_window));
+            }
+
+            let fixed = Fixed::new();
+            window.set_child(Some(&fixed));
+            relayout_on_resize(&fixed, id);
+
+            let _ = window.connect_close_request(move |_| {
+                WIDGETS.with(|widgets| widgets.borrow_mut().remove(&id));
+                MODAL_LOOPS.with(|loops| {
+                    if let Some(main_loop) = loops.borrow_mut().remove(&id) {
+                        main_loop.quit();
+                    }
+                });
+                glib::Propagation::Proceed
+            });
+
+            // Escape presses the cancel button (walk's IDCANCEL
+            // through the dialog's WndProc).
+            let key = EventControllerKey::new();
+            let _ = key.connect_key_pressed(move |_, key, _, _| {
+                if key == gtk4::gdk::Key::Escape
+                    && let Some(button) = DIALOG_CANCEL
+                        .with(|cancel| cancel.borrow().get(&id).copied())
+                        .and_then(lookup)
+                {
+                    button.raise_clicked();
+                }
+                glib::Propagation::Proceed
+            });
+            window.add_controller(key);
+
             (window.upcast(), None, None)
         }
         Kind::Composite => (Fixed::new().upcast(), None, None),
@@ -2690,6 +2745,67 @@ pub(crate) fn tray_show_context_menu(_window: NativeId, _nodes: &[crate::menu::M
 #[allow(dead_code)]
 pub(crate) fn cursor_position() -> (i32, i32) {
     (0, 0)
+}
+
+
+// ---------------------------------------------------------------------------
+// Dialog (walk's Dialog.Run): a nested loop over GLib's — the
+// owner is desensitized, and the dialog's close quits it.
+// ---------------------------------------------------------------------------
+
+pub(crate) fn run_modal_loop(dialog: NativeId, owner: Option<NativeId>) -> Result<i32> {
+    if let Some(owner) = owner
+        && let Ok(owner_widget) = widget(owner)
+    {
+        owner_widget.set_sensitive(false);
+    }
+    let main_loop = glib::MainLoop::new(None, false);
+    MODAL_LOOPS.with(|loops| loops.borrow_mut().insert(dialog, main_loop.clone()));
+    main_loop.run();
+    MODAL_LOOPS.with(|loops| loops.borrow_mut().remove(&dialog));
+    if let Some(owner) = owner
+        && let Ok(owner_widget) = widget(owner)
+    {
+        owner_widget.set_sensitive(true);
+        owner_widget.activate();
+    }
+    Ok(0)
+}
+
+/// The default button (walk's `BS_DEFPUSHBUTTON`): GTK's default
+/// widget is what Enter presses in the window.
+pub(crate) fn set_button_default(id: NativeId, default: bool) -> Result<()> {
+    use gtk4::{Button, Window};
+    let button_widget = widget(id)?;
+    let Some(root) = button_widget.root() else {
+        return Ok(());
+    };
+    let Some(window) = root.downcast_ref::<Window>() else {
+        return Ok(());
+    };
+    if default {
+        if let Ok(button) = button_widget.downcast::<Button>() {
+            window.set_default_widget(Some(&button));
+        }
+    } else {
+        window.set_default_widget(None::<&gtk4::Widget>);
+    }
+    Ok(())
+}
+
+/// Stages the cancel button for the Escape handler above.
+pub(crate) fn dialog_set_cancel(dialog: NativeId, button: Option<NativeId>) {
+    DIALOG_CANCEL.with(|cancel| {
+        let mut cancel = cancel.borrow_mut();
+        match button {
+            Some(button) => {
+                cancel.insert(dialog, button);
+            }
+            None => {
+                cancel.remove(&dialog);
+            }
+        }
+    });
 }
 
 #[cfg(test)]
