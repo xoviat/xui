@@ -63,6 +63,7 @@
 #![allow(unused_crate_dependencies)]
 
 mod application;
+mod binding;
 mod accessibility;
 mod bitmap;
 mod canvas;
@@ -90,6 +91,7 @@ mod widgets;
 mod webview;
 
 pub use accessibility::{AccLiveSetting, AccRole, AccState};
+pub use binding::{Binding, Computed, DataBinder, Observable, Property};
 pub use application::{Application, WakeHandle};
 pub use bitmap::Bitmap;
 pub use brush::{Background, GradientBrush, GradientStop, GradientTriangle, GradientVertex};
