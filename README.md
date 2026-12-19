@@ -103,6 +103,19 @@ Three backends work end to end on CI (Windows, Linux, macOS):
   ported example (Go button instead of Enter — xui has no key
   events yet — and no `Bind`, so the address bar follows the
   navigation events).
+- **Typed bindings** (`xui::Property`, `Computed`, `Binding`,
+  `DataBinder`): a small model layer for forms — observable
+  typed values, two-way and one-way bindings through plain
+  closures (text, checked, number, visibility, enabled and
+  action state are ready-made pairs; widgets never learn about
+  bindings and no `sys` code changes), and a group binder with
+  explicit reset/submit, dirty tracking, per-binding validators
+  and `changed`/`submitted`/`reset` events. Deliberately *not*
+  walk's reflection or expression engine: no `Bind("...")`
+  strings, no derive macro, no serde — a computed value is a
+  closure over explicitly listed sources. A binding owns its
+  subscriptions and detaches both on drop; the module docs have
+  the full shape.
 - **Accelerator text**: `&` marks a mnemonic (and `&&` a literal
   `&`) everywhere — Windows renders that natively, GTK stores
   mnemonics as `_` in labels, buttons, check boxes and menus
