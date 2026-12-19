@@ -36,7 +36,7 @@ fn main() -> xui::Result<()> {
     let grid_composite = Composite::new(&mw)?;
     mw.layout()
         .expect("main layout")
-        .set_stretch_factor(&grid_composite, 4);
+        .set_stretch_factor(&grid_composite, 4)?;
     grid_composite.set_grid_layout(GridLayout::new(3));
     let grid = grid_composite.grid_layout().expect("grid attached");
 

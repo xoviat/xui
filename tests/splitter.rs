@@ -28,7 +28,7 @@ fn splitter_lays_out_children_around_sashes() {
     let splitter = Splitter::new(&mw).expect("Splitter::new");
     mw.layout()
         .expect("main layout")
-        .set_stretch_factor(&splitter, 1);
+        .set_stretch_factor(&splitter, 1).expect("stretch");
     assert_eq!(splitter.orientation(), xui::Orientation::Horizontal);
     assert_eq!(splitter.handle_width(), 5, "walk's default handle");
     let first = xui::Label::new(&splitter).expect("label");

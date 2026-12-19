@@ -27,7 +27,7 @@ fn vertical_toolbar_and_remove_child() {
         mw.set_size(Size96::new(420, 320));
         let layout = BoxLayout::horizontal();
         layout.set_margins(xui::Margins::new(0, 0, 0, 0));
-        layout.set_spacing(0);
+        layout.set_spacing(0).expect("spacing");
         mw.set_layout(layout);
 
         // walk's nav bar: vertical, carrying the page actions.
@@ -45,7 +45,7 @@ fn vertical_toolbar_and_remove_child() {
         let page_container = Composite::new(&mw).expect("page container");
         let page_layout = BoxLayout::horizontal();
         page_layout.set_margins(xui::Margins::new(0, 0, 0, 0));
-        page_layout.set_spacing(0);
+        page_layout.set_spacing(0).expect("spacing");
         page_container.set_layout(page_layout);
 
         let page = Composite::new(&page_container).expect("page");

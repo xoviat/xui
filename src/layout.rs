@@ -18,6 +18,7 @@ use crate::core::{Core, Kind, Widget, apply_bounds};
 use crate::geometry::{
     margins_from_96dpi, Alignment2D, HAlign, Margins, Rectangle, Size, VAlign,
 };
+use crate::error::Result;
 use crate::sys;
 
 /// Default margins of a box layout, in 1/96 inch units.
@@ -160,11 +161,20 @@ impl BoxLayout {
     }
 
     /// Sets the spacing in 1/96 inch units and relayouts the
-    /// container this layout is attached to.
-    pub fn set_spacing(&self, spacing: i32) {
-        assert!(spacing >= 0, "spacing cannot be negative");
+    /// container this layout is attached to. Returns
+    /// [`Error::Invalid`](crate::Error::Invalid) for a negative value — spacing can
+    /// come from application configuration or user input, so it
+    /// is an ordinary API error, not a panic (REVIEW: user-input
+    /// validation).
+    pub fn set_spacing(&self, spacing: i32) -> Result<()> {
+        if spacing < 0 {
+            return Err(crate::error::Error::Invalid(format!(
+                "spacing cannot be negative: {spacing}"
+            )));
+        }
         self.spacing96.set(spacing);
         self.relayout();
+        Ok(())
     }
 
     /// Returns the default alignment for children.
@@ -186,12 +196,20 @@ impl BoxLayout {
 
     /// Sets the stretch factor of a widget (factors must be >= 1)
     /// and relayouts the container this layout is attached to.
-    pub fn set_stretch_factor<W: Widget>(&self, widget: &W, factor: i32) {
-        assert!(factor >= 1, "factor must be >= 1");
+    /// Returns [`Error::Invalid`](crate::Error::Invalid) for a smaller factor — values
+    /// can come from application configuration or user input
+    /// (REVIEW: user-input validation).
+    pub fn set_stretch_factor<W: Widget>(&self, widget: &W, factor: i32) -> Result<()> {
+        if factor < 1 {
+            return Err(crate::error::Error::Invalid(format!(
+                "stretch factor must be >= 1, got {factor}"
+            )));
+        }
         self.stretch
             .borrow_mut()
             .insert(widget.core().id, factor);
         self.relayout();
+        Ok(())
     }
 
     /// Called by `Container::set_layout` when the layout is
@@ -1529,5 +1547,14 @@ mod tests {
         assert!(!should_layout_item(&core));
         core.always_consume_space.set(true);
         assert!(should_layout_item(&core));
+    }
+    #[test]
+    fn invalid_spacing_is_an_error_not_a_panic() {
+        // REVIEW #5: values can come from configuration or user
+        // input, so a negative spacing is an ordinary API error.
+        let layout = BoxLayout::vertical();
+        assert!(layout.set_spacing(-1).is_err(), "negative spacing fails");
+        assert!(layout.set_spacing(0).is_ok(), "zero is valid");
+        assert_eq!(layout.spacing(), 0, "the failed call changed nothing");
     }
 }

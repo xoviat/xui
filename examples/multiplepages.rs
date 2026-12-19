@@ -53,7 +53,7 @@ impl MultiPageWindow {
         // walk: Layout: HBox{MarginsZero: true, SpacingZero: true}
         let layout = BoxLayout::horizontal();
         layout.set_margins(Margins::new(0, 0, 0, 0));
-        layout.set_spacing(0);
+        layout.set_spacing(0)?;
         window.set_layout(layout);
 
         // walk's navTB: the vertical page toolbar on the left
@@ -62,7 +62,7 @@ impl MultiPageWindow {
         let page_container = Composite::new(&window)?;
         let page_layout = BoxLayout::horizontal();
         page_layout.set_margins(Margins::new(0, 0, 0, 0));
-        page_layout.set_spacing(0);
+        page_layout.set_spacing(0)?;
         page_container.set_layout(page_layout);
 
         Ok(MultiPageWindow {
