@@ -40,7 +40,7 @@ Status of every walk example:
 | `mdi` | blocked | MDI windows, `StatusBar` |
 | `multiplepages` | **ported** (`multiplepages.rs`) | — (adapted: the machinery composes a MainWindow instead of Go-embedding one, the vertical nav bar is not wrapped in a `ScrollView`, toolbar buttons are text-only until icons reach bars, and the title update runs inline where walk publishes an event) |
 | `notifyicon` | **ported** (`notifyicon.rs`) | — (adapted: xui's `run` shows the host window where walk's `Form.Run` does not — the tray itself is identical; on Linux/macOS the calls are documented no-ops since GTK4 has no tray API) |
-| `progressindicator` | blocked | `Dialog`, fonts |
+| `progressindicator` | **ported** (`progressindicator.rs`) | — (adapted: the worker marshals to the window thread through a `ProgressHandle` instead of calling COM from a goroutine; on Linux/macOS the taskbar calls are documented no-ops; an unavailable taskbar object exits with the error where walk logs per call) |
 | `settings` | **ported** (`settings.rs`) | — (adapted: the store is example-local — `IniFileSettings` in walk's exact `key[\|date]=value` format — because the library ships a `SettingsStore` trait instead of walk's concrete file store; the app installs it with `set_settings`) |
 | `slider` | **ported** (`slider.rs`) | — (adapted: cells placed directly through `GridLayout::place_next` — the same row-major flow walk's declarative builder computes; the button prints to stdout instead of Go's `log`) |
 | `statusbar` | **ported** (`statusbar.rs`) | — (adapted: no icons yet — the clicked item toggles its text only and the icon-only item is left out; the bar is the last box child instead of walk's docked window edge) |

@@ -135,6 +135,7 @@ alignment) and stretch factors.
 <!-- apidump:start -->
 | Widget | Properties | Events | Other | Windows | Linux | macOS |
 | --- | --- | --- | --- | --- | --- | --- |
+| `ProgressIndicator` | completed, overlay_icon, state, total | — | handle | ✓ | ✓ | ✓ |
 | `msg_box` | — | — | msg_box | ✓ | ✓ | gated (`msg_box`) |
 | `FileDialog` | file_path, filter, filter_index, initial_dir_path, title | — | file_paths, show_browse_folder, show_open, show_open_multiple, show_save | ✓ | ✓ | gated (`show_file_dialog`) |
 | `Action` | checkable, checked, enabled, text, visible | triggered | — | ✓ | ✓ | gated (`set_menu`) |
@@ -144,7 +145,7 @@ alignment) and stretch factors.
 | `CheckBox` | checked, text | checked_changed, clicked | — | ✓ | ✓ | gated |
 | `Composite` | — | — | child, children, layout | ✓ | ✓ | ✓ |
 | `CustomWidget` | invalidates_on_resize, paint_mode | — | invalidate | ✓ | ✓ | gated |
-| `Dialog` | cancel_button, center_in_owner, client_size, default_button, title | — | accept, cancel, close, result, run, show | ✓ | ✓ | ✓ |
+| `Dialog` | cancel_button, center_in_owner, client_size, default_button, title | — | accept, cancel, close, new_without_owner, result, run, show | ✓ | ✓ | ✓ |
 | `GroupBox` | title | — | child, children, layout | ✓ | ✓ | gated |
 | `HSpacer` | — | — | — | ✓ | ✓ | gated |
 | `ImageView` | background, image, margin, mode | image_changed, margin_changed | clear_image, image_path, invalidate | ✓ | ✓ | gated |
@@ -218,6 +219,7 @@ platform yet (walk's per-platform porting order).
 | `tests/notifyicon_windows.rs` | ✓ | — | — | the tray callback as the shell delivers it: a fabricated WM_APP+2 with NIN_SELECT/NIN_KEYSELECT, the balloon click and the mouse codes publish exactly the walk events, and nothing fires after dispose |
 | `tests/dialog_modal_windows.rs` | ✓ | — | — | the modal round trip: run blocks with the owner disabled, the default button's real BM_CLICK accepts (Dialog::OK), a fabricated IDCANCEL presses the cancel button (Dialog::CANCEL), and the owner is re-enabled and keeps its loop |
 | `tests/dialog_linux.rs` | — | ✓ | — | the result protocol (accept/cancel/close, the descendant rule) and the nested-loop wait: run blocks until a scheduled accept destroys the dialog, then reports the result — one test function, because gtk4-rs pins GTK to the first test thread |
+| `tests/progressindicator.rs` | ✓ | ✓ | — | the state machine (walk's PIState/total/completed) and the `ProgressHandle` sharing state with a worker thread's write; skips with a note where the taskbar object cannot be created (environmental) |
 
 - **`settings`** is a trait-based persistence layer (`SettingsStore`):
   install one with `settings::set_settings` (walk's `App().SetSettings`),
@@ -268,6 +270,23 @@ platform yet (walk's per-platform porting order).
   v1 — AppKit's `runModalForWindow` comes later). The dialog role
   goes through the accessibility seam, so screen readers announce
   it as a dialog.
+
+- **`ProgressIndicator`** (walk's taskbar progress) keeps its
+  state — `ProgressState` (walk's `PIState`/`TBPF_*`), total,
+  completed, overlay — in the portable layer and applies it
+  through `ITaskbarList3` on Windows (`CoCreateInstance` +
+  `HrInit`, as walk's `newTaskbarList3`); GTK and macOS have no
+  taskbar progress API, so their calls are documented no-ops.
+  [`ProgressIndicator::handle`] returns a `Send + Sync`
+  **`ProgressHandle`** for background work — walk's example
+  drives completion from a goroutine; COM lives in one
+  apartment, so the handle writes the shared state and wakes the
+  window thread, where the drain applies it (every backend's
+  wake drains progress next to posted text). The last handle
+  drop releases the taskbar object — from the window thread that
+  is a real release; from a worker thread the backend's
+  thread-local lookup misses by design, never crossing
+  apartments.
 
 The cross-backend scenario (one nested tree, the same visibility,
 enablement and event checks) lives in `tests/support/scenario.rs`

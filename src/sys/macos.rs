@@ -650,6 +650,7 @@ pub(crate) fn height_for_width(_id: NativeId, _width: i32) -> i32 {
 /// directly to complete the seam (the queue is always empty).
 pub(crate) fn post_wake(id: NativeId) {
     crate::widgets::drain_posted_text(id);
+    crate::progressindicator::drain(id);
 }
 
 pub(crate) fn canvas_fill_rect(_canvas: NativeId, _rect: Rectangle, _color: Color) {}
@@ -975,3 +976,34 @@ pub(crate) fn set_button_default(_id: NativeId, _default: bool) -> Result<()> {
 /// macOS has no dialog command dispatch yet; Escape is handled by
 /// AppKit's key equivalents.
 pub(crate) fn dialog_set_cancel(_dialog: NativeId, _button: Option<NativeId>) {}
+
+
+// ---------------------------------------------------------------------------
+// ProgressIndicator: no taskbar progress API on this platform —
+// the state lives in the portable layer, these are no-ops.
+// ---------------------------------------------------------------------------
+
+pub(crate) fn progress_attach(_window: NativeId) -> Result<()> {
+    Ok(())
+}
+
+pub(crate) fn progress_release(_window: NativeId) {}
+
+pub(crate) fn progress_set_state(
+    _window: NativeId,
+    _state: crate::progressindicator::ProgressState,
+) -> Result<()> {
+    Ok(())
+}
+
+pub(crate) fn progress_set_value(_window: NativeId, _completed: u64, _total: u64) -> Result<()> {
+    Ok(())
+}
+
+pub(crate) fn progress_set_overlay(
+    _window: NativeId,
+    _icon: Option<&crate::icon::Icon>,
+    _description: &str,
+) -> Result<()> {
+    Ok(())
+}

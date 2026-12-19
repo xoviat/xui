@@ -443,7 +443,9 @@ fn dispatch(core: &Rc<Core>, msg: u32, wp: usize, lp: isize) -> Option<isize> {
     // the wake goes where our procedure runs); `lp` carries the
     // control that queued it.
     if msg == WM_XUI_POSTED_TEXT {
-        crate::widgets::drain_posted_text(lp as NativeId);
+        let id = lp as NativeId;
+        crate::widgets::drain_posted_text(id);
+        crate::progressindicator::drain(id);
         return Some(0);
     }
     if msg == WM_XUI_TRAY && core.kind == Kind::MainWindow {
@@ -3939,3 +3941,117 @@ pub(crate) fn set_button_default(id: NativeId, default: bool) -> Result<()> {
 /// Windows reads the cancel button from the dialog's core in the
 /// command dispatch; nothing to stage here.
 pub(crate) fn dialog_set_cancel(_dialog: NativeId, _button: Option<NativeId>) {}
+
+// ---------------------------------------------------------------------------
+// ProgressIndicator (walk's progressindicator.go): the taskbar's
+// ITaskbarList3, one apartment — every call stays on the window
+// thread (the portable drain and the direct setters both run
+// there; handles marshal through the wake).
+// ---------------------------------------------------------------------------
+
+thread_local! {
+    static TASKBARS: RefCell<HashMap<NativeId, windows::Win32::UI::Shell::ITaskbarList3>> =
+        RefCell::new(HashMap::new());
+    static OVERLAY_ICONS: RefCell<HashMap<NativeId, HICON>> = RefCell::new(HashMap::new());
+}
+
+pub(crate) fn progress_attach(window: NativeId) -> Result<()> {
+    use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_ALL, COINIT_APARTMENTTHREADED};
+    use windows::Win32::UI::Shell::{ITaskbarList3, TaskbarList};
+
+    if TASKBARS.with(|bars| bars.borrow().contains_key(&window)) {
+        return Ok(());
+    }
+    // walk does not initialize COM explicitly (its runtime has it
+    // in the process); initialize on demand and tolerate an
+    // apartment that was already chosen.
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+    }
+    let taskbar: ITaskbarList3 = unsafe { CoCreateInstance(&TaskbarList, None, CLSCTX_ALL) }
+        .map_err(|error| {
+            Error::Invalid(format!("CoCreateInstance(ITaskbarList3): {error}"))
+        })?;
+    // The documentation requires HrInit before any other method.
+    unsafe { taskbar.HrInit() }
+        .map_err(|error| Error::Invalid(format!("ITaskbarList3.HrInit: {error}")))?;
+    TASKBARS.with(|bars| bars.borrow_mut().insert(window, taskbar));
+    Ok(())
+}
+
+pub(crate) fn progress_release(window: NativeId) {
+    // Dropping the interface releases it (windows-rs is RAII);
+    // the overlay icon is ours to destroy.
+    TASKBARS.with(|bars| bars.borrow_mut().remove(&window));
+    if let Some(icon) = OVERLAY_ICONS.with(|icons| icons.borrow_mut().remove(&window)) {
+        unsafe {
+            let _ = DestroyIcon(icon);
+        }
+    }
+}
+
+fn taskbar(window: NativeId) -> Result<windows::Win32::UI::Shell::ITaskbarList3> {
+    TASKBARS
+        .with(|bars| bars.borrow().get(&window).cloned())
+        .ok_or_else(|| Error::Invalid("no progress indicator on this window".into()))
+}
+
+pub(crate) fn progress_set_state(
+    window: NativeId,
+    state: crate::progressindicator::ProgressState,
+) -> Result<()> {
+    use windows::Win32::UI::Shell::{
+        TBPF_ERROR, TBPF_INDETERMINATE, TBPF_NOPROGRESS, TBPF_NORMAL, TBPF_PAUSED,
+    };
+    let flags = match state {
+        crate::progressindicator::ProgressState::NoProgress => TBPF_NOPROGRESS,
+        crate::progressindicator::ProgressState::Indeterminate => TBPF_INDETERMINATE,
+        crate::progressindicator::ProgressState::Normal => TBPF_NORMAL,
+        crate::progressindicator::ProgressState::Error => TBPF_ERROR,
+        crate::progressindicator::ProgressState::Paused => TBPF_PAUSED,
+    };
+    let hwnd = HWND(window as *mut c_void);
+    unsafe { taskbar(window)?.SetProgressState(hwnd, flags) }
+        .map_err(|error| Error::Invalid(format!("ITaskbarList3.SetProgressState: {error}")))
+}
+
+pub(crate) fn progress_set_value(window: NativeId, completed: u64, total: u64) -> Result<()> {
+    let hwnd = HWND(window as *mut c_void);
+    unsafe { taskbar(window)?.SetProgressValue(hwnd, completed, total) }
+        .map_err(|error| Error::Invalid(format!("ITaskbarList3.SetProgressValue: {error}")))
+}
+
+pub(crate) fn progress_set_overlay(
+    window: NativeId,
+    icon: Option<&crate::icon::Icon>,
+    description: &str,
+) -> Result<()> {
+    use windows::core::PCWSTR;
+    let hwnd = HWND(window as *mut c_void);
+    let taskbar = taskbar(window)?;
+    let previous = OVERLAY_ICONS.with(|icons| icons.borrow_mut().remove(&window));
+    let mut hicon = HICON::default();
+    if let Some(icon) = icon {
+        let Some(created) = create_icon(&icon.pixels) else {
+            return Err(Error::Invalid("cannot create the overlay icon".into()));
+        };
+        hicon = created;
+        OVERLAY_ICONS.with(|icons| icons.borrow_mut().insert(window, created));
+    }
+    let mut description: Vec<u16> = description.encode_utf16().chain(std::iter::once(0)).collect();
+    let result = unsafe { taskbar.SetOverlayIcon(hwnd, hicon, PCWSTR(description.as_mut_ptr())) };
+    if let Err(error) = result {
+        if let Some(previous) = previous {
+            OVERLAY_ICONS.with(|icons| icons.borrow_mut().insert(window, previous));
+        }
+        return Err(Error::Invalid(format!(
+            "ITaskbarList3.SetOverlayIcon: {error}"
+        )));
+    }
+    if let Some(previous) = previous {
+        unsafe {
+            let _ = DestroyIcon(previous);
+        }
+    }
+    Ok(())
+}

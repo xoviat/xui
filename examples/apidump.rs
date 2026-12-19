@@ -238,7 +238,7 @@ impl Api {
         let special = matches!(
             name,
             "Action" | "Menu" | "MenuBar" | "FileDialog" | "msg_box" | "TabPage"
-                | "NotifyIcon"
+                | "NotifyIcon" | "ProgressIndicator"
         );
         if !self.widgets.contains(name) && !special {
             return None;
@@ -339,6 +339,9 @@ impl Api {
             // The tray: added on every backend (the no-op side is
             // documented, not gated).
             "NotifyIcon" => Some("tray_add"),
+            // Taskbar progress: attached everywhere, a no-op
+            // where the platform has no taskbar API.
+            "ProgressIndicator" => Some("progress_attach"),
             _ => None,
         };
         let Some(entry) = entry else {

@@ -628,6 +628,7 @@ fn schedule_layout(id: NativeId) {
 pub(crate) fn post_wake(id: NativeId) {
     let _ = glib::idle_add(move || {
         crate::widgets::drain_posted_text(id);
+        crate::progressindicator::drain(id);
         glib::ControlFlow::Break
     });
 }
@@ -2837,6 +2838,36 @@ pub(crate) fn dialog_set_cancel(dialog: NativeId, button: Option<NativeId>) {
             }
         }
     });
+}
+
+// ---------------------------------------------------------------------------
+// ProgressIndicator: no taskbar progress API on this platform —
+// the state lives in the portable layer, these are no-ops.
+// ---------------------------------------------------------------------------
+
+pub(crate) fn progress_attach(_window: NativeId) -> Result<()> {
+    Ok(())
+}
+
+pub(crate) fn progress_release(_window: NativeId) {}
+
+pub(crate) fn progress_set_state(
+    _window: NativeId,
+    _state: crate::progressindicator::ProgressState,
+) -> Result<()> {
+    Ok(())
+}
+
+pub(crate) fn progress_set_value(_window: NativeId, _completed: u64, _total: u64) -> Result<()> {
+    Ok(())
+}
+
+pub(crate) fn progress_set_overlay(
+    _window: NativeId,
+    _icon: Option<&crate::icon::Icon>,
+    _description: &str,
+) -> Result<()> {
+    Ok(())
 }
 
 #[cfg(test)]
