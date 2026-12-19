@@ -321,7 +321,12 @@ platform yet (walk's per-platform porting order).
   `child_count` default with walk's optional-`HasChilder`
   override), the model exposes its roots plus one change event
   (walk's four model events collapsed into one refresh for v1 —
-  the filebrowser publishes none for the tree). Selection,
+  the filebrowser publishes none for the tree). On GTK the
+  population inserts the real children *before* dropping the
+  dummy row (a childless parent collapses and its children never
+  join the view's row tree — unselectable), selection runs in
+  `Browse` mode, and a programmatic select publishes exactly
+  once through the `SETTING_TABLE`-style suppression. Selection,
   activation and expansion are the three view events with the
   publish-then-read payload (`current_item()` /
   `expanded_item()`), `set_current_item` walks the ancestor

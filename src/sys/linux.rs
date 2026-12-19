@@ -101,6 +101,12 @@ thread_local! {
     /// Escape handler reads it when the key arrives).
     static DIALOG_CANCEL: RefCell<HashMap<NativeId, NativeId>> = RefCell::new(HashMap::new());
 
+    /// Selection changes we are making ourselves (model loads,
+    /// programmatic selects) — the signal would fire per native
+    /// mutation; the portable side publishes once (the
+    /// SETTING_TABLE pattern).
+    static SETTING_TREE: RefCell<HashSet<NativeId>> = RefCell::new(HashSet::new());
+
     /// The background CSS provider per widget — kept alive with
     /// the widget until the background is cleared or replaced.
     static BACKEND_CSS: RefCell<HashMap<NativeId, gtk4::CssProvider>> =
@@ -495,6 +501,12 @@ pub(crate) fn create_widget(
             view.append_column(&column);
 
             let _ = view.selection().connect_changed(move |_| {
+                if SETTING_TREE
+                    .try_with(|setting| setting.borrow().contains(&id))
+                    .unwrap_or(false)
+                {
+                    return;
+                }
                 if let Some(core) = lookup(id) {
                     core.raise_tree_current_item_changed();
                 }
@@ -670,6 +682,12 @@ fn schedule_layout(id: NativeId) {
 /// Wakes the UI thread to drain `queue_posted_text` for `id` —
 /// a global idle callback (not `_local`: it arrives from other
 /// threads), which looks the control up on the UI thread.
+/// One non-blocking pass of the GLib main context (see
+/// `Application::pump_events`).
+pub(crate) fn pump_events() {
+    while gtk4::glib::MainContext::default().iteration(false) {}
+}
+
 pub(crate) fn post_wake(id: NativeId) {
     let _ = glib::idle_add(move || {
         crate::widgets::drain_posted_text(id);
@@ -3126,18 +3144,29 @@ fn populate_tree_row(id: NativeId, view: &TreeView, path: &gtk4::TreePath) {
     if !fresh {
         return;
     }
-    // Drop whatever is there (the dummy) and insert the truth.
-    while let Some(child) = store.iter_children(Some(&iter)) {
-        if !store.remove(&child) {
-            break;
-        }
-    }
-    for index in 0..item.child_count() {
+    // The dummy marker is the first child; the real children go
+    // in BEFORE it is removed — a parent left childless collapses
+    // (GTK drops the expansion), and its children would never
+    // join the view's row tree: unselectable and invisible. With
+    // rows present the expansion never wavers, so no second
+    // row_expanded fires either.
+    let marker = store.iter_children(Some(&iter));
+    let count = item.child_count();
+    for index in 0..count {
         if let Some(child) = item.child_at(index) {
             insert_tree_item(&store, Some(&iter), &child);
         }
     }
-    let _ = view;
+    if let Some(marker) = marker {
+        // `remove` returns false when the removed row was the
+        // last child — the row is still gone.
+        store.remove(&marker);
+    }
+    if count == 0 {
+        // Nothing to expand after all (walk clears cChildren so
+        // the expander disappears).
+        view.collapse_row(path);
+    }
 }
 
 #[allow(deprecated)]
@@ -3169,7 +3198,13 @@ pub(crate) fn tree_set_model(
                     insert_tree_item(&store, None, &root);
                 }
             }
+            SETTING_TREE.with(|setting| setting.borrow_mut().insert(id));
             view.set_model(Some(&store));
+            // Browse: the mode walk's single-selection tree wants;
+            // the row-based selection calls behave in it (the
+            // working TableView path uses it too).
+            view.selection().set_mode(gtk4::SelectionMode::Browse);
+            SETTING_TREE.with(|setting| setting.borrow_mut().remove(&id));
         }
         None => {
             view.set_model(None::<&TreeStore>);
@@ -3194,10 +3229,19 @@ pub(crate) fn tree_select_item(
     let view = tree_view(id).ok_or_else(|| Error::Invalid("tree view is gone".into()))?;
     let path = tree_path_of(id, item)
         .ok_or_else(|| Error::Invalid("item is not in the model".into()))?;
-    view.selection().select_path(&path);
-    // Walk inserts the ancestors so the item is reachable; GTK's
-    // path works regardless — expand the chain so it is visible.
+    // Expand FIRST: on a lazily populated tree the path may
+    // resolve to the dummy child, and the first expansion
+    // replaces the dummy — selecting before that would land the
+    // selection on the row that is about to be removed.
+    SETTING_TREE.with(|setting| setting.borrow_mut().insert(id));
     view.expand_to_path(&path);
+    view.selection().select_path(&path);
+    SETTING_TREE.with(|setting| setting.borrow_mut().remove(&id));
+    // One publish per programmatic selection (walk's
+    // TVN_SELCHANGED behavior on Windows).
+    if let Some(core) = lookup(id) {
+        core.raise_tree_current_item_changed();
+    }
     Ok(())
 }
 

@@ -24,4 +24,22 @@ impl Application {
     pub fn exit(&self, exit_code: i32) {
         sys::post_quit(exit_code);
     }
+
+    /// Processes everything currently pending on the event
+    /// queue, without blocking: the Win32 message pump drained
+    /// once, one GLib main-context iteration, or one AppKit run
+    /// loop slice — whatever the platform's loop would do next.
+    ///
+    /// Useful between synchronous steps that a running loop
+    /// would otherwise handle: showing a window so it maps and
+    /// realizes (GTK builds a view's rows and selection on the
+    /// frame clock, not in `set_visible`), or letting signals
+    /// arrive before reading state back. A [`MainWindow::run`]
+    /// loop does all of this continuously; this is the
+    /// no-loop version for tests and short procedural flows.
+    ///
+    /// [`MainWindow::run`]: crate::MainWindow::run
+    pub fn pump_events(&self) {
+        sys::pump_events();
+    }
 }

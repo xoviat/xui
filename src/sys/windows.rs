@@ -700,12 +700,12 @@ fn dispatch_form(core: &Rc<Core>, msg: u32, wp: usize, lp: isize) -> Option<isiz
                     // caret item is the current one — publish
                     // through the portable half.
                     Kind::TreeView if hdr.code == TVN_SELCHANGEDW => {
-                        let tree = unsafe { &*(lp as *const NMTREEVIEWW) };
-                        let _ = tree; // the item is read from the caret below
-                        if let Some(item) = tree_item_for(target.id, TVGN_CARET) {
-                            let _ = item;
+                        let setting = SETTING_TREE
+                            .try_with(|setting| setting.borrow().contains(&target.id))
+                            .unwrap_or(false);
+                        if !setting {
+                            target.raise_tree_current_item_changed();
                         }
-                        target.raise_tree_current_item_changed();
                         return Some(0);
                     }
                     // Walk's lazy population: the children are
@@ -3669,6 +3669,30 @@ pub(crate) fn set_active_form(id: NativeId) {
 
 /// Ends the message loop with the given exit code, as walk's
 /// `Application.Exit` (`PostQuitMessage`).
+/// One drain of the message queue (walk has no counterpart —
+/// Win32 messages are processed synchronously; this is the
+/// no-loop pump the portable API promises).
+pub(crate) fn pump_events() {
+    unsafe {
+        use windows::Win32::UI::WindowsAndMessaging::{
+            DispatchMessageW, PeekMessageW, PM_REMOVE, WM_QUIT,
+        };
+        loop {
+            let mut msg = MSG::default();
+            if !PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
+                break;
+            }
+            if msg.message == WM_QUIT {
+                // Not ours to swallow: put it back for the loop.
+                PostQuitMessage(msg.wParam.0 as i32);
+                break;
+            }
+            let _ = TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+    }
+}
+
 pub(crate) fn post_quit(exit_code: i32) {
     unsafe { PostQuitMessage(exit_code) };
 }
@@ -4181,6 +4205,10 @@ thread_local! {
         RefCell::new(HashMap::new());
     static TREE_ITEMS: RefCell<HashMap<NativeId, TreeItemMap>> =
         RefCell::new(HashMap::new());
+    /// Selection changes we are making ourselves — TVN_SELCHANGED
+    /// would fire per native mutation; the portable side
+    /// publishes once (the SETTING_TABLE pattern).
+    static SETTING_TREE: RefCell<HashSet<NativeId>> = RefCell::new(HashSet::new());
 }
 
 fn tree_insert(
@@ -4355,6 +4383,7 @@ pub(crate) fn tree_set_model(
 ) -> Result<()> {
     use windows::Win32::UI::Controls::{TVM_DELETEITEM, TVI_ROOT};
     let hwnd = HWND(id as *mut c_void);
+    SETTING_TREE.with(|setting| setting.borrow_mut().insert(id));
     // Clear everything (walk's clearItems).
     unsafe {
         SendMessageW(hwnd, TVM_DELETEITEM, Some(WPARAM(TVI_ROOT.0 as usize)), None);
@@ -4374,6 +4403,7 @@ pub(crate) fn tree_set_model(
             TREE_MODELS.with(|map| map.borrow_mut().remove(&id));
         }
     }
+    SETTING_TREE.with(|setting| setting.borrow_mut().remove(&id));
     Ok(())
 }
 
@@ -4390,6 +4420,7 @@ pub(crate) fn tree_select_item(
         return Err(Error::Invalid("item is not in the model".into()));
     };
     let hwnd = HWND(id as *mut c_void);
+    SETTING_TREE.with(|setting| setting.borrow_mut().insert(id));
     unsafe {
         SendMessageW(
             hwnd,
@@ -4397,6 +4428,13 @@ pub(crate) fn tree_select_item(
             Some(WPARAM(TVGN_CARET as usize)),
             Some(LPARAM(handle.0)),
         );
+    }
+    SETTING_TREE.with(|setting| setting.borrow_mut().remove(&id));
+    // One publish per programmatic selection (walk's
+    // TVN_SELCHANGED behavior — suppressed above to keep the
+    // native churn out).
+    if let Some(core) = lookup(id) {
+        core.raise_tree_current_item_changed();
     }
     Ok(())
 }

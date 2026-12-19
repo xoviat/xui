@@ -12,9 +12,26 @@ mod support;
 
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
+use std::thread;
+use std::time::Duration;
 
 use support::UiTestLock;
-use xui::{Event, MainWindow, TreeItem, TreeModel, TreeView};
+use xui::{Application, Container, Event, MainWindow, TreeItem, TreeModel, TreeView, Widget};
+
+/// Shows, pumps and retries until `ready` — GTK builds a view's
+/// rows and selection when the window maps (the frame clock runs
+/// in the event loop this test does not have), so each attempt
+/// gets a pumped slice.
+fn when_ready(what: &str, mut ready: impl FnMut() -> bool) {
+    for _ in 0..200 {
+        if ready() {
+            return;
+        }
+        Application::get().pump_events();
+        thread::sleep(Duration::from_millis(5));
+    }
+    panic!("{what} never became ready");
+}
 
 /// A node: children on demand, and a counter that proves the
 /// lazy population — `child_count` must not be called before the
@@ -95,7 +112,15 @@ fn tree_view_selection_and_expansion() {
     let _lock = UiTestLock::acquire();
 
     let mw = MainWindow::new().expect("MainWindow::new");
+    // A layout gives the tree a real size: a 0x0 view never
+    // builds its row tree, and selection/expansion are row-tree
+    // operations (walk's example puts the tree in a VBox too).
+    mw.set_layout(xui::BoxLayout::vertical());
     let tree = TreeView::new(&mw).expect("TreeView::new");
+    // GTK builds rows and selection when the window maps (the
+    // frame clock runs in the event loop this test does not
+    // have) — show, then pump through `when_ready` below.
+    mw.set_visible(true);
 
     let root = Node::root("root", true);
     let root_dyn: Rc<dyn TreeItem> = root.clone();
@@ -121,19 +146,6 @@ fn tree_view_selection_and_expansion() {
     tree.set_model(Some(model.clone())).expect("set_model");
     assert!(tree.current_item().is_none(), "nothing selected yet");
 
-    // Selection: the caret item is readable, and the change event
-    // fires (walk publishes on programmatic selection too).
-    tree.set_current_item(&child_b).expect("select b");
-    let current = tree.current_item().expect("current item");
-    assert!(Rc::ptr_eq(&current, &child_b), "current is b");
-    assert_eq!(changes.get(), 1, "one selection event");
-
-    // The ancestor chain of a deep item is reachable: select the
-    // child of the other root.
-    tree.set_current_item(&child_a).expect("select a");
-    assert!(Rc::ptr_eq(&tree.current_item().expect("current"), &child_a));
-    assert_eq!(changes.get(), 2, "second selection event");
-
     // Expansion: the state flips, the event carries the item, and
     // — the lazy contract — the children were populated only now.
     assert!(!tree.expanded(&root_dyn), "starts collapsed");
@@ -143,7 +155,7 @@ fn tree_view_selection_and_expansion() {
         "no child_count before the first expansion (has_child answers)"
     );
     tree.set_expanded(&root_dyn, true).expect("expand");
-    assert!(tree.expanded(&root_dyn), "expanded");
+    when_ready("the expansion", || tree.expanded(&root_dyn));
     assert_eq!(expansions.get(), 1, "one expansion event");
     let expanded = tree.expanded_item().expect("expanded item");
     assert!(Rc::ptr_eq(&expanded, &root_dyn), "the expanded item is the root");
@@ -161,11 +173,32 @@ fn tree_view_selection_and_expansion() {
     // reports a change, it publishes with the item — walk's
     // WndProc reads the same notification.
     tree.set_expanded(&root_dyn, false).expect("collapse");
-    assert!(!tree.expanded(&root_dyn), "collapsed again");
+    when_ready("the collapse", || !tree.expanded(&root_dyn));
     assert!(
         expansions.get() >= 1,
         "the first expansion published at least once"
     );
+
+    // Selection: the caret item is readable, and the change event
+    // fires (walk publishes on programmatic selection too).
+    tree.set_current_item(&child_b).expect("select b");
+    when_ready("the selection of b", || {
+        tree.current_item()
+            .map(|current| Rc::ptr_eq(&current, &child_b))
+            .unwrap_or(false)
+    });
+    assert_eq!(changes.get(), 1, "one selection event");
+
+    // The ancestor chain of a deep item is reachable: select the
+    // child of the other root.
+    tree.set_current_item(&child_a).expect("select a");
+    when_ready("the selection of a", || {
+        tree.current_item()
+            .map(|current| Rc::ptr_eq(&current, &child_a))
+            .unwrap_or(false)
+    });
+    assert_eq!(changes.get(), 2, "second selection event");
+
 
     // Clearing the model empties the view.
     tree.set_model(None).expect("clear model");
