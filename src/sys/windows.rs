@@ -183,15 +183,34 @@ fn next_id() -> NativeId {
 /// a message to the control's parent, which carries our window
 /// procedure (or the control itself if the parent is not ours,
 /// which the drain tolerates).
-pub(crate) fn post_wake(id: NativeId) {
+/// The window with this id is gone: drop this backend's maps
+/// keyed by it (the portable registries go through
+/// `application::forget_window`).
+pub(crate) fn forget_native_window(id: NativeId) {
+    // try_with: Core::drop runs this, and a drop can arrive while
+    // thread locals are already tearing down (the MDI frame's
+    // registry dies with them) — the stage-39 crash class.
+    let _ = MENU_BARS.try_with(|bars| bars.borrow_mut().remove(&id));
+}
+
+pub(crate) fn post_wake(id: NativeId, generation: u32) {
     unsafe {
         use windows::Win32::UI::WindowsAndMessaging::{GetParent, PostMessageW};
         let hwnd = HWND(id as _);
         let target = GetParent(hwnd).unwrap_or(hwnd);
-        if PostMessageW(Some(target), WM_XUI_POSTED_TEXT, WPARAM(0), LPARAM(id)).is_err() {
+        // `wp` carries the generation: the receiver drops the
+        // wake if the id now belongs to another window.
+        if PostMessageW(
+            Some(target),
+            WM_XUI_POSTED_TEXT,
+            WPARAM(generation as usize),
+            LPARAM(id),
+        )
+        .is_err()
+        {
             // The control is gone: drop its queue so nothing
             // lingers for an id that will never drain.
-            let _ = crate::sys::take_posted_text(id);
+            let _ = crate::sys::take_posted_text(id, generation);
         }
     }
 }
@@ -481,10 +500,16 @@ fn dispatch(core: &Rc<Core>, msg: u32, wp: usize, lp: isize) -> Option<isize> {
     // the wake goes where our procedure runs); `lp` carries the
     // control that queued it.
     if msg == WM_XUI_POSTED_TEXT {
+        let generation = wp as u32;
         let id = lp as NativeId;
-        crate::widgets::drain_posted_text(id);
-        crate::progressindicator::drain(id);
-        crate::application::drain_synchronized();
+        // Generation check (REVIEW: a destroyed HWND's id can be
+        // reused): a poke for the dead window must not drain the
+        // new one.
+        if crate::sys::lookup(id).is_some_and(|core| core.generation == generation) {
+            crate::widgets::drain_posted_text(id, generation);
+            crate::progressindicator::drain(id);
+            crate::application::drain_synchronized(id);
+        }
         return Some(0);
     }
     if msg == WM_XUI_TRAY && core.kind == Kind::MainWindow {
@@ -697,6 +722,13 @@ fn dispatch(core: &Rc<Core>, msg: u32, wp: usize, lp: isize) -> Option<isize> {
 }
 
 fn dispatch_form(core: &Rc<Core>, msg: u32, wp: usize, lp: isize) -> Option<isize> {
+    if msg == WM_DESTROY {
+        // One native id leaves with this window: drop the
+        // registries keyed by it (REVIEW: removal paths). The
+        // generation tag already stops stale wakes; this frees
+        // the memory and this backend's menu-bar entry.
+        crate::application::forget_window(core.id);
+    }
     match msg {
         // An MDI child died: the portable frame drops it from
         // its list and republishes the active child if needed

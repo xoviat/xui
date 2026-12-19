@@ -15,7 +15,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 
 use crate::event::Event;
 use crate::sys::{self, NativeId};
@@ -23,12 +23,23 @@ use crate::sys::{self, NativeId};
 thread_local! {
     /// Every live action by id, so a native menu command can find
     /// its portable action (`crate::menu::action_triggered`).
-    static ACTIONS: RefCell<HashMap<NativeId, Action>> = RefCell::new(HashMap::new());
+    /// Weak: the registry must not keep actions alive — one
+    /// nobody holds (no menu, no handler) leaves on the next
+    /// insert (REVIEW: removal paths for id-keyed maps).
+    static ACTIONS: RefCell<HashMap<NativeId, Weak<ActionInner>>> = RefCell::new(HashMap::new());
 
     /// Window id → the menu bar installed on it, so an action
     /// change can rebuild the bar that shows it (v1: a rebuild,
     /// where walk updates the item in place).
     static WINDOW_MENUS: RefCell<HashMap<NativeId, MenuBar>> = RefCell::new(HashMap::new());
+}
+
+/// The window with this id is gone: drop the menu bar recorded
+/// for it (REVIEW: removal paths for id-keyed maps).
+pub(crate) fn forget_window(window: NativeId) {
+    let _ = WINDOW_MENUS.try_with(|menus| {
+        menus.borrow_mut().remove(&window);
+    });
 }
 
 /// The next action id. Menu commands arrive in `WM_COMMAND`'s
@@ -48,31 +59,55 @@ fn alloc_action_id() -> NativeId {
 
 /// A reusable command: the unit menus are built from, port of
 /// walk's `Action`. Cloning shares the action (walk's pointer
-/// semantics).
+/// semantics): every handle is one `Rc` to the shared state, so
+/// the registry can hold it weakly.
 #[derive(Clone)]
 pub struct Action {
+    inner: Rc<ActionInner>,
+}
+
+/// The state an [`Action`] shares — public only so `Action`'s
+/// `Deref` target can name it; the fields stay private.
+#[doc(hidden)]
+pub struct ActionInner {
     id: NativeId,
-    text: Rc<RefCell<String>>,
-    checkable: Rc<Cell<bool>>,
-    checked: Rc<Cell<bool>>,
-    core_enabled: Rc<Cell<bool>>,
-    core_visible: Rc<Cell<bool>>,
+    text: RefCell<String>,
+    checkable: Cell<bool>,
+    checked: Cell<bool>,
+    core_enabled: Cell<bool>,
+    core_visible: Cell<bool>,
     triggered: Event,
+}
+
+impl std::ops::Deref for Action {
+    type Target = ActionInner;
+
+    fn deref(&self) -> &ActionInner {
+        &self.inner
+    }
 }
 
 impl Action {
     /// Creates an action with empty text, enabled and visible.
     pub fn new() -> Action {
         let action = Action {
-            id: alloc_action_id(),
-            text: Rc::new(RefCell::new(String::new())),
-            checkable: Rc::new(Cell::new(false)),
-            checked: Rc::new(Cell::new(false)),
-            core_enabled: Rc::new(Cell::new(true)),
-            core_visible: Rc::new(Cell::new(true)),
-            triggered: Event::new(),
+            inner: Rc::new(ActionInner {
+                id: alloc_action_id(),
+                text: RefCell::new(String::new()),
+                checkable: Cell::new(false),
+                checked: Cell::new(false),
+                core_enabled: Cell::new(true),
+                core_visible: Cell::new(true),
+                triggered: Event::new(),
+            }),
         };
-        ACTIONS.with(|actions| actions.borrow_mut().insert(action.id, action.clone()));
+        ACTIONS.with(|actions| {
+            let mut actions = actions.borrow_mut();
+            // Prune actions nobody holds any more before adding
+            // the new one (REVIEW: removal paths).
+            actions.retain(|_, weak| weak.strong_count() > 0);
+            actions.insert(action.inner.id, Rc::downgrade(&action.inner));
+        });
         action
     }
 
@@ -345,12 +380,54 @@ fn rebuild_for_action(action_id: NativeId) {
 pub(crate) fn action_triggered(id: NativeId) -> bool {
     // try_with: the call arrives from native callbacks that can run
     // while thread locals are tearing down.
-    let found = ACTIONS.try_with(|actions| actions.borrow().get(&id).cloned());
+    let found = ACTIONS.try_with(|actions| {
+        actions
+            .borrow()
+            .get(&id)
+            .and_then(Weak::upgrade)
+            .map(|inner| Action { inner })
+    });
     match found {
         Ok(Some(action)) => {
             action.raise_triggered();
             true
         }
         _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dead_actions_leave_the_registry() {
+        let id = {
+            let action = Action::new();
+            action.id()
+        };
+        // The next insert prunes entries nobody holds.
+        let _keeper = Action::new();
+        let alive = ACTIONS.with(|actions| {
+            actions
+                .borrow()
+                .get(&id)
+                .is_some_and(|weak| weak.strong_count() > 0)
+        });
+        assert!(!alive, "an unreferenced action leaves the registry");
+
+        // A menu that still holds its action keeps it alive.
+        let held = Action::new();
+        let held_id = held.id();
+        let menu = Menu::new().action(held); // moved into the menu
+        let _another = Action::new(); // triggers the prune
+        let menu_holds = ACTIONS.with(|actions| {
+            actions
+                .borrow()
+                .get(&held_id)
+                .is_some_and(|weak| weak.strong_count() > 0)
+        });
+        assert!(menu_holds, "a menu's clone keeps its action alive");
+        assert!(!menu.nodes().is_empty(), "the menu still builds");
     }
 }

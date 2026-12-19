@@ -94,6 +94,12 @@ pub(crate) struct Geometry {
 pub struct Core {
     /// Opaque native reference (HWND, GtkWidget pointer, ...).
     pub(crate) id: sys::NativeId,
+    /// The generation this core was created in: a monotonic stamp
+    /// the cross-thread handles ([`crate::WakeHandle`],
+    /// `LogOutput`, `ProgressHandle`) carry, so a native id the
+    /// OS reuses after destruction can never receive another
+    /// window's wake (REVIEW: generation-tag id-keyed delivery).
+    pub(crate) generation: u32,
     pub(crate) kind: Kind,
     /// Parent link. Weak, so that the tree is owned top-down and the
     /// registry (which holds weak references) cannot form cycles.
@@ -258,10 +264,20 @@ pub struct Core {
     pub(crate) current_drop_files: RefCell<Vec<std::path::PathBuf>>,
 }
 
+/// The next widget generation — one per `Core`, so a destroyed
+/// native id the OS hands out again gets a different stamp.
+static NEXT_GENERATION: std::sync::atomic::AtomicU32 =
+    std::sync::atomic::AtomicU32::new(1);
+
+fn next_generation() -> u32 {
+    NEXT_GENERATION.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
+
 impl Core {
     pub(crate) fn new(id: sys::NativeId, kind: Kind, visible: bool) -> Rc<Core> {
         Rc::new(Core {
             id,
+            generation: next_generation(),
             kind,
             parent: RefCell::new(Weak::new()),
             children: RefCell::new(Vec::new()),
@@ -462,6 +478,7 @@ impl Core {
     pub(crate) fn fake() -> Core {
         Core {
             id: 0,
+            generation: next_generation(),
             kind: Kind::Label,
             parent: RefCell::new(Weak::new()),
             children: RefCell::new(Vec::new()),
@@ -530,6 +547,11 @@ impl Drop for Core {
         // it is destroyed, and they must fall through to the default
         // handling now that the widget state is gone.
         sys::unregister(self.id);
+        // The native id leaves with this core: drop every
+        // portable registry keyed by it (REVIEW: removal paths
+        // for id-keyed maps — the generation tag already stops
+        // stale wakes, this frees the memory).
+        crate::application::forget_window(self.id);
         sys::destroy(self.id);
     }
 }
@@ -975,5 +997,21 @@ pub trait Container: Widget {
     /// Returns the child widgets, in creation order.
     fn children(&self) -> Vec<Rc<Core>> {
         self.core().children.borrow().clone()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_core_gets_a_fresh_generation() {
+        let a = Core::fake();
+        let b = Core::fake();
+        assert_ne!(
+            a.generation, b.generation,
+            "a reused native id always meets a new generation"
+        );
+        assert!(a.generation > 0, "the stamp is real");
     }
 }

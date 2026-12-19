@@ -104,8 +104,8 @@ impl TextEdit {
 /// queued for `id`, on the UI thread — the two backends' wakeup
 /// calls this (walk's `TEM_APPENDTEXT` handling in
 /// `LogView.WndProc`).
-pub(crate) fn drain_posted_text(id: sys::NativeId) {
-    let posted = sys::take_posted_text(id);
+pub(crate) fn drain_posted_text(id: sys::NativeId, generation: u32) {
+    let posted = sys::take_posted_text(id, generation);
     if posted.is_empty() {
         return;
     }

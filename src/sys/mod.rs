@@ -141,21 +141,28 @@ pub(crate) fn lookup(id: NativeId) -> Option<Rc<Core>> {
 /// thread — walk's `LogView` design (a channel plus a window
 /// message), keyed by native id here so the wake needs no closure
 /// and widget handles stay `Rc`-only.
-static POSTED_TEXT: std::sync::OnceLock<std::sync::Mutex<HashMap<NativeId, Vec<String>>>> =
+/// The posted-text queue: generation-tagged lines per control.
+type PostedTextQueue = HashMap<NativeId, Vec<(u32, String)>>;
+
+static POSTED_TEXT: std::sync::OnceLock<std::sync::Mutex<PostedTextQueue>> =
     std::sync::OnceLock::new();
 
 /// Queues `text` for `id` from any thread and must be followed by
-/// [`post_wake`].
-pub(crate) fn queue_posted_text(id: NativeId, text: &str) {
+/// [`post_wake`]. `generation` is the target's generation: text
+/// queued for a dead window can never land in a new window that
+/// reuses the id.
+pub(crate) fn queue_posted_text(id: NativeId, generation: u32, text: &str) {
     let queue = POSTED_TEXT.get_or_init(|| std::sync::Mutex::new(HashMap::new()));
     if let Ok(mut queue) = queue.lock() {
-        queue.entry(id).or_default().push(text.to_string());
+        queue.entry(id).or_default().push((generation, text.to_string()));
     }
 }
 
-/// Takes everything queued for `id`; called by the backends'
-/// wakeup on the UI thread.
-pub(crate) fn take_posted_text(id: NativeId) -> Vec<String> {
+/// Takes the text queued for `id` in `generation`; anything
+/// queued for another generation (a dead window's) is dropped —
+/// it can never be delivered. Called by the backends' wakeup on
+/// the UI thread after its generation check.
+pub(crate) fn take_posted_text(id: NativeId, generation: u32) -> Vec<String> {
     let Some(queue) = POSTED_TEXT.get() else {
         return Vec::new();
     };
@@ -163,10 +170,26 @@ pub(crate) fn take_posted_text(id: NativeId) -> Vec<String> {
         .lock()
         .ok()
         .and_then(|mut queue| queue.remove(&id))
+        .map(|entries| {
+            entries
+                .into_iter()
+                .filter_map(|(entry_generation, text)| {
+                    (entry_generation == generation).then_some(text)
+                })
+                .collect()
+        })
         .unwrap_or_default()
 }
 
-// The backends provide `post_wake(id)` — the platform wakeup that
+/// The window with this id is gone: drop everything queued for
+/// it (REVIEW: removal paths for id-keyed maps).
+pub(crate) fn forget_posted_text(id: NativeId) {
+    if let Some(queue) = POSTED_TEXT.get() {
+        let _ = queue.lock().map(|mut queue| queue.remove(&id));
+    }
+}
+
+// The backends provide `post_wake(id, generation)` — the platform wakeup that
 // drains the queue on the UI thread, the message walk's
 // `TEM_APPENDTEXT` replaces in its `LogView` (re-exported through
 // the `cfg`-gated `use`s above, like every seam function).
@@ -237,6 +260,28 @@ mod tests {
         assert_eq!(mnemonic_for_gtk("plain"), "plain");
         // A trailing '&' marks nothing.
         assert_eq!(mnemonic_for_gtk("odd&"), "odd");
+    }
+
+    #[test]
+    fn posted_text_is_generation_scoped() {
+        use super::{forget_posted_text, queue_posted_text, take_posted_text};
+        queue_posted_text(4242, 1, "for the old window");
+        assert_eq!(
+            take_posted_text(4242, 1),
+            vec!["for the old window".to_string()]
+        );
+
+        // Text queued for a dead window's generation is dropped
+        // when the reused id drains under its own generation.
+        queue_posted_text(4243, 1, "stale");
+        queue_posted_text(4243, 2, "fresh");
+        assert_eq!(take_posted_text(4243, 2), vec!["fresh".to_string()]);
+        assert!(take_posted_text(4243, 1).is_empty(), "stale text is gone");
+
+        // The window died before its wake: forget clears it.
+        queue_posted_text(4244, 3, "queued");
+        forget_posted_text(4244);
+        assert!(take_posted_text(4244, 3).is_empty());
     }
 
     #[test]

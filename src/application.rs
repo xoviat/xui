@@ -13,23 +13,38 @@ static SYNCHRONIZED: Mutex<Vec<Box<dyn FnOnce() + Send>>> = Mutex::new(Vec::new(
 
 /// Queues `f` for the UI thread and wakes `window` — walk's
 /// `Form.Synchronize`. Safe from any thread; the closure runs
-/// when the window's wakeup arrives.
-pub(crate) fn synchronize(window: crate::sys::NativeId, f: Box<dyn FnOnce() + Send>) {
+/// when the window's wakeup arrives. `generation` is the window's
+/// [`Core::generation`](crate::Core) at call time: the wake is
+/// dropped if the id now belongs to another window.
+///
+/// [`Core::generation`]: crate::Core
+pub(crate) fn synchronize(
+    window: crate::sys::NativeId,
+    generation: u32,
+    f: Box<dyn FnOnce() + Send>,
+) {
     if let Ok(mut queue) = SYNCHRONIZED.lock() {
         queue.push(f);
     }
-    sys::post_wake(window);
+    sys::post_wake(window, generation);
 }
 
-/// One window's wake handlers (UI thread only).
-type WakeHandlers = Vec<Box<dyn Fn()>>;
+/// One window's wake handlers and the generation they were
+/// registered under (UI thread only).
+struct WakeEntry {
+    generation: u32,
+    handlers: Vec<Box<dyn Fn()>>,
+}
 
 thread_local! {
-    /// Per-window handlers that run on every wakeup (UI thread)
-    /// — the capture rule is the widget one: they are created
-    /// and stored on the UI thread, so `Rc` handles inside are
-    /// fine; the background thread only has the [`WakeHandle`].
-    static WAKE_HANDLERS: RefCell<HashMap<crate::sys::NativeId, WakeHandlers>> =
+    /// Per-window handlers that run when that window is woken
+    /// (UI thread) — the capture rule is the widget one: they are
+    /// created and stored on the UI thread, so `Rc` handles
+    /// inside are fine; the background thread only has the
+    /// [`WakeHandle`]. The generation guards id reuse: handlers
+    /// registered for a dead window are replaced, never run for
+    /// a new window that inherited the id.
+    static WAKE_HANDLERS: RefCell<HashMap<crate::sys::NativeId, WakeEntry>> =
         RefCell::new(HashMap::new());
 }
 
@@ -37,20 +52,36 @@ thread_local! {
 /// wakeup — how the portable side answers a [`WakeHandle::wake`]
 /// from a background thread (the LogView's posted-text pattern,
 /// generalized).
-pub(crate) fn add_wake_handler(window: crate::sys::NativeId, handler: Box<dyn Fn()>) {
+pub(crate) fn add_wake_handler(
+    window: crate::sys::NativeId,
+    generation: u32,
+    handler: Box<dyn Fn()>,
+) {
     WAKE_HANDLERS.with(|handlers| {
+        let mut handlers = handlers.borrow_mut();
+        let stale = handlers
+            .get(&window)
+            .is_some_and(|entry| entry.generation != generation);
+        if stale {
+            handlers.remove(&window);
+        }
         handlers
-            .borrow_mut()
             .entry(window)
-            .or_default()
+            .or_insert_with(|| WakeEntry {
+                generation,
+                handlers: Vec::new(),
+            })
+            .handlers
             .push(handler);
     });
 }
 
 /// Runs everything queued for the UI thread — called by each
-/// backend's wakeup (alongside the posted-text and progress
-/// drains).
-pub(crate) fn drain_synchronized() {
+/// backend's wakeup after it validated the poke's generation
+/// (alongside the posted-text and progress drains). Only
+/// `window`'s `on_wake` handlers run: a poke runs the handlers
+/// of the window it was made for, not every window's.
+pub(crate) fn drain_synchronized(window: crate::sys::NativeId) {
     let queued: Vec<Box<dyn FnOnce() + Send>> = match SYNCHRONIZED.lock() {
         Ok(mut queue) => std::mem::take(&mut *queue),
         Err(_) => return,
@@ -58,11 +89,28 @@ pub(crate) fn drain_synchronized() {
     for f in queued {
         f();
     }
-    WAKE_HANDLERS.with(|handlers| {
-        for handler in handlers.borrow().values().flatten() {
-            handler();
+    // try_with: message handlers can run while thread locals are
+    // tearing down (the stage-39 crash class).
+    let _ = WAKE_HANDLERS.try_with(|handlers| {
+        if let Some(entry) = handlers.borrow().get(&window) {
+            for handler in &entry.handlers {
+                handler();
+            }
         }
     });
+}
+
+/// The window with this native id is gone: drop the portable
+/// registries keyed by it. Called from `Core::drop` — the
+/// generation tag already stops stale wakes from delivering;
+/// this frees the memory (REVIEW: audit removal paths).
+pub(crate) fn forget_window(window: crate::sys::NativeId) {
+    let _ = WAKE_HANDLERS.try_with(|handlers| {
+        handlers.borrow_mut().remove(&window);
+    });
+    crate::menu::forget_window(window);
+    crate::sys::forget_posted_text(window);
+    crate::sys::forget_native_window(window);
 }
 
 /// A `Send`/`Copy` poke for a window — a background thread keeps
@@ -73,14 +121,16 @@ pub(crate) fn drain_synchronized() {
 #[derive(Clone, Copy, Debug)]
 pub struct WakeHandle {
     pub(crate) window: crate::sys::NativeId,
+    pub(crate) generation: u32,
 }
 
 impl WakeHandle {
     /// Wakes the window: its `on_wake` handlers run next on its
     /// thread (walk's `Synchronize` poke). Safe from any thread;
-    /// a destroyed window just drops the message.
+    /// a destroyed window — or one whose native id the OS has
+    /// since reused — just drops the message.
     pub fn wake(&self) {
-        sys::post_wake(self.window);
+        sys::post_wake(self.window, self.generation);
     }
 }
 
@@ -121,5 +171,44 @@ impl Application {
     /// [`MainWindow::run`]: crate::MainWindow::run
     pub fn pump_events(&self) {
         sys::pump_events();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    #[test]
+    fn wake_handlers_are_scoped_and_generation_tagged() {
+        let ran: Rc<Cell<u32>> = Rc::new(Cell::new(0));
+        // Window 7, generation 1: its own poke runs the handler.
+        add_wake_handler(7, 1, {
+            let ran = ran.clone();
+            Box::new(move || ran.set(ran.get() + 1))
+        });
+        drain_synchronized(7);
+        assert_eq!(ran.get(), 1, "the window's own wake runs it");
+
+        // Another window's wake must not run it.
+        drain_synchronized(8);
+        assert_eq!(ran.get(), 1, "another window's wake must not run it");
+
+        // The native id is reused: a new generation replaces the
+        // dead window's handlers instead of inheriting them.
+        let fresh: Rc<Cell<u32>> = Rc::new(Cell::new(0));
+        add_wake_handler(7, 2, {
+            let fresh = fresh.clone();
+            Box::new(move || fresh.set(fresh.get() + 1))
+        });
+        drain_synchronized(7);
+        assert_eq!(fresh.get(), 1, "the new window's handler runs");
+        assert_eq!(ran.get(), 1, "the dead window's handler is gone");
+
+        // Forgetting the window drops the entry entirely.
+        forget_window(7);
+        drain_synchronized(7);
+        assert_eq!(fresh.get(), 1, "a forgotten window runs nothing");
     }
 }

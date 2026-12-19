@@ -10,6 +10,13 @@
 //! properties, deferred initialization, and the expression/binding
 //! system — those need a typed property model xui does not have yet.
 //!
+//! The `Child` enum covers xui's basic widget set: the declared
+//! layer is a typed convenience for ordinary forms, not a claim
+//! of full widget parity. Anything else — a future `WebView`, an
+//! application's own control — builds through [`CustomChild`]
+//! (`Child::Custom`) or straight through the widget API after
+//! `build`.
+//!
 //! Events attach **after** `build`, which handles forward and
 //! cross-widget references naturally:
 //!
@@ -584,10 +591,25 @@ impl CustomWidgetDecl {
 
 options_accessors!(CustomWidgetDecl);
 
-/// A child of a container declaration: the closed set of
-/// declarations that can nest. Each has a `From` implementation, so
-/// `.into()` turns a declaration into a child (walk reflects over an
-/// open property set instead; a closed enum keeps this typed).
+/// An application-defined child — the object-safe escape hatch
+/// that keeps [`Child`] open-ended (REVIEW: extension point).
+/// Build anything a [`Container`] accepts: future xui widgets and
+/// application-specific controls join the declared layer without
+/// a new variant. The common [`WidgetOptions`] do not apply (the
+/// builder applies what it needs itself), and custom children
+/// carry no `name`, so they are not registered for lookup.
+pub trait CustomChild {
+    /// Builds this child under `parent`.
+    fn build_child(self: Box<Self>, parent: &dyn Container) -> Result<()>;
+}
+
+/// A child of a container declaration: the set of declarations
+/// that can nest, covering xui's basic widget set — a typed
+/// convenience for ordinary forms, not a claim of full widget
+/// parity (walk reflects over an open property set instead).
+/// Each built-in has a `From` implementation, so `.into()` turns
+/// a declaration into a child; everything else builds through
+/// [`Child::Custom`].
 pub enum Child {
     Composite(Composite),
     GroupBox(GroupBox),
@@ -600,6 +622,8 @@ pub enum Child {
     ProgressBar(ProgressBar),
     Slider(Slider),
     CustomWidget(CustomWidgetDecl),
+    /// An application-defined child (see [`CustomChild`]).
+    Custom(Box<dyn CustomChild>),
 }
 
 macro_rules! child_from {
@@ -724,6 +748,9 @@ impl Child {
                 let runtime = CustomWidget_runtime::new(parent, decl.paint)?;
                 apply_options(&runtime, &decl.options, parent);
                 ctx.insert(&decl.name, runtime.core().clone())?;
+            }
+            Child::Custom(child) => {
+                child.build_child(parent)?;
             }
         }
         Ok(())

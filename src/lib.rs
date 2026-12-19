@@ -109,7 +109,7 @@ pub use dialog::{
     IDNO, IDOK, IDRETRY, IDTRY, IDYES,
 };
 pub use drives::drive_names;
-pub use menu::{Action, Menu, MenuBar, MenuNode};
+pub use menu::{Action, ActionInner, Menu, MenuBar, MenuNode};
 pub use splitter::Splitter;
 pub use tableview::{TableModel, TableView, TableViewColumn};
 pub use treeview::{downcast, TreeItem, TreeModel, TreeView, TreeViewWeak};

@@ -234,6 +234,7 @@ pub(crate) fn create_widget(
             // `destroy` from `Core::drop` is a no-op.
             let _ = window.connect_close_request(move |_| {
                 WIDGETS.with(|widgets| widgets.borrow_mut().remove(&id));
+                crate::application::forget_window(id);
                 if let Some(main_loop) = MAIN_LOOP.with(|main| main.borrow().clone()) {
                     main_loop.quit();
                 }
@@ -262,6 +263,7 @@ pub(crate) fn create_widget(
 
             let _ = window.connect_close_request(move |_| {
                 WIDGETS.with(|widgets| widgets.borrow_mut().remove(&id));
+                crate::application::forget_window(id);
                 MODAL_LOOPS.with(|loops| {
                     if let Some(main_loop) = loops.borrow_mut().remove(&id) {
                         main_loop.quit();
@@ -743,11 +745,21 @@ pub(crate) fn pump_events() {
     while gtk4::glib::MainContext::default().iteration(false) {}
 }
 
-pub(crate) fn post_wake(id: NativeId) {
+/// The window with this id is gone: this backend keeps no extra
+/// id-keyed maps beyond the portable ones (REVIEW: removal
+/// paths), so there is nothing to drop here.
+pub(crate) fn forget_native_window(_id: NativeId) {}
+
+pub(crate) fn post_wake(id: NativeId, generation: u32) {
     let _ = glib::idle_add(move || {
-        crate::widgets::drain_posted_text(id);
-        crate::progressindicator::drain(id);
-        crate::application::drain_synchronized();
+        // Generation check (REVIEW: a destroyed widget's id can
+        // be reused): a poke for the dead widget must not drain
+        // the new one.
+        if lookup(id).is_some_and(|core| core.generation == generation) {
+            crate::widgets::drain_posted_text(id, generation);
+            crate::progressindicator::drain(id);
+            crate::application::drain_synchronized(id);
+        }
         glib::ControlFlow::Break
     });
 }
