@@ -695,6 +695,16 @@ pub(crate) fn destroy(id: NativeId) {
         insets.borrow_mut().remove(&id);
     });
 
+    // A dialog's nested loop ends here: `gtk_window_destroy` does
+    // not emit close-request (that signal is for user closes), so
+    // without this the modal wait would never wake. The
+    // close-request handler above covers the user-close path.
+    let _ = MODAL_LOOPS.try_with(|loops| {
+        if let Some(main_loop) = loops.borrow_mut().remove(&id) {
+            main_loop.quit();
+        }
+    });
+
     let Some(native) = WIDGETS
         .try_with(|widgets| widgets.borrow_mut().remove(&id))
         .unwrap_or(None)
