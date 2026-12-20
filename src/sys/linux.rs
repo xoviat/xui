@@ -127,6 +127,15 @@ thread_local! {
     /// marquee style, so the timer entry is the state.
     static PULSE_TIMERS: RefCell<HashMap<NativeId, glib::SourceId>> =
         RefCell::new(HashMap::new());
+
+    /// Combos whose last rebuild cleared the selection (walk's
+    /// ResetItems). Modern GTK's DropDown cannot be unselected:
+    /// its internal GtkSingleSelection runs with `autoselect`,
+    /// and `set_selected(INVALID)` is then a documented no-op
+    /// ("the old item will stay selected"), so the native read
+    /// would report the first item. The portable side remembers
+    /// the cleared state until the next real selection (gh-3).
+    static COMBO_CLEARED: RefCell<HashSet<NativeId>> = RefCell::new(HashSet::new());
 }
 
 thread_local! {
@@ -405,6 +414,31 @@ pub(crate) fn create_widget(
             });
             LIST_BOXES.with(|lists| lists.borrow_mut().insert(id, list));
             (scrolled.upcast(), None, None)
+        }
+        Kind::ComboBox => {
+            // GTK 4.10 deprecated ComboBoxText; DropDown is its
+            // replacement (a ListModel of strings).
+            let combo = gtk4::DropDown::from_strings(&[]);
+            // User changes publish; programmatic ones (set_items,
+            // set_current_index) swallow the notify and publish
+            // themselves — the exactly-once pattern.
+            let _ = combo.connect_notify_local(Some("selected"), move |combo, _| {
+                if SETTING_SELECTION
+                    .try_with(|setting| setting.borrow().contains(&id))
+                    .unwrap_or(false)
+                {
+                    return;
+                }
+                // A real selection — the cleared state is over.
+                COMBO_CLEARED.with(|cleared| cleared.borrow_mut().remove(&id));
+                // GTK_INVALID_LIST_POSITION (u32::MAX) means
+                // nothing is selected; the user's pick always
+                // has a position.
+                if combo.selected() != u32::MAX && let Some(core) = lookup(id) {
+                    core.raise_current_index_changed();
+                }
+            });
+            (combo.upcast(), None, None)
         }
         Kind::ProgressBar => (gtk4::ProgressBar::new().upcast(), None, None),
         Kind::Slider => {
@@ -2474,6 +2508,82 @@ pub(crate) fn list_set_current_index(id: NativeId, index: i32) {
     };
     list.select_row(row.as_ref());
     SETTING_SELECTION.with(|setting| setting.borrow_mut().remove(&id));
+}
+
+/// The combo's items and selection — GTK's `DropDown` (4.10's
+/// replacement for the deprecated `ComboBoxText`).
+fn combo_of(id: NativeId) -> Option<gtk4::DropDown> {
+    widget(id).ok()?.downcast::<gtk4::DropDown>().ok()
+}
+
+pub(crate) fn combo_set_items(id: NativeId, items: &[String]) {
+    let Some(combo) = combo_of(id) else {
+        return;
+    };
+    // The rebuild may move `selected`; swallow the notify — the
+    // portable side publishes the cleared selection itself.
+    SETTING_SELECTION.with(|setting| setting.borrow_mut().insert(id));
+    let strings: Vec<&str> = items.iter().map(String::as_str).collect();
+    combo.set_model(Some(&gtk4::StringList::new(&strings)));
+    // Walk's rebuild clears the selection (CB_RESETCONTENT does
+    // on Windows). `set_selected(INVALID)` does it on older
+    // GTK, but is a no-op with autoselect on newer versions —
+    // either way the portable side records the clear.
+    combo.set_selected(u32::MAX);
+    SETTING_SELECTION.with(|setting| setting.borrow_mut().remove(&id));
+    COMBO_CLEARED.with(|cleared| cleared.borrow_mut().insert(id));
+}
+
+pub(crate) fn combo_items(id: NativeId) -> Vec<String> {
+    (0..combo_item_count(id))
+        .map(|index| combo_item_text(id, index))
+        .collect()
+}
+
+pub(crate) fn combo_item_count(id: NativeId) -> usize {
+    combo_of(id)
+        .and_then(|combo| combo.model())
+        .map(|model| model.n_items() as usize)
+        .unwrap_or(0)
+}
+
+pub(crate) fn combo_item_text(id: NativeId, index: usize) -> String {
+    combo_of(id)
+        .and_then(|combo| combo.model())
+        .and_then(|model| model.item(index as u32))
+        .and_then(|object| object.downcast::<gtk4::StringObject>().ok())
+        .map(|item| item.string().to_string())
+        .unwrap_or_default()
+}
+
+pub(crate) fn combo_current_index(id: NativeId) -> i32 {
+    if COMBO_CLEARED.with(|cleared| cleared.borrow().contains(&id)) {
+        return -1;
+    }
+    // `GTK_INVALID_LIST_POSITION` is u32::MAX, which as i32 is
+    // -1 — walk's "nothing selected".
+    combo_of(id)
+        .map(|combo| combo.selected() as i32)
+        .unwrap_or(-1)
+}
+
+pub(crate) fn combo_set_current_index(id: NativeId, index: i32) {
+    let Some(combo) = combo_of(id) else {
+        return;
+    };
+    // The notify is swallowed; the portable side publishes
+    // (walk's CB_SETCURSEL behaves the same way).
+    SETTING_SELECTION.with(|setting| setting.borrow_mut().insert(id));
+    combo.set_selected(if index < 0 { u32::MAX } else { index as u32 });
+    SETTING_SELECTION.with(|setting| setting.borrow_mut().remove(&id));
+    COMBO_CLEARED.with(|cleared| {
+        let mut cleared = cleared.borrow_mut();
+        if index < 0 {
+            cleared.insert(id);
+        } else {
+            cleared.remove(&id);
+        }
+    });
 }
 
 pub(crate) fn radio_group(id: NativeId, previous: Option<NativeId>) {

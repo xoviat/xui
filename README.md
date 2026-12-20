@@ -29,7 +29,8 @@ Three backends work end to end on CI (Windows, Linux, macOS):
   multi-selection through a `TableModel`), `CheckBox`,
   `RadioButton` (with walk's group
   semantics), `ProgressBar`, `Slider` (horizontal and vertical),
-  `ListBox` (string items, selection and activation), `ImageView`
+  `ListBox` (string items, selection and activation), `ComboBox`
+  (string items, non-editable selection), `ImageView`
   (six modes, decoded images, background color), `StatusBar` (items,
   tooltips, clicks), `TabWidget`/`TabPage` (pages, switching),
   `ToolBar` (buttons sharing the menu's actions, horizontal and
@@ -247,6 +248,7 @@ alignment) and stretch factors.
 | `TreeView` | current_item, expanded, model | current_item_changed, item_activated, expanded_changed | downgrade, ensure_visible | ✓ | ✓ | gated |
 | `register_window_class` | — | — | register_window_class | ✓ | ✓ | ✓ |
 | `CheckBox` | checked, text | checked_changed, clicked | — | ✓ | ✓ | gated |
+| `ComboBox` | current_index, items | current_index_changed | item_text | ✓ | ✓ | gated |
 | `Composite` | — | — | child, children, layout | ✓ | ✓ | ✓ |
 | `CustomWidget` | invalidates_on_resize, paint_mode | — | invalidate | ✓ | ✓ | gated |
 | `Dialog` | cancel_button, center_in_owner, client_size, default_button, title | — | accept, cancel, close, new_without_owner, result, run, show | ✓ | ✓ | ✓ |

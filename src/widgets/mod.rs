@@ -19,6 +19,7 @@ pub(crate) mod notifyicon;
 mod numberedit;
 mod progressbar;
 mod radiobutton;
+mod combobox;
 mod listbox;
 mod linklabel;
 mod logview;
@@ -49,6 +50,7 @@ pub use progressbar::ProgressBar;
 pub use radiobutton::RadioButton;
 #[cfg(target_os = "windows")]
 pub(crate) use listbox::ListMeasure;
+pub use combobox::ComboBox;
 pub use listbox::{ItemStyler, ListItemStyle, ListBox, TextMeasurer};
 pub use slider::Slider;
 pub use spacer::{HSpacer, VSpacer};

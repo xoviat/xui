@@ -466,6 +466,10 @@ fn route_command(core: &Rc<Core>, code: u16) {
         }
         Kind::ListBox if code == LBN_SELCHANGE as u16 => core.raise_current_index_changed(),
         Kind::ListBox if code == LBN_DBLCLK as u16 => core.raise_item_activated(),
+        // walk's ComboBox: CBN_SELCHANGE is the selection
+        // change (the list-only variant has no other codes
+        // worth publishing).
+        Kind::ComboBox if code == CBN_SELCHANGE as u16 => core.raise_current_index_changed(),
         Kind::LineEdit if code == EN_CHANGE as u16 => core.raise_text_changed(),
         Kind::NumberEdit if code == EN_CHANGE as u16 => {
             // The number edit's field changed: commit the parsed
@@ -1238,6 +1242,15 @@ pub(crate) fn create_widget(
                 WINDOW_STYLE(
                     WS_CHILD.0 | WS_VISIBLE.0 | WS_TABSTOP.0 | WS_BORDER.0 | WS_VSCROLL.0
                         | WS_HSCROLL.0 | LBS_NOTIFY as u32 | LBS_NOINTEGRALHEIGHT as u32,
+                ),
+                Default::default(),
+            ),
+            // walk's NewDropDownBox: the list-only combo.
+            Kind::ComboBox => (
+                w!("COMBOBOX"),
+                WINDOW_STYLE(
+                    WS_CHILD.0 | WS_VISIBLE.0 | WS_TABSTOP.0 | WS_VSCROLL.0
+                        | CBS_DROPDOWNLIST as u32,
                 ),
                 Default::default(),
             ),
@@ -3440,6 +3453,44 @@ pub(crate) fn list_set_current_index(id: NativeId, index: i32) {
     // walk's SetCurrentIndex: LB_SETCURSEL does not notify, so the
     // portable side publishes the change itself.
     let _ = send_msg(id, LB_SETCURSEL, index as usize, 0);
+}
+
+/// The combo's items and selection — walk's `NewDropDownBox`
+/// through the CB_* messages (the same shape as the list box's
+/// LB_* seams).
+pub(crate) fn combo_set_items(id: NativeId, items: &[String]) {
+    let _ = send_msg(id, CB_RESETCONTENT, 0, 0);
+    for item in items {
+        let wide: Vec<u16> = item.encode_utf16().chain(iter::once(0)).collect();
+        let _ = send_msg(id, CB_ADDSTRING, 0, wide.as_ptr() as isize);
+    }
+}
+
+pub(crate) fn combo_items(id: NativeId) -> Vec<String> {
+    (0..combo_item_count(id))
+        .map(|index| combo_item_text(id, index))
+        .collect()
+}
+
+pub(crate) fn combo_item_count(id: NativeId) -> usize {
+    send_msg(id, CB_GETCOUNT, 0, 0).max(0) as usize
+}
+
+pub(crate) fn combo_item_text(id: NativeId, index: usize) -> String {
+    let len = send_msg(id, CB_GETLBTEXTLEN, index, 0);
+    let mut buffer = vec![0u16; len.max(0) as usize + 1];
+    let copied = send_msg(id, CB_GETLBTEXT, index, buffer.as_mut_ptr() as isize);
+    String::from_utf16_lossy(&buffer[..copied.max(0) as usize])
+}
+
+pub(crate) fn combo_current_index(id: NativeId) -> i32 {
+    send_msg(id, CB_GETCURSEL, 0, 0) as i32
+}
+
+pub(crate) fn combo_set_current_index(id: NativeId, index: i32) {
+    // walk's SetCurrentIndex: CB_SETCURSEL does not notify, so
+    // the portable side publishes the change itself.
+    let _ = send_msg(id, CB_SETCURSEL, index as usize, 0);
 }
 
 pub(crate) fn radio_group(id: NativeId, previous: Option<NativeId>) {
