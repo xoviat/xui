@@ -313,23 +313,32 @@ pub(crate) fn request_layout(core: &Rc<Core>) {
             Kind::MainWindow | Kind::Dialog | Kind::Splitter | Kind::MdiChild
         ) {
             if current.visible.get() {
+                current.layout_pending.set(false);
                 start_layout(&current);
+            } else {
+                // gh-13: walk skips `startLayout` while hidden,
+                // but the request itself survives — record it so
+                // the show-time pass cannot miss it.
+                current.layout_pending.set(true);
             }
             return;
         }
-        if current.kind.is_container() && current.layout.borrow().is_none() {
+        // Only a container that lays its children out at all can
+        // re-measure them: a Form's container carries a *grid*
+        // (gh-12), and stopping there left every widget inside a
+        // form at its first-measured rectangle.
+        if current.kind.is_container()
+            && current.layout.borrow().is_none()
+            && current.grid.borrow().is_none()
+        {
             return;
         }
-        let parent = current.parent.borrow().upgrade();
-        match parent {
-            Some(parent) => {
-                if !parent.visible.get() {
-                    return;
-                }
-                current = parent;
-            }
-            None => return,
-        }
+        // Walk through hidden parents too (gh-13): visibility
+        // gates running the pass at the form, not recording it.
+        let Some(parent) = current.parent.borrow().upgrade() else {
+            return;
+        };
+        current = parent;
     }
 }
 
@@ -341,6 +350,8 @@ pub(crate) fn start_layout(form: &Rc<Core>) {
         form.kind,
         Kind::MainWindow | Kind::Dialog | Kind::Splitter | Kind::MdiChild
     ));
+    // Any pass consumes a recorded hidden-form request.
+    form.layout_pending.set(false);
     if form.in_layout.replace(true) {
         // A nested resize message arrived while growing the window;
         // the outer pass continues with the new client size.
@@ -797,12 +808,20 @@ fn leaf_layout_flags(core: &Core) -> LayoutFlags {
         // walk's ListBox and TreeView: shrinkable/growable/greedy
         // in both directions (the tree returns
         // NewGreedyLayoutItem from CreateLayoutItem).
-        Kind::ListBox | Kind::ComboBox | Kind::TreeView => LayoutFlags::SHRINKABLE_HORZ
+        Kind::ListBox | Kind::TreeView => LayoutFlags::SHRINKABLE_HORZ
             | LayoutFlags::SHRINKABLE_VERT
             | LayoutFlags::GROWABLE_HORZ
             | LayoutFlags::GROWABLE_VERT
             | LayoutFlags::GREEDY_HORZ
             | LayoutFlags::GREEDY_VERT,
+        // gh-11: a drop-down has a fixed height — it can never
+        // grow vertically or absorb a row's spare height, so it
+        // takes the line edit's flags instead of the list box's
+        // (the form row that absorbed the dialog's spare space
+        // came from the greedy vertical share).
+        Kind::ComboBox => {
+            LayoutFlags::SHRINKABLE_HORZ | LayoutFlags::GROWABLE_HORZ | LayoutFlags::GREEDY_HORZ
+        }
         Kind::ProgressBar => {
             LayoutFlags::SHRINKABLE_HORZ | LayoutFlags::GROWABLE_HORZ | LayoutFlags::GREEDY_HORZ
         }
@@ -1186,6 +1205,68 @@ fn box_layout_items(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// gh-11: a combo takes width like a line edit and never
+    /// spare height — unlike the list box it used to share.
+    #[test]
+    fn combo_flags_match_a_line_edit_not_a_list_box() {
+        let mut core = Core::fake();
+        core.kind = Kind::ComboBox;
+        let flags = leaf_layout_flags(&core);
+        assert!(flags.contains(LayoutFlags::GROWABLE_HORZ), "grows horizontally");
+        assert!(flags.contains(LayoutFlags::GREEDY_HORZ), "takes spare width");
+        assert!(!flags.contains(LayoutFlags::GREEDY_VERT), "never greedy vertically");
+        assert!(!flags.contains(LayoutFlags::SHRINKABLE_VERT), "fixed height");
+    }
+
+    /// gh-12/gh-13: a grid-laid container does not stop the walk
+    /// (a Form's container has a grid, not a box layout), a
+    /// request that reaches a hidden form is recorded for the
+    /// show — and a container with no layout at all still stops
+    /// it.
+    #[test]
+    fn request_walks_through_grids_and_records_hidden_forms() {
+        fn chain(grid: bool) -> (Rc<Core>, Rc<Core>, Rc<Core>) {
+            let form = Rc::new({
+                let mut core = Core::fake();
+                core.kind = Kind::MainWindow;
+                core.visible.set(false);
+                core
+            });
+            let container = Rc::new({
+                let mut core = Core::fake();
+                core.kind = Kind::Composite;
+                if grid {
+                    core.grid.borrow_mut().replace(Rc::new(crate::GridLayout::new(2)));
+                }
+                core
+            });
+            let leaf = Rc::new({
+                let mut core = Core::fake();
+                core.kind = Kind::Label;
+                core
+            });
+            *container.parent.borrow_mut() = Rc::downgrade(&form);
+            *leaf.parent.borrow_mut() = Rc::downgrade(&container);
+            form.children.borrow_mut().push(container.clone());
+            container.children.borrow_mut().push(leaf.clone());
+            (form, container, leaf)
+        }
+
+        let (form, _container, leaf) = chain(true);
+        request_layout(&leaf);
+        assert!(
+            form.layout_pending.get(),
+            "the request reached the hidden form through the grid"
+        );
+
+        let (form, _container, leaf) = chain(false);
+        request_layout(&leaf);
+        assert!(
+            !form.layout_pending.get(),
+            "a container with no layout at all still stops it"
+        );
+    }
 
     /// Builds a leaf item for the algorithm tests without touching the
     /// platform layer.
