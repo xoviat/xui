@@ -1,3 +1,7 @@
+[workspace]
+members = ["xui-test"]
+default-members = [".", "xui-test"]
+
 [package]
 name = "xui-toolkit"
 version = "0.1.2"

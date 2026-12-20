@@ -1,0 +1,32 @@
+[package]
+name = "xui-test"
+version = "0.1.2"
+edition = "2024"
+rust-version = "1.100"
+license = "MIT"
+description = "Drive compiled xui GUIs from tests: input injection and PrintWindow screenshots"
+repository = "https://github.com/xoviat/xui"
+# Test tooling only — publishing is a separate decision.
+publish = false
+
+# The library never depends on xui: it drives compiled binaries
+# from the outside. Its example and tests use xui as a
+# dev-dependency to build a GUI to drive — never the other way
+# around, so a GUI built with xui never pulls this crate in.
+[dev-dependencies]
+xui = { package = "xui-toolkit", path = ".." }
+
+[dependencies]
+png = "0.18"
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.101", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_Storage_Xps",
+    "Win32_System_Com",
+    "Win32_UI_Accessibility",
+    "Win32_UI_Controls",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_WindowsAndMessaging",
+] }
