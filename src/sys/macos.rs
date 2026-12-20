@@ -678,6 +678,22 @@ pub(crate) fn read_only(_id: NativeId) -> bool {
     false
 }
 
+pub(crate) fn set_password(_id: NativeId, _password: bool) -> Result<()> {
+    Err(Error::Unsupported("not implemented on macOS yet"))
+}
+
+pub(crate) fn password(_id: NativeId) -> bool {
+    false
+}
+
+pub(crate) fn set_indeterminate(_id: NativeId, _indeterminate: bool) -> Result<()> {
+    Err(Error::Unsupported("not implemented on macOS yet"))
+}
+
+pub(crate) fn indeterminate(_id: NativeId) -> bool {
+    false
+}
+
 pub(crate) fn invalidate(_id: NativeId) {
     // CustomWidget construction returns Unsupported on macOS, so
     // there is nothing to repaint yet.
@@ -841,7 +857,12 @@ pub(crate) fn canvas_draw_text(
 ) {
 }
 
-pub(crate) fn msg_box(_title: &str, _message: &str, _style: u32) -> Result<i32> {
+pub(crate) fn msg_box(
+    _owner: Option<NativeId>,
+    _title: &str,
+    _message: &str,
+    _style: u32,
+) -> Result<i32> {
     // Dialogs are not ported on macOS yet; the dialog gate.
     Err(Error::Unsupported("msg_box"))
 }

@@ -54,6 +54,17 @@ impl LineEdit {
     pub fn set_read_only(&self, read_only: bool) -> Result<()> {
         sys::set_read_only(self.0.id, read_only)
     }
+
+    /// Whether the edit masks its input (walk's `SetPasswordChar`).
+    pub fn password(&self) -> bool {
+        sys::password(self.0.id)
+    }
+
+    /// Masks (`true`) or reveals (`false`) the edit's content —
+    /// for secrets. Not implemented on macOS yet.
+    pub fn set_password(&self, password: bool) -> Result<()> {
+        sys::set_password(self.0.id, password)
+    }
 }
 
 impl crate::core::sealed::Sealed for LineEdit {}

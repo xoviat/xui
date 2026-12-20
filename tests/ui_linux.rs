@@ -223,6 +223,14 @@ fn form_shows_and_lays_out() {
         let progress = ProgressBar::new(&mw).expect("ProgressBar::new");
         progress.set_range(0, 100);
         progress.set_value(40);
+        // Indeterminate mode: the pulse timer is the state; it
+        // is removed again so nothing keeps pulsing after the
+        // assertions.
+        assert!(!progress.indeterminate(), "starts determinate");
+        progress.set_indeterminate(true).expect("set_indeterminate");
+        assert!(progress.indeterminate(), "indeterminate after set");
+        progress.set_indeterminate(false).expect("unset indeterminate");
+        assert!(!progress.indeterminate(), "determinate again");
 
         let slider = Slider::new(&mw).expect("Slider::new");
         slider.set_range(0, 50);

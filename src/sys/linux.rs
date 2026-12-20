@@ -122,6 +122,11 @@ thread_local! {
     /// fraction, so walk's min/max live here.
     static PROGRESS_RANGE: RefCell<HashMap<NativeId, (i32, i32)>> =
         RefCell::new(HashMap::new());
+
+    /// The active indeterminate pulse timers (gh-5): GTK has no
+    /// marquee style, so the timer entry is the state.
+    static PULSE_TIMERS: RefCell<HashMap<NativeId, glib::SourceId>> =
+        RefCell::new(HashMap::new());
 }
 
 thread_local! {
@@ -486,6 +491,15 @@ pub(crate) fn create_widget(
                 }
                 if let Some(core) = lookup(id) {
                     core.raise_table_selection_changed();
+                }
+            });
+            // walk's ItemActivated: a double-click or Enter on a
+            // row (GTK's row-activated), carrying the row index.
+            let _ = view.connect_row_activated(move |_, path, _| {
+                if let Some(core) = lookup(id)
+                    && let Some(index) = path.indices().first().copied()
+                {
+                    core.raise_table_item_activated(index as usize);
                 }
             });
             (view.upcast(), None, None)
@@ -980,6 +994,27 @@ pub(crate) fn read_only(id: NativeId) -> bool {
         .ok()
         .and_then(|widget| widget.downcast::<gtk4::Entry>().ok())
         .is_some_and(|entry| !entry.is_editable())
+}
+
+/// Masks or reveals a LineEdit's content: the GTK entry masks
+/// with its own invisible-character setting (`visibility`).
+pub(crate) fn set_password(id: NativeId, password: bool) -> Result<()> {
+    let widget = widget(id)?;
+    let entry = widget
+        .downcast::<gtk4::Entry>()
+        .map_err(|_| Error::Unsupported("set_password on a non-entry"))?;
+    entry.set_visibility(!password);
+    Ok(())
+}
+
+pub(crate) fn password(id: NativeId) -> bool {
+    widget(id)
+        .ok()
+        .and_then(|widget| widget.downcast::<gtk4::Entry>().ok())
+        // gtk4 0.11 has no `is_visibility` getter; the flag is
+        // the entry's `visibility` property (set_visibility
+        // writes it).
+        .is_some_and(|entry| !entry.property::<bool>("visibility"))
 }
 
 pub(crate) fn invalidate(id: NativeId) {
@@ -2120,12 +2155,27 @@ fn build_menu_model(nodes: &[MenuNode], group: &gio::SimpleActionGroup) -> gio::
 /// convention — so `title` is accepted for API parity and ignored
 /// here). The dialog answers through `choose` while the main
 /// context spins.
-pub(crate) fn msg_box(title: &str, message: &str, style: u32) -> Result<i32> {
+pub(crate) fn msg_box(
+    owner: Option<NativeId>,
+    title: &str,
+    message: &str,
+    style: u32,
+) -> Result<i32> {
     let _ = title;
     let alert = gtk4::AlertDialog::builder()
         .message(message)
         .modal(true)
         .build();
+    // The owner is the transient parent (walk's hwndOwner): the
+    // alert stacks over it and is modal to it.
+    let owner_window = match owner {
+        Some(id) => Some(
+            widget(id)?
+                .downcast::<gtk4::Window>()
+                .map_err(|_| Error::Invalid("msg_box owner is not a window".into()))?,
+        ),
+        None => None,
+    };
 
     // Labels and the ids they answer with, per button set. GTK
     // localizes nothing of our literal labels — a gap walk does
@@ -2155,7 +2205,7 @@ pub(crate) fn msg_box(title: &str, message: &str, style: u32) -> Result<i32> {
 
     let response = Rc::new(Cell::new(None));
     alert.choose(
-        None::<&gtk4::Window>,
+        owner_window.as_ref(),
         None::<&gio::Cancellable>,
         {
             let response = response.clone();
@@ -2219,6 +2269,17 @@ pub(crate) fn show_file_dialog(
 
     let slot: Rc<RefCell<Option<DialogAnswer>>> = Rc::new(RefCell::new(None));
     let done = slot.clone();
+    // walk's DefaultExtension (gh-8): copied into the save arm
+    // (the closure is 'static) — the extension without its
+    // leading dot, and whether the filter spec contains a
+    // catch-all pattern, where appending would be wrong.
+    let default_extension = spec.default_extension.trim_start_matches('.').to_owned();
+    let has_catch_all = spec
+        .filter
+        .split('|')
+        .skip(1)
+        .step_by(2)
+        .any(|pattern| pattern == "*.*" || pattern == "*");
     match kind {
         FileDialogKind::Open => dialog.open(
             None::<&gtk4::Window>,
@@ -2237,8 +2298,25 @@ pub(crate) fn show_file_dialog(
             None::<&gtk4::Window>,
             None::<&gio::Cancellable>,
             move |answer| {
-                *done.borrow_mut() =
-                    Some(answer.map(|file| file_paths(vec![file])));
+                let paths = answer.map(|file| file_paths(vec![file])).map(|mut paths| {
+                    if !default_extension.is_empty()
+                        && !has_catch_all
+                        && let Some(first) = paths.first_mut()
+                        // The name carries no dot at all — the
+                        // same condition Win32's lpstrDefExt
+                        // uses (a dotfile counts as dotted).
+                        && first
+                            .file_name()
+                            .is_some_and(|name| !name.to_string_lossy().contains('.'))
+                    {
+                        let mut name = first.clone().into_os_string();
+                        name.push(".");
+                        name.push(&default_extension);
+                        *first = name.into();
+                    }
+                    paths
+                });
+                *done.borrow_mut() = Some(paths);
             },
         ),
         FileDialogKind::BrowseFolder => dialog.select_folder(
@@ -2504,6 +2582,43 @@ pub(crate) fn set_value(id: NativeId, value: i32) {
         }
         None | Some(_) => {}
     }
+}
+
+/// Walk's indeterminate mode: a main-loop timer pulses the bar
+/// while the flag is set. Each tick looks the widget up by id,
+/// so a destroyed bar ends its own timer instead of being kept
+/// alive by it.
+pub(crate) fn set_indeterminate(id: NativeId, indeterminate: bool) -> Result<()> {
+    if kind_of(id) != Some(Kind::ProgressBar) {
+        return Err(Error::Unsupported(
+            "set_indeterminate on a non-progressbar",
+        ));
+    }
+    if indeterminate {
+        let already = PULSE_TIMERS.with(|timers| timers.borrow().contains_key(&id));
+        if already {
+            return Ok(());
+        }
+        let source = glib::timeout_add_local(Duration::from_millis(100), move || {
+            if let Ok(widget) = widget(id)
+                && let Ok(bar) = widget.downcast::<gtk4::ProgressBar>()
+            {
+                bar.pulse();
+                glib::ControlFlow::Continue
+            } else {
+                PULSE_TIMERS.with(|timers| timers.borrow_mut().remove(&id));
+                glib::ControlFlow::Break
+            }
+        });
+        PULSE_TIMERS.with(|timers| timers.borrow_mut().insert(id, source));
+    } else if let Some(source) = PULSE_TIMERS.with(|timers| timers.borrow_mut().remove(&id)) {
+        source.remove();
+    }
+    Ok(())
+}
+
+pub(crate) fn indeterminate(id: NativeId) -> bool {
+    PULSE_TIMERS.with(|timers| timers.borrow().contains_key(&id))
 }
 
 pub(crate) fn value(id: NativeId) -> i32 {

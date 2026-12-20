@@ -25,14 +25,16 @@ use windows::Win32::Graphics::Gdi::{
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Controls::{
-    BCM_GETIDEALSIZE, BST_CHECKED, BST_UNCHECKED, DRAWITEMSTRUCT, EM_SETREADONLY,
+    BCM_GETIDEALSIZE, BST_CHECKED, BST_UNCHECKED, DRAWITEMSTRUCT, EM_GETPASSWORDCHAR,
+    EM_SETPASSWORDCHAR, EM_SETREADONLY, PBM_SETMARQUEE, PBS_MARQUEE,
     MEASUREITEMSTRUCT, ODA_DRAWENTIRE, ODS_SELECTED, ICC_BAR_CLASSES,
     ICC_LINK_CLASS, ICC_LISTVIEW_CLASSES, ICC_PROGRESS_CLASS, ICC_TAB_CLASSES,
     ICC_TREEVIEW_CLASSES, INITCOMMONCONTROLSEX, InitCommonControlsEx, LM_GETIDEALSIZE,
     LVCFMT_CENTER, LVCFMT_LEFT, LVCFMT_RIGHT, LVCF_TEXT, LVCF_WIDTH, LVCF_FMT, LVCOLUMNW,
     LVCF_ORDER, LVIF_STATE, LVIF_TEXT, LVIS_SELECTED, LVITEMW, LVM_DELETEALLITEMS, LVM_DELETECOLUMN, LVM_GETCOLUMN, LVM_GETCOLUMNORDERARRAY, LVM_GETNEXTITEM,
     LVM_INSERTCOLUMNW, LVM_INSERTITEMW, LVM_SETCOLUMN, LVM_SETITEMSTATE, LVM_SETITEMTEXTW,
-    LVM_SETEXTENDEDLISTVIEWSTYLE, LVN_ITEMCHANGED, LVNI_SELECTED, LVS_EX_CHECKBOXES,
+    LVM_SETEXTENDEDLISTVIEWSTYLE, LVN_ITEMACTIVATE, LVN_ITEMCHANGED, LVNI_SELECTED,
+    LVS_EX_CHECKBOXES,
     LVS_EX_DOUBLEBUFFER, LVS_EX_FULLROWSELECT, LVS_EX_HEADERDRAGDROP, LVS_EX_LABELTIP,
     LVS_REPORT, LVS_SHOWSELALWAYS, LVS_SINGLESEL, NMLINK, NM_CLICK, NMHDR, NM_RETURN,
     NMMOUSE, NMLISTVIEW, PBM_GETPOS, PBM_GETRANGE,
@@ -873,6 +875,7 @@ fn dispatch_form(core: &Rc<Core>, msg: u32, wp: usize, lp: isize) -> Option<isiz
                 || hdr.code == TCN_SELCHANGE
                 || hdr.code == UDN_DELTAPOS
                 || hdr.code == LVN_ITEMCHANGED
+                || hdr.code == LVN_ITEMACTIVATE
                 || hdr.code == TVN_SELCHANGEDW
                 || hdr.code == TVN_ITEMEXPANDINGW
                 || hdr.code == TVN_ITEMEXPANDEDW
@@ -958,6 +961,17 @@ fn dispatch_form(core: &Rc<Core>, msg: u32, wp: usize, lp: isize) -> Option<isiz
                             && (view.uNewState & selected_bit) != 0
                         {
                             target.raise_table_selection_changed();
+                        }
+                        return Some(0);
+                    }
+                    // walk's ItemActivated: LVN_ITEMACTIVATE
+                    // arrives for a double-click or Enter on a
+                    // row (NMLISTVIEW, like the selection
+                    // notification).
+                    Kind::TableView if hdr.code == LVN_ITEMACTIVATE => {
+                        let view = unsafe { &*(lp as *const NMLISTVIEW) };
+                        if view.iItem >= 0 {
+                            target.raise_table_item_activated(view.iItem as usize);
                         }
                         return Some(0);
                     }
@@ -1705,6 +1719,26 @@ pub(crate) fn set_read_only(id: NativeId, read_only: bool) -> Result<()> {
 
 pub(crate) fn read_only(id: NativeId) -> bool {
     unsafe { GetWindowLongW(HWND(id as _), GWL_STYLE) as u32 & ES_READONLY as u32 != 0 }
+}
+
+/// Masks or reveals a LineEdit's content: `EM_SETPASSWORDCHAR`
+/// with `'*'` masks, with 0 clears the mask (walk's
+/// `SetPasswordChar`). `EM_GETPASSWORDCHAR` reads the mask back
+/// (0 = not masked), so `password` needs no stored state.
+pub(crate) fn set_password(id: NativeId, password: bool) -> Result<()> {
+    unsafe {
+        SendMessageW(
+            HWND(id as _),
+            EM_SETPASSWORDCHAR,
+            Some(WPARAM(if password { '*' as usize } else { 0 })),
+            None,
+        );
+    }
+    Ok(())
+}
+
+pub(crate) fn password(id: NativeId) -> bool {
+    unsafe { SendMessageW(HWND(id as _), EM_GETPASSWORDCHAR, None, None).0 != 0 }
 }
 
 /// The CustomWidget paint cycle (walk's WM_PAINT handler): begin
@@ -3075,12 +3109,17 @@ unsafe fn build_menu(menu: HMENU, nodes: &[MenuNode]) -> Result<()> {
 
 /// Walk's `MsgBox`: a modal message box with its own message
 /// loop; returns the pressed button's id.
-pub(crate) fn msg_box(title: &str, message: &str, style: u32) -> Result<i32> {
+pub(crate) fn msg_box(
+    owner: Option<NativeId>,
+    title: &str,
+    message: &str,
+    style: u32,
+) -> Result<i32> {
     unsafe {
         let text: Vec<u16> = message.encode_utf16().chain(std::iter::once(0)).collect();
         let caption: Vec<u16> = title.encode_utf16().chain(std::iter::once(0)).collect();
         let result = MessageBoxW(
-            None,
+            owner.map(|id| HWND(id as _)),
             PCWSTR(text.as_ptr()),
             PCWSTR(caption.as_ptr()),
             MESSAGEBOX_STYLE(style),
@@ -3131,6 +3170,24 @@ fn open_or_save(spec: &FileDialogSpec<'_>, kind: FileDialogKind) -> Result<(Vec<
             .chain(std::iter::once(0))
             .collect();
 
+        // walk's DefaultExtension: the dialog appends it when
+        // the typed name has none — without the leading dot,
+        // for saves only, and null when unset (so an unset
+        // extension behaves exactly as before).
+        let default_extension_units: Vec<u16> = spec
+            .default_extension
+            .trim_start_matches('.')
+            .encode_utf16()
+            .chain(std::iter::once(0))
+            .collect();
+        let default_extension = if spec.default_extension.is_empty()
+            || kind != FileDialogKind::Save
+        {
+            PCWSTR::null()
+        } else {
+            PCWSTR(default_extension_units.as_ptr())
+        };
+
         let mut flags = OFN_FILEMUSTEXIST | OFN_HIDEREADONLY | OFN_NOCHANGEDIR;
         if multiple {
             flags |= OFN_ALLOWMULTISELECT | OFN_EXPLORER;
@@ -3146,6 +3203,7 @@ fn open_or_save(spec: &FileDialogSpec<'_>, kind: FileDialogKind) -> Result<(Vec<
             } else {
                 PCWSTR(dir.as_ptr())
             },
+            lpstrDefExt: default_extension,
             lpstrTitle: if title.is_empty() {
                 PCWSTR::null()
             } else {
@@ -3421,6 +3479,35 @@ fn send_msg(id: NativeId, msg: u32, wp: usize, lp: isize) -> isize {
 /// The kind of a range widget, from the registry.
 fn kind_of(id: NativeId) -> Option<Kind> {
     lookup(id).map(|core| core.kind)
+}
+
+/// Walk's indeterminate mode: `PBS_MARQUEE` turns the control
+/// into a self-animating marquee (`PBM_SETMARQUEE` starts and
+/// stops the animation). The style bit is the state, so
+/// `indeterminate` reads the control back — no stored flag.
+pub(crate) fn set_indeterminate(id: NativeId, indeterminate: bool) -> Result<()> {
+    unsafe {
+        let hwnd = HWND(id as _);
+        let style = GetWindowLongW(hwnd, GWL_STYLE) as u32;
+        let style = if indeterminate {
+            style | PBS_MARQUEE
+        } else {
+            style & !PBS_MARQUEE
+        };
+        let _ = SetWindowLongW(hwnd, GWL_STYLE, style as i32);
+        let _ = SendMessageW(
+            hwnd,
+            PBM_SETMARQUEE,
+            Some(WPARAM(indeterminate as usize)),
+            None,
+        );
+        let _ = InvalidateRect(Some(hwnd), None, true);
+    }
+    Ok(())
+}
+
+pub(crate) fn indeterminate(id: NativeId) -> bool {
+    unsafe { GetWindowLongW(HWND(id as _), GWL_STYLE) as u32 & PBS_MARQUEE != 0 }
 }
 
 pub(crate) fn set_range(id: NativeId, min: i32, max: i32) {
