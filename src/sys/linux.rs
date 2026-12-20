@@ -127,6 +127,15 @@ thread_local! {
     /// marquee style, so the timer entry is the state.
     static PULSE_TIMERS: RefCell<HashMap<NativeId, glib::SourceId>> =
         RefCell::new(HashMap::new());
+
+    /// Combos whose last rebuild cleared the selection (walk's
+    /// ResetItems). Modern GTK's DropDown cannot be unselected:
+    /// its internal GtkSingleSelection runs with `autoselect`,
+    /// and `set_selected(INVALID)` is then a documented no-op
+    /// ("the old item will stay selected"), so the native read
+    /// would report the first item. The portable side remembers
+    /// the cleared state until the next real selection (gh-3).
+    static COMBO_CLEARED: RefCell<HashSet<NativeId>> = RefCell::new(HashSet::new());
 }
 
 thread_local! {
@@ -420,6 +429,8 @@ pub(crate) fn create_widget(
                 {
                     return;
                 }
+                // A real selection — the cleared state is over.
+                COMBO_CLEARED.with(|cleared| cleared.borrow_mut().remove(&id));
                 // GTK_INVALID_LIST_POSITION (u32::MAX) means
                 // nothing is selected; the user's pick always
                 // has a position.
@@ -2514,11 +2525,13 @@ pub(crate) fn combo_set_items(id: NativeId, items: &[String]) {
     SETTING_SELECTION.with(|setting| setting.borrow_mut().insert(id));
     let strings: Vec<&str> = items.iter().map(String::as_str).collect();
     combo.set_model(Some(&gtk4::StringList::new(&strings)));
-    // GTK keeps (or resets to 0) the selection across a model
-    // swap; walk's rebuild clears it — CB_RESETCONTENT does on
-    // Windows.
+    // Walk's rebuild clears the selection (CB_RESETCONTENT does
+    // on Windows). `set_selected(INVALID)` does it on older
+    // GTK, but is a no-op with autoselect on newer versions —
+    // either way the portable side records the clear.
     combo.set_selected(u32::MAX);
     SETTING_SELECTION.with(|setting| setting.borrow_mut().remove(&id));
+    COMBO_CLEARED.with(|cleared| cleared.borrow_mut().insert(id));
 }
 
 pub(crate) fn combo_items(id: NativeId) -> Vec<String> {
@@ -2544,6 +2557,9 @@ pub(crate) fn combo_item_text(id: NativeId, index: usize) -> String {
 }
 
 pub(crate) fn combo_current_index(id: NativeId) -> i32 {
+    if COMBO_CLEARED.with(|cleared| cleared.borrow().contains(&id)) {
+        return -1;
+    }
     // `GTK_INVALID_LIST_POSITION` is u32::MAX, which as i32 is
     // -1 — walk's "nothing selected".
     combo_of(id)
@@ -2560,6 +2576,14 @@ pub(crate) fn combo_set_current_index(id: NativeId, index: i32) {
     SETTING_SELECTION.with(|setting| setting.borrow_mut().insert(id));
     combo.set_selected(if index < 0 { u32::MAX } else { index as u32 });
     SETTING_SELECTION.with(|setting| setting.borrow_mut().remove(&id));
+    COMBO_CLEARED.with(|cleared| {
+        let mut cleared = cleared.borrow_mut();
+        if index < 0 {
+            cleared.insert(id);
+        } else {
+            cleared.remove(&id);
+        }
+    });
 }
 
 pub(crate) fn radio_group(id: NativeId, previous: Option<NativeId>) {
