@@ -237,13 +237,13 @@ alignment) and stretch factors.
 | --- | --- | --- | --- | --- | --- | --- |
 | `ProgressIndicator` | completed, overlay_icon, state, total | — | handle | ✓ | ✓ | ✓ |
 | `msg_box` | — | — | msg_box | ✓ | ✓ | gated (`msg_box`) |
-| `FileDialog` | file_path, filter, filter_index, initial_dir_path, title | — | file_paths, show_browse_folder, show_open, show_open_multiple, show_save | ✓ | ✓ | gated (`show_file_dialog`) |
+| `FileDialog` | default_extension, file_path, filter, filter_index, initial_dir_path, title | — | file_paths, show_browse_folder, show_open, show_open_multiple, show_save | ✓ | ✓ | gated (`show_file_dialog`) |
 | `WebView` | — | navigation_completed, navigation_failed | load_html, navigate, navigate_to_file, navigation_error, phase, title, uri | ✓ | ✓ | gated (`webview_create`) |
 | `Action` | checkable, checked, enabled, text, visible | triggered | — | ✓ | ✓ | gated (`set_menu`) |
 | `Menu` | — | — | action, separator, submenu | ✓ | ✓ | gated (`set_menu`) |
 | `MenuBar` | — | — | menu | ✓ | ✓ | gated (`set_menu`) |
 | `Splitter` | fixed, handle_width | — | is_fixed, orientation, with_orientation | ✓ | ✓ | gated |
-| `TableView` | check_boxes, columns_orderable, model, multi_selection, selected_indexes | selection_changed | add_column, columns, refresh | ✓ | ✓ | gated |
+| `TableView` | check_boxes, columns_orderable, model, multi_selection, selected_indexes | selection_changed, item_activated | add_column, columns, refresh | ✓ | ✓ | gated |
 | `TreeView` | current_item, expanded, model | current_item_changed, item_activated, expanded_changed | downgrade, ensure_visible | ✓ | ✓ | gated |
 | `register_window_class` | — | — | register_window_class | ✓ | ✓ | ✓ |
 | `CheckBox` | checked, text | checked_changed, clicked | — | ✓ | ✓ | gated |
@@ -256,7 +256,7 @@ alignment) and stretch factors.
 | `HSpacer` | — | — | — | ✓ | ✓ | gated |
 | `ImageView` | background, image, margin, mode | image_changed, margin_changed | clear_image, image_size, invalidate | ✓ | ✓ | gated |
 | `Label` | text | text_changed | — | ✓ | ✓ | ✓ |
-| `LineEdit` | read_only, text | text_changed | — | ✓ | ✓ | gated |
+| `LineEdit` | password, read_only, text | text_changed | — | ✓ | ✓ | gated |
 | `LinkLabel` | text | text_changed, link_activated | — | ✓ | ✓ | gated |
 | `ListBox` | current_index, item_styler, items | current_index_changed, item_activated | append_item, apply_item_heights, ensure_item_visible, item_text, item_visible | ✓ | ✓ | gated |
 | `LogView` | — | — | append_text, output, text | ✓ | ✓ | gated |
@@ -265,7 +265,7 @@ alignment) and stretch factors.
 | `MdiMainWindow` | menu, size, title, window_menu | active_mdi_child_changed | activate_next_mdi_child, activate_previous_mdi_child, active_mdi_child, arrange_icons, cascade, close_all_mdi_children, mdi_children, new_child, run, tile_horizontally, tile_vertically | ✓ | gated | gated (`mdi_create_client`) |
 | `NotifyIcon` | context_menu, icon, tool_tip, visible | activated, message_clicked, mouse_down, mouse_up, mouse_double_click | dispose, downgrade, show_custom, show_error, show_info, show_message, show_warning | ✓ | ✓ | ✓ |
 | `NumberEdit` | increment, range, value | value_changed | — | ✓ | ✓ | gated |
-| `ProgressBar` | range, value | — | max_value, min_value | ✓ | ✓ | gated |
+| `ProgressBar` | indeterminate, range, value | — | max_value, min_value | ✓ | ✓ | gated |
 | `PushButton` | text | clicked | — | ✓ | ✓ | ✓ |
 | `RadioButton` | checked, text | checked_changed, clicked | group | ✓ | ✓ | gated |
 | `Slider` | range, value | value_changed | max_value, min_value, with_orientation | ✓ | ✓ | gated |

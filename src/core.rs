@@ -454,6 +454,9 @@ impl Core {
         self.table_selection_changed.publish();
     }
 
+    // macOS has no TableView (creation is gated), so nothing
+    // raises it there — the platform-honest allow, as elsewhere.
+    #[cfg_attr(target_os = "macos", allow(dead_code))]
     pub(crate) fn raise_table_item_activated(&self, index: usize) {
         self.table_item_activated.publish(index);
     }
