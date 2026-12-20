@@ -2155,12 +2155,27 @@ fn build_menu_model(nodes: &[MenuNode], group: &gio::SimpleActionGroup) -> gio::
 /// convention — so `title` is accepted for API parity and ignored
 /// here). The dialog answers through `choose` while the main
 /// context spins.
-pub(crate) fn msg_box(title: &str, message: &str, style: u32) -> Result<i32> {
+pub(crate) fn msg_box(
+    owner: Option<NativeId>,
+    title: &str,
+    message: &str,
+    style: u32,
+) -> Result<i32> {
     let _ = title;
     let alert = gtk4::AlertDialog::builder()
         .message(message)
         .modal(true)
         .build();
+    // The owner is the transient parent (walk's hwndOwner): the
+    // alert stacks over it and is modal to it.
+    let owner_window = match owner {
+        Some(id) => Some(
+            widget(id)?
+                .downcast::<gtk4::Window>()
+                .map_err(|_| Error::Invalid("msg_box owner is not a window".into()))?,
+        ),
+        None => None,
+    };
 
     // Labels and the ids they answer with, per button set. GTK
     // localizes nothing of our literal labels — a gap walk does
@@ -2190,7 +2205,7 @@ pub(crate) fn msg_box(title: &str, message: &str, style: u32) -> Result<i32> {
 
     let response = Rc::new(Cell::new(None));
     alert.choose(
-        None::<&gtk4::Window>,
+        owner_window.as_ref(),
         None::<&gio::Cancellable>,
         {
             let response = response.clone();

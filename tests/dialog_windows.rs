@@ -13,7 +13,7 @@ use std::thread;
 use std::time::Duration;
 
 use support::UiTestLock;
-use xui::{msg_box, FileDialog, MsgBoxStyle, IDNO};
+use xui::{msg_box, msg_box_in, FileDialog, MainWindow, MsgBoxStyle, IDNO};
 
 /// Finds a dialog button by label, ignoring the accelerator
 /// ampersand Windows puts in the text (`"&No"`).
@@ -40,6 +40,14 @@ fn msg_box_and_file_dialog_answer() {
         let answer =
             msg_box("xui msgbox test", "question?", MsgBoxStyle::YES_NO).expect("msg_box");
 
+        // An owned box: the owner window is the modal parent
+        // (walk's MsgBox with an owner) and it answers the same
+        // way.
+        let mw = MainWindow::new().expect("MainWindow::new");
+        let owned =
+            msg_box_in(&mw, "xui owned msgbox", "owned?", MsgBoxStyle::YES_NO).expect("msg_box_in");
+        assert_eq!(owned, IDNO, "the owned box answers IDNO too");
+
         // An open dialog, cancelled through its own Cancel button:
         // no paths come back, and the filter round-trips.
         let mut dialog = FileDialog::new();
@@ -63,6 +71,10 @@ fn msg_box_and_file_dialog_answer() {
     // user does and it answers reliably.
     let message = support::Window::wait_for_title("xui msgbox test", Duration::from_secs(5));
     find_button(&message, "No").click();
+
+    // The owned box: same protocol, modal to its owner.
+    let owned = support::Window::wait_for_title("xui owned msgbox", Duration::from_secs(5));
+    find_button(&owned, "No").click();
 
     // Cancel the file dialog the same way.
     let dialog = support::Window::wait_for_title("xui file dialog", Duration::from_secs(5));

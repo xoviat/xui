@@ -113,7 +113,7 @@ pub use geometry::{
 };
 pub use layout::{BoxLayout, LayoutFlags, Orientation};
 pub use dialog::{
-    msg_box, FileDialog, FileDialogKind, MsgBoxStyle, IDCONTINUE, IDCANCEL,
+    msg_box, msg_box_in, FileDialog, FileDialogKind, MsgBoxStyle, IDCONTINUE, IDCANCEL,
     IDNO, IDOK, IDRETRY, IDTRY, IDYES,
 };
 pub use drives::drive_names;

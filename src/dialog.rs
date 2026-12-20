@@ -11,6 +11,7 @@ use std::ops::BitOr;
 
 use crate::error::Result;
 use crate::sys;
+use crate::Widget;
 
 /// Message box style bits: a button set OR an icon, port of
 /// walk's `MsgBoxStyle` (the `MB_*` values).
@@ -51,7 +52,20 @@ pub const IDCONTINUE: i32 = 11;
 /// button ([`IDOK`], [`IDYES`], [`IDCANCEL`], ...), port of
 /// walk's `MsgBox`.
 pub fn msg_box(title: &str, message: &str, style: MsgBoxStyle) -> Result<i32> {
-    sys::msg_box(title, message, style.0)
+    sys::msg_box(None, title, message, style.0)
+}
+
+/// Shows a modal message box owned by `owner` — walk's `MsgBox`
+/// with an owner (`hwndOwner`): the box is modal to that
+/// window. Same button ids as [`msg_box`] ([`IDOK`], [`IDNO`],
+/// ...).
+pub fn msg_box_in(
+    owner: &dyn Widget,
+    title: &str,
+    message: &str,
+    style: MsgBoxStyle,
+) -> Result<i32> {
+    sys::msg_box(Some(owner.core().id), title, message, style.0)
 }
 
 /// Which dialog a [`FileDialog`] shows — walk's four `Show*`

@@ -857,7 +857,12 @@ pub(crate) fn canvas_draw_text(
 ) {
 }
 
-pub(crate) fn msg_box(_title: &str, _message: &str, _style: u32) -> Result<i32> {
+pub(crate) fn msg_box(
+    _owner: Option<NativeId>,
+    _title: &str,
+    _message: &str,
+    _style: u32,
+) -> Result<i32> {
     // Dialogs are not ported on macOS yet; the dialog gate.
     Err(Error::Unsupported("msg_box"))
 }

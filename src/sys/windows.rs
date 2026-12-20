@@ -3109,12 +3109,17 @@ unsafe fn build_menu(menu: HMENU, nodes: &[MenuNode]) -> Result<()> {
 
 /// Walk's `MsgBox`: a modal message box with its own message
 /// loop; returns the pressed button's id.
-pub(crate) fn msg_box(title: &str, message: &str, style: u32) -> Result<i32> {
+pub(crate) fn msg_box(
+    owner: Option<NativeId>,
+    title: &str,
+    message: &str,
+    style: u32,
+) -> Result<i32> {
     unsafe {
         let text: Vec<u16> = message.encode_utf16().chain(std::iter::once(0)).collect();
         let caption: Vec<u16> = title.encode_utf16().chain(std::iter::once(0)).collect();
         let result = MessageBoxW(
-            None,
+            owner.map(|id| HWND(id as _)),
             PCWSTR(text.as_ptr()),
             PCWSTR(caption.as_ptr()),
             MESSAGEBOX_STYLE(style),
