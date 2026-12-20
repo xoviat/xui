@@ -450,8 +450,13 @@ pub(crate) fn layout_child_recursively(child: &Rc<Core>, size: Size, ctx: &mut L
             .find(|page| page.visible.get())
             .cloned();
         if let Some(page) = page {
-            let bounds = page.geometry.borrow().bounds;
-            let page_size = Size::new(bounds.width, bounds.height);
+            // The page's live client size, not its geometry:
+            // Windows positions pages through TCM_ADJUSTRECT
+            // (which updates geometry), but GTK's notebook
+            // allocates the page natively and our geometry
+            // stays at the creation values — asking the
+            // platform works on both (gh-1).
+            let page_size = crate::sys::client_size(page.id);
             if let Some(page_layout) = page.layout.borrow().clone() {
                 layout_container(&page, &page_layout, page_size, ctx);
             } else if let Some(page_grid) = page.grid.borrow().clone() {
