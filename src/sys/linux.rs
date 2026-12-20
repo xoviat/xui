@@ -982,6 +982,27 @@ pub(crate) fn read_only(id: NativeId) -> bool {
         .is_some_and(|entry| !entry.is_editable())
 }
 
+/// Masks or reveals a LineEdit's content: the GTK entry masks
+/// with its own invisible-character setting (`visibility`).
+pub(crate) fn set_password(id: NativeId, password: bool) -> Result<()> {
+    let widget = widget(id)?;
+    let entry = widget
+        .downcast::<gtk4::Entry>()
+        .map_err(|_| Error::Unsupported("set_password on a non-entry"))?;
+    entry.set_visibility(!password);
+    Ok(())
+}
+
+pub(crate) fn password(id: NativeId) -> bool {
+    widget(id)
+        .ok()
+        .and_then(|widget| widget.downcast::<gtk4::Entry>().ok())
+        // gtk4 0.11 has no `is_visibility` getter; the flag is
+        // the entry's `visibility` property (set_visibility
+        // writes it).
+        .is_some_and(|entry| !entry.property::<bool>("visibility"))
+}
+
 pub(crate) fn invalidate(id: NativeId) {
     if let Ok(widget) = widget(id) {
         widget.queue_draw();

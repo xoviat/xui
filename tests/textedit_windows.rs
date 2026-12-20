@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use support::UiTestLock;
 use windows::Win32::UI::WindowsAndMessaging::{DLGC_WANTALLKEYS, WM_GETDLGCODE};
-use xui::{BoxLayout, Container, Label, MainWindow, Size96, TextEdit};
+use xui::{BoxLayout, Container, Label, LineEdit, MainWindow, Size96, TextEdit};
 
 const TITLE: &str = "xui textedit test";
 
@@ -86,6 +86,16 @@ fn textedit_events_readonly_and_compact_height() {
         let compact = TextEdit::new(&mw).expect("TextEdit::new");
         compact.set_compact_height(true);
         compact.set_text("short").expect("compact.set_text");
+
+        // Password mode round-trips through the native mask
+        // (EM_SETPASSWORDCHAR / EM_GETPASSWORDCHAR).
+        let secret = LineEdit::new(&mw).expect("LineEdit::new");
+        secret.set_text("hunter2").expect("secret.set_text");
+        assert!(!secret.password(), "a fresh edit is unmasked");
+        secret.set_password(true).expect("set_password(true)");
+        assert!(secret.password(), "masked after set_password(true)");
+        secret.set_password(false).expect("set_password(false)");
+        assert!(!secret.password(), "revealed after set_password(false)");
 
         mw.set_title(TITLE).expect("set_title");
         mw.run().expect("mw.run")

@@ -14,7 +14,7 @@ use std::thread;
 use std::time::Duration;
 
 use support::UiTestLock;
-use xui::{Application, Container, Label, MainWindow, Size96, TextEdit};
+use xui::{Application, Container, Label, LineEdit, MainWindow, Size96, TextEdit};
 
 #[test]
 fn textedit_events_readonly_and_append() {
@@ -76,6 +76,16 @@ fn textedit_events_readonly_and_append() {
             Application::get().exit(0);
             gtk4::glib::ControlFlow::Break
         });
+
+        // Password mode round-trips through the entry's
+        // visibility flag.
+        let secret = LineEdit::new(&mw).expect("LineEdit::new");
+        secret.set_text("hunter2").expect("secret.set_text");
+        assert!(!secret.password(), "a fresh edit is unmasked");
+        secret.set_password(true).expect("set_password(true)");
+        assert!(secret.password(), "masked after set_password(true)");
+        secret.set_password(false).expect("set_password(false)");
+        assert!(!secret.password(), "revealed after set_password(false)");
 
         mw.run().expect("mw.run")
     });

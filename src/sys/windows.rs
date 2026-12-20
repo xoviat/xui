@@ -25,7 +25,8 @@ use windows::Win32::Graphics::Gdi::{
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Controls::{
-    BCM_GETIDEALSIZE, BST_CHECKED, BST_UNCHECKED, DRAWITEMSTRUCT, EM_SETREADONLY,
+    BCM_GETIDEALSIZE, BST_CHECKED, BST_UNCHECKED, DRAWITEMSTRUCT, EM_GETPASSWORDCHAR,
+    EM_SETPASSWORDCHAR, EM_SETREADONLY,
     MEASUREITEMSTRUCT, ODA_DRAWENTIRE, ODS_SELECTED, ICC_BAR_CLASSES,
     ICC_LINK_CLASS, ICC_LISTVIEW_CLASSES, ICC_PROGRESS_CLASS, ICC_TAB_CLASSES,
     ICC_TREEVIEW_CLASSES, INITCOMMONCONTROLSEX, InitCommonControlsEx, LM_GETIDEALSIZE,
@@ -1705,6 +1706,26 @@ pub(crate) fn set_read_only(id: NativeId, read_only: bool) -> Result<()> {
 
 pub(crate) fn read_only(id: NativeId) -> bool {
     unsafe { GetWindowLongW(HWND(id as _), GWL_STYLE) as u32 & ES_READONLY as u32 != 0 }
+}
+
+/// Masks or reveals a LineEdit's content: `EM_SETPASSWORDCHAR`
+/// with `'*'` masks, with 0 clears the mask (walk's
+/// `SetPasswordChar`). `EM_GETPASSWORDCHAR` reads the mask back
+/// (0 = not masked), so `password` needs no stored state.
+pub(crate) fn set_password(id: NativeId, password: bool) -> Result<()> {
+    unsafe {
+        SendMessageW(
+            HWND(id as _),
+            EM_SETPASSWORDCHAR,
+            Some(WPARAM(if password { '*' as usize } else { 0 })),
+            None,
+        );
+    }
+    Ok(())
+}
+
+pub(crate) fn password(id: NativeId) -> bool {
+    unsafe { SendMessageW(HWND(id as _), EM_GETPASSWORDCHAR, None, None).0 != 0 }
 }
 
 /// The CustomWidget paint cycle (walk's WM_PAINT handler): begin
