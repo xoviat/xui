@@ -58,6 +58,12 @@ fn tableview_portable_contracts() {
             view.on_selection_changed(move || fired.set(fired.get() + 1));
         }
 
+        // The activation handler attaches; driving row-activated
+        // needs the native view, which the portable API does not
+        // expose (the Windows test drives LVN_ITEMACTIVATE for
+        // the same payload path).
+        view.on_item_activated(|_index| {});
+
         let model = Rc::new(Model {
             rows: vec![
                 ["0".into(), "alpha".into()],

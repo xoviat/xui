@@ -8,6 +8,7 @@
 mod support;
 
 use std::rc::Rc;
+use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
 
@@ -16,6 +17,7 @@ use windows::Win32::UI::Controls::{
     LVS_EX_CHECKBOXES, LVM_GETEXTENDEDLISTVIEWSTYLE, LVM_GETITEMCOUNT, LVM_GETITEMTEXTW, LVITEMW,
     LVIF_TEXT,
 };
+use windows::Win32::UI::WindowsAndMessaging::WM_LBUTTONDBLCLK;
 use xui::{
     Alignment1D, BoxLayout, Container, Label, MainWindow, PushButton, Size96, TableModel,
     TableView, TableViewColumn,
@@ -40,6 +42,8 @@ impl TableModel for Model {
 fn tableview_columns_rows_and_selection() {
     // One UI test at a time, across threads and processes.
     let _lock = UiTestLock::acquire();
+
+    let (activated_tx, activated_rx) = mpsc::channel::<usize>();
 
     let app = thread::spawn(move || {
         let mw = MainWindow::new().expect("MainWindow::new");
@@ -76,6 +80,12 @@ fn tableview_columns_rows_and_selection() {
                 let _ = status.set_text(&format!("sel:{:?}", watched.selected_indexes()));
             });
         }
+
+        // walk's ItemActivated: the row index reaches the
+        // portable payload event.
+        view.on_item_activated(move |index| {
+            let _ = activated_tx.send(*index);
+        });
 
         // walk's button: the same call the example wires up.
         let select = PushButton::new(&mw).expect("PushButton::new");
@@ -148,6 +158,15 @@ fn tableview_columns_rows_and_selection() {
         thread::sleep(Duration::from_millis(50));
     }
     assert_eq!(selected, "sel:[1]", "selection event (exactly once)");
+
+    // A double-click on the first row raises item_activated
+    // with its index (LVN_ITEMACTIVATE). Coordinates: below the
+    // column header, inside row 0, past the checkbox column.
+    list.send(WM_LBUTTONDBLCLK, 1, (30 << 16 | 40) as isize);
+    let activated = activated_rx
+        .recv_timeout(Duration::from_secs(5))
+        .expect("item_activated did not fire");
+    assert_eq!(activated, 0, "activated row index");
 
     window.close();
     let exit = app.join().expect("application thread panicked");

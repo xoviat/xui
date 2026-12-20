@@ -243,6 +243,9 @@ pub struct Core {
     /// The table selection changed (walk's
     /// `SelectedIndexesChanged`).
     pub(crate) table_selection_changed: Event,
+    /// The row the user activated (walk's `ItemActivated`),
+    /// carrying the row index (gh-7).
+    pub(crate) table_item_activated: PayloadEvent<usize>,
     /// The tree selection changed (walk's TreeView
     /// `CurrentItemChanged`).
     #[cfg_attr(target_os = "macos", allow(dead_code))]
@@ -323,6 +326,7 @@ impl Core {
             current_page_changed: Event::new(),
             table: RefCell::new(crate::tableview::TableState::default()),
             table_selection_changed: Event::new(),
+            table_item_activated: PayloadEvent::new(),
             mouse_down: PayloadEvent::new(),
             mouse_up: PayloadEvent::new(),
             mouse_move: PayloadEvent::new(),
@@ -450,6 +454,10 @@ impl Core {
         self.table_selection_changed.publish();
     }
 
+    pub(crate) fn raise_table_item_activated(&self, index: usize) {
+        self.table_item_activated.publish(index);
+    }
+
     /// Only the backends with drop support raise this one; macOS
     /// gates drops (see `sys::enable_drops`).
     #[cfg(any(target_os = "windows", target_os = "linux"))]
@@ -521,6 +529,7 @@ impl Core {
             current_page_changed: Event::new(),
             table: RefCell::new(crate::tableview::TableState::default()),
             table_selection_changed: Event::new(),
+            table_item_activated: PayloadEvent::new(),
             name: RefCell::new(String::new()),
             drop_files: PayloadEvent::<Vec<std::path::PathBuf>>::new(),
             number_value: Cell::new(0.0),

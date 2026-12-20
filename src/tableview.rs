@@ -22,7 +22,7 @@ use std::rc::Rc;
 
 use crate::core::{Container, Core, Kind, Widget};
 use crate::error::Result;
-use crate::event::Event;
+use crate::event::{Event, PayloadEvent};
 use crate::geometry::{Alignment1D, HAlign};
 use crate::layout::Orientation;
 use crate::sys;
@@ -201,6 +201,18 @@ impl TableView {
     /// Convenience for [`TableView::selection_changed`].
     pub fn on_selection_changed<F: Fn() + 'static>(&self, handler: F) {
         self.0.table_selection_changed.attach(handler);
+    }
+
+    /// The row the user activated — double-clicked or opened
+    /// with Enter (walk's `ItemActivated`). Typed payload: the
+    /// handler receives `&usize`, the row index.
+    pub fn item_activated(&self) -> PayloadEvent<usize> {
+        self.0.table_item_activated.clone()
+    }
+
+    /// Convenience for [`TableView::item_activated`].
+    pub fn on_item_activated<F: Fn(&usize) + 'static>(&self, handler: F) {
+        self.0.table_item_activated.attach(handler);
     }
 }
 

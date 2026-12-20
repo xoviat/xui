@@ -493,6 +493,15 @@ pub(crate) fn create_widget(
                     core.raise_table_selection_changed();
                 }
             });
+            // walk's ItemActivated: a double-click or Enter on a
+            // row (GTK's row-activated), carrying the row index.
+            let _ = view.connect_row_activated(move |_, path, _| {
+                if let Some(core) = lookup(id)
+                    && let Some(index) = path.indices().first().copied()
+                {
+                    core.raise_table_item_activated(index as usize);
+                }
+            });
             (view.upcast(), None, None)
         }
         // walk's NewTreeView: the tree with a text column; the

@@ -33,7 +33,8 @@ use windows::Win32::UI::Controls::{
     LVCFMT_CENTER, LVCFMT_LEFT, LVCFMT_RIGHT, LVCF_TEXT, LVCF_WIDTH, LVCF_FMT, LVCOLUMNW,
     LVCF_ORDER, LVIF_STATE, LVIF_TEXT, LVIS_SELECTED, LVITEMW, LVM_DELETEALLITEMS, LVM_DELETECOLUMN, LVM_GETCOLUMN, LVM_GETCOLUMNORDERARRAY, LVM_GETNEXTITEM,
     LVM_INSERTCOLUMNW, LVM_INSERTITEMW, LVM_SETCOLUMN, LVM_SETITEMSTATE, LVM_SETITEMTEXTW,
-    LVM_SETEXTENDEDLISTVIEWSTYLE, LVN_ITEMCHANGED, LVNI_SELECTED, LVS_EX_CHECKBOXES,
+    LVM_SETEXTENDEDLISTVIEWSTYLE, LVN_ITEMACTIVATE, LVN_ITEMCHANGED, LVNI_SELECTED,
+    LVS_EX_CHECKBOXES,
     LVS_EX_DOUBLEBUFFER, LVS_EX_FULLROWSELECT, LVS_EX_HEADERDRAGDROP, LVS_EX_LABELTIP,
     LVS_REPORT, LVS_SHOWSELALWAYS, LVS_SINGLESEL, NMLINK, NM_CLICK, NMHDR, NM_RETURN,
     NMMOUSE, NMLISTVIEW, PBM_GETPOS, PBM_GETRANGE,
@@ -874,6 +875,7 @@ fn dispatch_form(core: &Rc<Core>, msg: u32, wp: usize, lp: isize) -> Option<isiz
                 || hdr.code == TCN_SELCHANGE
                 || hdr.code == UDN_DELTAPOS
                 || hdr.code == LVN_ITEMCHANGED
+                || hdr.code == LVN_ITEMACTIVATE
                 || hdr.code == TVN_SELCHANGEDW
                 || hdr.code == TVN_ITEMEXPANDINGW
                 || hdr.code == TVN_ITEMEXPANDEDW
@@ -959,6 +961,17 @@ fn dispatch_form(core: &Rc<Core>, msg: u32, wp: usize, lp: isize) -> Option<isiz
                             && (view.uNewState & selected_bit) != 0
                         {
                             target.raise_table_selection_changed();
+                        }
+                        return Some(0);
+                    }
+                    // walk's ItemActivated: LVN_ITEMACTIVATE
+                    // arrives for a double-click or Enter on a
+                    // row (NMLISTVIEW, like the selection
+                    // notification).
+                    Kind::TableView if hdr.code == LVN_ITEMACTIVATE => {
+                        let view = unsafe { &*(lp as *const NMLISTVIEW) };
+                        if view.iItem >= 0 {
+                            target.raise_table_item_activated(view.iItem as usize);
                         }
                         return Some(0);
                     }
