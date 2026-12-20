@@ -70,6 +70,17 @@ fn textedit_events_readonly_and_append() {
         assert!(edit.compact_height(), "compact_height not applied");
         edit.set_compact_height(false);
 
+        // gh-14: line endings round-trip portably — bare LF in,
+        // bare LF out, whatever the control stores internally.
+        edit.set_text("a\nb").expect("set_text with bare LF");
+        assert_eq!(edit.text(), "a\nb", "set_text must round-trip a bare LF");
+        edit.append_text("c").expect("append_text");
+        assert_eq!(
+            edit.text(),
+            "a\nb\nc",
+            "append_text must join with the portable newline"
+        );
+
         // The window closes itself shortly after the loop starts,
         // so `run` returns without a step loop.
         let _ = gtk4::glib::timeout_add_local(Duration::from_millis(500), || {

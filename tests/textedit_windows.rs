@@ -50,6 +50,40 @@ fn stable_bounds(window: &support::Window) -> (i32, i32, i32, i32) {
     previous
 }
 
+/// gh-14: line endings round-trip portably — `set_text("a\nb")`
+/// reads back `"a\nb"` (the Win32 control stores CRLF internally),
+/// and `append_text` joins with the portable newline.
+#[test]
+fn text_line_endings_round_trip() {
+    // One UI test at a time, across threads and processes.
+    let _lock = UiTestLock::acquire();
+
+    let mw = MainWindow::new().expect("MainWindow::new");
+    mw.set_size(Size96::new(320, 240));
+    mw.set_layout(BoxLayout::vertical());
+
+    let edit = TextEdit::new(&mw).expect("TextEdit::new");
+    edit.set_text("a\nb").expect("set_text with bare LF");
+    assert_eq!(
+        edit.text(),
+        "a\nb",
+        "set_text must round-trip a bare LF through the Win32 CRLF store"
+    );
+
+    // CRLF input is the same text: the early-return must compare
+    // normalised forms, not raw bytes.
+    edit.set_text("a\r\nb").expect("set_text with CRLF");
+    assert_eq!(edit.text(), "a\nb", "CRLF normalises to the same text");
+
+    edit.set_text("seed").expect("set_text seed");
+    edit.append_text("line").expect("append_text");
+    assert_eq!(
+        edit.text(),
+        "seed\nline",
+        "append_text must join with the portable newline"
+    );
+}
+
 #[test]
 fn textedit_events_readonly_and_compact_height() {
     // One UI test at a time, across threads and processes.
