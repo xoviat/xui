@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use support::UiTestLock;
 use xui::{
-    Action, Application, BoxLayout, Container, MainWindow, Size96, TabWidget, ToolBar,
+    Action, Application, BoxLayout, Container, Label, MainWindow, Size96, TabWidget, ToolBar, Widget,
 };
 
 #[test]
@@ -21,6 +21,7 @@ fn tabs_and_toolbar_contracts() {
     // One UI test at a time, across threads and processes.
     let _lock = UiTestLock::acquire();
 
+    let (bounds_tx, bounds_rx) = std::sync::mpsc::channel::<(i32, i32)>();
     let app = thread::spawn(move || {
         let mw = MainWindow::new().expect("MainWindow::new");
         mw.set_size(Size96::new(400, 300));
@@ -44,6 +45,8 @@ fn tabs_and_toolbar_contracts() {
 
         let one = tabs.add_page("One").expect("add_page One");
         one.set_layout(BoxLayout::horizontal());
+        let one_label = Label::new(&one).expect("label");
+        one_label.set_text("page one").expect("set_text");
         assert_eq!(tabs.current_index(), 0, "first page is current");
         assert_eq!(fired.get(), 1, "one event for the first selection");
 
@@ -75,6 +78,20 @@ fn tabs_and_toolbar_contracts() {
         tool_bar.add_separator().expect("add_separator");
         assert_eq!(tool_bar.item_count(), 2, "items after add");
 
+        // gh-1 regression: collect the current page's label
+        // bounds while the loop runs — they used to stay at
+        // their creation (zero) size because the recursion
+        // stopped at the TabWidget.
+        {
+            let bounds_tx = bounds_tx.clone();
+            let label = one_label.clone();
+            let _ = gtk4::glib::timeout_add_local(Duration::from_millis(250), move || {
+                let bounds = label.bounds();
+                let _ = bounds_tx.send((bounds.width, bounds.height));
+                gtk4::glib::ControlFlow::Break
+            });
+        }
+
         // The window closes itself shortly after the loop starts,
         // so `run` returns without a step loop.
         let _ = gtk4::glib::timeout_add_local(Duration::from_millis(500), || {
@@ -86,4 +103,9 @@ fn tabs_and_toolbar_contracts() {
     });
 
     app.join().expect("application thread panicked");
+
+    let (width, height) = bounds_rx
+        .try_recv()
+        .expect("the bounds pass ran before the window closed");
+    assert!(width > 0 && height > 0, "the page's label is laid out (gh-1)");
 }
