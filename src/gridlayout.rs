@@ -19,7 +19,8 @@
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 
-use crate::core::{Core, Widget};
+use crate::core::{Container, Core, Widget};
+use crate::widgets::Label;
 use crate::error::{Error, Result};
 use crate::geometry::{Alignment2D, Margins, Rectangle, Size};
 use crate::layout::{
@@ -712,4 +713,61 @@ fn spanned_size(sizes: &[i32], from: usize, count: usize, spacing: i32) -> i32 {
         }
     }
     total
+}
+
+/// A form-style row builder over a container's [`GridLayout`]:
+/// one call places a label and its control (walk's `Form` with
+/// `LayoutStrategy`, without the reflection — gh-10).
+///
+/// [`Form::new`] attaches a `columns`-wide grid; [`row`](Form::row)
+/// puts the caption in the first column and the control across
+/// the rest, advancing one row per call — the same flow the
+/// manual `place_next`/`set_range` sequence produces, minus the
+/// boilerplate every port used to write.
+pub struct Form<'a> {
+    container: &'a dyn Container,
+    grid: Rc<GridLayout>,
+}
+
+impl<'a> Form<'a> {
+    /// Attaches a `columns`-wide grid layout to `container` and
+    /// returns a form over it (walk's `Form`, label-then-control
+    /// rows). Two columns is the minimum: one for the caption,
+    /// one for the control.
+    pub fn new(container: &'a dyn Container, columns: usize) -> Result<Form<'a>> {
+        if columns < 2 {
+            return Err(Error::Invalid(format!(
+                "a form needs at least two columns, got {columns}"
+            )));
+        }
+        container.set_grid_layout(GridLayout::new(columns));
+        let grid = container.grid_layout().ok_or_else(|| {
+            Error::Invalid("grid layout missing after attach".into())
+        })?;
+        Ok(Form { container, grid })
+    }
+
+    /// Adds a labeled control row: the caption in the first
+    /// column, `control` spanning the rest, one row advanced
+    /// (walk's Form row). The control must be a child of the
+    /// form's container — [`set_range`](GridLayout::set_range)
+    /// validates that.
+    pub fn row(&self, label: &str, control: &dyn Widget) -> Result<()> {
+        let (label_row, label_column) = self.grid.place_next(1);
+        let caption = Label::new(self.container)?;
+        caption.set_text(label)?;
+        self.grid
+            .set_range(&caption, label_row, label_column, 1, 1)?;
+
+        let (row, column) = self.grid.place_next(1);
+        let span = self.grid.columns().saturating_sub(1).max(1);
+        self.grid.set_range(control, row, column, span, 1)?;
+        Ok(())
+    }
+
+    /// The grid the form drives — placement introspection
+    /// (`range`) and further manual calls.
+    pub fn grid(&self) -> &Rc<GridLayout> {
+        &self.grid
+    }
 }

@@ -12,8 +12,8 @@ use std::time::Duration;
 
 use support::UiTestLock;
 use xui::{
-    BoxLayout, Composite, Container, GridLayout, Label, MainWindow, PushButton, Size96, Slider,
-    VSpacer,
+    BoxLayout, Composite, Container, Form, GridLayout, Label, LineEdit, MainWindow, PushButton,
+    Size96, Slider, VSpacer,
 };
 
 /// The view's bounds, read until two consecutive reads agree and
@@ -77,6 +77,21 @@ fn grid_cells_align_in_rows_and_columns() {
         assert_eq!(grid.range(&slider), Some((1, 0, 3, 1)), "slider span");
         assert_eq!(grid.range(&spacer), Some((2, 0, 1, 1)), "spacer");
         assert_eq!(grid.range(&button), Some((3, 0, 3, 1)), "button span");
+
+        // gh-10: the Form helper places label+control rows in
+        // one call — same flow, no manual place_next/set_range.
+        let form_box = Composite::new(&mw).expect("Form composite");
+        let form = Form::new(&form_box, 2).expect("Form::new");
+        let name = LineEdit::new(&form_box).expect("LineEdit::new");
+        form.row("Name", &name).expect("row Name");
+        let peer = LineEdit::new(&form_box).expect("LineEdit::new");
+        form.row("Peer", &peer).expect("row Peer");
+        assert_eq!(form.grid().range(&name), Some((0, 1, 1, 1)), "first control");
+        assert_eq!(form.grid().range(&peer), Some((1, 1, 1, 1)), "second control");
+        assert_eq!(form.grid().columns(), 2, "the form's columns");
+        // The form needs at least two columns.
+        let bad = Composite::new(&mw).expect("Composite::new");
+        assert!(Form::new(&bad, 1).is_err(), "one column must fail");
 
         mw.set_title("xui gridlayout test").expect("set_title");
         mw.run().expect("mw.run")
