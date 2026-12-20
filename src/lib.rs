@@ -49,6 +49,8 @@
 //! - Handlers run on the UI thread inside native callbacks; a
 //!   panicking handler is contained and reported rather than
 //!   unwinding into Win32, GTK, or Objective-C (see [`Event`]).
+//!   Periodic [`MainWindow::start_timer`] callbacks run there
+//!   too — same rules, no thread of their own.
 //! - **macOS**: the UI thread must be the process's main thread
 //!   (an AppKit requirement); the backend returns an error
 //!   otherwise. On Windows and Linux any thread works, as long as
@@ -89,6 +91,7 @@ pub mod settings;
 mod splitter;
 mod sys;
 mod tableview;
+mod timer;
 mod treeview;
 mod widgets;
 #[cfg(feature = "webview")]
@@ -97,6 +100,7 @@ mod webview;
 pub use accessibility::{AccLiveSetting, AccRole, AccState};
 pub use binding::{Binding, Computed, DataBinder, Observable, Property};
 pub use application::{Application, WakeHandle};
+pub use timer::TimerId;
 pub use bitmap::Bitmap;
 pub use brush::{Background, GradientBrush, GradientStop, GradientTriangle, GradientVertex};
 pub use canvas::{BitmapCanvas, Canvas, Font, LineDash, PaintFunc, PaintMode};

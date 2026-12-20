@@ -262,7 +262,7 @@ alignment) and stretch factors.
 | `LinkLabel` | text | text_changed, link_activated | — | ✓ | ✓ | gated |
 | `ListBox` | current_index, item_styler, items | current_index_changed, item_activated | append_item, apply_item_heights, ensure_item_visible, item_text, item_visible | ✓ | ✓ | gated |
 | `LogView` | — | — | append_text, output, text | ✓ | ✓ | gated |
-| `MainWindow` | client_size, icon, menu, size, title | drop_files | build, child, children, layout, on_wake, run, synchronize, wake_handle | ✓ | ✓ | ✓ |
+| `MainWindow` | client_size, icon, menu, size, title | drop_files | build, child, children, layout, on_wake, run, start_timer, stop_timer, synchronize, wake_handle | ✓ | ✓ | ✓ |
 | `MdiChildWindow` | bounds, title | — | activate, close, is_active, is_maximized, is_minimized, maximize, minimize, restore | ✓ | gated | gated (`mdi_create_client`) |
 | `MdiMainWindow` | menu, size, title, window_menu | active_mdi_child_changed | activate_next_mdi_child, activate_previous_mdi_child, active_mdi_child, arrange_icons, cascade, close_all_mdi_children, mdi_children, new_child, run, tile_horizontally, tile_vertically | ✓ | gated | gated (`mdi_create_client`) |
 | `NotifyIcon` | context_menu, icon, tool_tip, visible | activated, message_clicked, mouse_down, mouse_up, mouse_double_click | dispose, downgrade, show_custom, show_error, show_info, show_message, show_warning | ✓ | ✓ | ✓ |
@@ -491,6 +491,24 @@ platform yet (walk's per-platform porting order).
   is created on the UI thread (where `Rc` captures are legal)
   and a background thread only pokes the window — plus
   `MainWindow::synchronize` for plain `Send` closures.
+
+- **Window timers** (`MainWindow::start_timer`/`stop_timer`,
+  REVIEW.md gh-6 — an xui-native API; walk has no public
+  `Form.Timer`): several independent periodic `Fn()` callbacks
+  per window that run **on the UI thread** like every other
+  handler — `Rc` captures are legal, a handler may stop its own
+  or another timer, window teardown cancels everything, and
+  generation checks keep stale native ticks out of user code.
+  No thread and no async runtime: the callback is for UI work
+  and nonblocking polls only — blocking network, filesystem, or
+  service work stays on its worker thread, which wakes the UI
+  through `WakeHandle`/`synchronize` as before (XSync's
+  blocking service fetch remains on its worker unless it becomes
+  nonblocking; the timer does not change that). Intervals are
+  at least one millisecond (fractional values round up), ticks
+  may coalesce while the UI thread is busy, and **macOS returns
+  `Error::Unsupported`** after validating the interval — the
+  backend is deliberately basic there. See `examples/timer.rs`.
 
 - **`ExternalWidget`** + **`register_window_class`** (walk's
   `InitWidget`/`MustRegisterWindowClass`): a child of a class

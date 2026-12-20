@@ -34,9 +34,9 @@ mod macos {
 
     use super::support::UiTestLock;
     use xui::{
-        msg_box, Application, BoxLayout, Container, CustomWidget, ImageView, Label, LinkLabel,
-        ListBox, LogView, MainWindow, MsgBoxStyle, PushButton, Size96, StatusBar, TextEdit,
-        Widget,
+        msg_box, Application, BoxLayout, Container, CustomWidget, Error, ImageView, Label,
+        LinkLabel, ListBox, LogView, MainWindow, MsgBoxStyle, PushButton, Size96, StatusBar,
+        TextEdit, Widget,
     };
 
     const TITLE: &str = "xui ui test";
@@ -157,6 +157,21 @@ mod macos {
         let mw = MainWindow::new().expect("MainWindow::new");
         mw.set_size(Size96::new(320, 240));
         mw.set_layout(BoxLayout::vertical());
+
+        // gh-6 gate: timers are not ported here. A valid
+        // duration reaches the platform check and fails with
+        // the exact Unsupported; an invalid one is rejected
+        // before it.
+        let timer = mw.start_timer(std::time::Duration::from_millis(50), || {});
+        assert!(
+            matches!(timer, Err(Error::Unsupported(_))),
+            "start_timer must be Unsupported on macOS"
+        );
+        let invalid = mw.start_timer(std::time::Duration::ZERO, || {});
+        assert!(
+            matches!(invalid, Err(Error::Invalid(_))),
+            "invalid intervals are rejected before the platform check"
+        );
 
         let label = Label::new(&mw).expect("Label::new");
         label.set_text("before").expect("label.set_text");

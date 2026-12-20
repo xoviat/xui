@@ -28,6 +28,7 @@ use crate::core::{Core, Kind};
 use crate::error::{Error, Result};
 use crate::geometry::{Alignment2D, HAlign, Margins, Point, Rectangle, Size, VAlign};
 use crate::layout::Orientation;
+use crate::timer::TimerId;
 use crate::dialog::{FileDialogKind, FileDialogSpec};
 use crate::menu::MenuNode;
 use crate::Color;
@@ -126,6 +127,12 @@ thread_local! {
     /// The active indeterminate pulse timers (gh-5): GTK has no
     /// marquee style, so the timer entry is the state.
     static PULSE_TIMERS: RefCell<HashMap<NativeId, glib::SourceId>> =
+        RefCell::new(HashMap::new());
+
+    /// The glib sources behind each window's periodic UI timers
+    /// (gh-6) — separate from `PULSE_TIMERS`, which belongs to
+    /// progress bars and is keyed by widget id.
+    static WINDOW_TIMER_SOURCES: RefCell<HashMap<TimerId, glib::SourceId>> =
         RefCell::new(HashMap::new());
 
     /// Combos whose last rebuild cleared the selection (walk's
@@ -890,6 +897,37 @@ fn relayout_on_resize(fixed: &Fixed, id: NativeId) {
     // Keep the callback registered for the lifetime of the widget;
     // dropping the id would remove it.
     std::mem::forget(tick_id);
+}
+
+/// The window's periodic UI timers (gh-6): one GLib timeout per
+/// timer, the source stored against its id so `stop_timer` can
+/// cancel it. The closure captures only the window, generation
+/// and timer id — never the handler, which the portable registry
+/// owns.
+pub(crate) fn start_timer(
+    window: NativeId,
+    generation: u32,
+    timer: TimerId,
+    milliseconds: u32,
+) -> Result<()> {
+    let source = glib::timeout_add_local(Duration::from_millis(u64::from(milliseconds)), move || {
+        if crate::timer::fire(window, generation, timer) {
+            glib::ControlFlow::Continue
+        } else {
+            WINDOW_TIMER_SOURCES.with(|sources| sources.borrow_mut().remove(&timer));
+            glib::ControlFlow::Break
+        }
+    });
+    // Installed before any tick can run: `timeout_add_local`
+    // never invokes the closure inline.
+    WINDOW_TIMER_SOURCES.with(|sources| sources.borrow_mut().insert(timer, source));
+    Ok(())
+}
+
+pub(crate) fn stop_timer(_window: NativeId, timer: TimerId) {
+    if let Some(source) = WINDOW_TIMER_SOURCES.with(|sources| sources.borrow_mut().remove(&timer)) {
+        source.remove();
+    }
 }
 
 pub(crate) fn destroy(id: NativeId) {

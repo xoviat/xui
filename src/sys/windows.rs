@@ -1126,6 +1126,20 @@ fn dispatch_form(core: &Rc<Core>, msg: u32, wp: usize, lp: isize) -> Option<isiz
             None
         }
 
+        // Periodic UI timers (gh-6): wParam is the id we passed
+        // to SetTimer. A not-kept id (stale, self-stopped,
+        // window gone) kills the native timer as well; the
+        // registry — not KillTimer alone — is what keeps a
+        // queued tick from reaching user code.
+        WM_TIMER => {
+            let timer = crate::timer::TimerId::from_raw(wp as u64);
+            let keep = crate::timer::fire(core.id, core.generation, timer);
+            if !keep {
+                stop_timer(core.id, timer);
+            }
+            Some(0)
+        }
+
         _ => None,
     }
 }
@@ -3122,6 +3136,35 @@ unsafe fn build_menu(menu: HMENU, nodes: &[MenuNode]) -> Result<()> {
 
 /// Walk's `MsgBox`: a modal message box with its own message
 /// loop; returns the pressed button's id.
+/// The window's periodic UI timers (gh-6): `SetTimer` with no
+/// callback proc — `WM_TIMER` carries the id back through the
+/// existing dispatch. The generation travels with the id and is
+/// validated portably in `timer::fire`.
+pub(crate) fn start_timer(
+    window: NativeId,
+    _generation: u32,
+    timer: crate::timer::TimerId,
+    milliseconds: u32,
+) -> Result<()> {
+    let timer_id = usize::try_from(timer.raw()).map_err(|_| {
+        Error::Platform(format!("timer id {} does not fit this platform", timer.raw()))
+    })?;
+    let created = unsafe { SetTimer(Some(HWND(window as _)), timer_id, milliseconds, None) };
+    if created == 0 {
+        return Err(Error::Platform(format!("SetTimer failed for timer {timer_id}")));
+    }
+    Ok(())
+}
+
+pub(crate) fn stop_timer(window: NativeId, timer: crate::timer::TimerId) {
+    // An already-destroyed window or an already-killed timer
+    // just fails; the registry removal is what stops user code.
+    let Ok(timer_id) = usize::try_from(timer.raw()) else {
+        return;
+    };
+    let _ = unsafe { KillTimer(Some(HWND(window as _)), timer_id) };
+}
+
 pub(crate) fn msg_box(
     owner: Option<NativeId>,
     title: &str,

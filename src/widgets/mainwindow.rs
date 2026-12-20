@@ -1,6 +1,7 @@
 //! The main window, port of walk's `MainWindow`/`FormBase`.
 
 use std::rc::Rc;
+use std::time::Duration;
 
 use crate::core::{Container, Core, Kind, Widget};
 use crate::error::Result;
@@ -8,6 +9,7 @@ use crate::geometry::{int_from_96dpi, Size, Size96};
 use crate::layout::Orientation;
 use crate::event::PayloadEvent;
 use crate::sys;
+use crate::timer::TimerId;
 
 /// The application's top-level window.
 ///
@@ -127,6 +129,65 @@ impl MainWindow {
         let client = int_from_96dpi_size(size, dpi);
         let outer = sys::outer_size_from_client(self.0.id, client);
         sys::set_size_pixels(self.0.id, outer);
+    }
+
+    /// Starts a periodic timer on this window: `handler` runs on
+    /// the UI thread about every `interval` until stopped or the
+    /// window is destroyed — for UI work like refreshing a label
+    /// from state already in memory:
+    ///
+    /// ```no_run
+    /// # use std::cell::Cell;
+    /// # use std::rc::Rc;
+    /// # use std::time::Duration;
+    /// # use xui::{Label, MainWindow};
+    /// # fn demo() -> xui::Result<()> {
+    /// let mw = MainWindow::new()?;
+    /// let label = Label::new(&mw)?;
+    /// let ticks = Rc::new(Cell::new(0u32));
+    /// let shown = ticks.clone();
+    /// let _timer = mw.start_timer(Duration::from_millis(250), move || {
+    ///     shown.set(shown.get() + 1);
+    ///     let _ = label.set_text(&format!("{} ticks", shown.get()));
+    /// })?;
+    /// # Ok(())
+    /// # }
+    /// ```
+    ///
+    /// The first tick comes after one interval once the event loop
+    /// runs ([`run`](MainWindow::run) or
+    /// [`Application::pump_events`](crate::Application::pump_events));
+    /// starting before `run` is fine, but the handler never runs
+    /// inline. Every call creates another independent timer, and
+    /// ticks may be delayed or coalesced while the UI thread is
+    /// busy — there is no real-time guarantee and no catch-up
+    /// burst.
+    ///
+    /// The callback is for **UI work only**: never block on
+    /// network, disk, or a service from it. Blocking work stays
+    /// on a worker thread, which wakes the UI through
+    /// [`crate::WakeHandle`] afterwards. Handlers may capture `Rc`
+    /// widget handles like any other handler; a handler that
+    /// captures its window strongly can keep the window alive —
+    /// prefer weak references back into the owning tree.
+    ///
+    /// On macOS this fails honestly with `Error::Unsupported`
+    /// (invalid intervals are rejected first, everywhere).
+    pub fn start_timer<F>(&self, interval: Duration, handler: F) -> Result<TimerId>
+    where
+        F: Fn() + 'static,
+    {
+        crate::timer::start(&self.0, interval, handler)
+    }
+
+    /// Stops a timer started on this window, returning whether
+    /// it was still live. `false` means unknown, already
+    /// stopped, foreign (another window's id), or stale — ids
+    /// belong to the window that issued them. The entry is
+    /// removed before the native source, so a tick already
+    /// queued finds nothing; a handler may stop its own timer.
+    pub fn stop_timer(&self, timer: TimerId) -> bool {
+        crate::timer::stop_for_window(self.0.id, timer)
     }
 
     /// Shows the window and runs the message loop until the window is
