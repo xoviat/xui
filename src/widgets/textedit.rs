@@ -9,6 +9,26 @@ use crate::layout::Orientation;
 use crate::sys;
 use crate::widgets::create_child;
 
+/// The line ending the platform's edit control stores: Win32
+/// multiline edits ignore a bare `\n`, so hosts join with `\n`
+/// and the conversion happens here, at the boundary.
+#[cfg(windows)]
+const NEWLINE: &str = "\r\n";
+#[cfg(not(windows))]
+const NEWLINE: &str = "\n";
+
+/// Portable form: every line break is `\n`. What hosts read
+/// from [`TextEdit::text`] and write to [`TextEdit::set_text`].
+fn portable(text: &str) -> String {
+    text.replace("\r\n", "\n").replace('\r', "\n")
+}
+
+/// The platform form of `text`: portable line breaks converted
+/// to what the control stores.
+fn platform(text: &str) -> String {
+    portable(text).replace('\n', NEWLINE)
+}
+
 /// A multiline edit control (`ES_MULTILINE`/`ES_WANTRETURN` on
 /// Windows, a text view in a scrolled window on GTK), port of
 /// walk's `TextEdit`.
@@ -30,7 +50,9 @@ impl TextEdit {
 
     /// Returns the text.
     pub fn text(&self) -> String {
-        sys::get_text(self.0.id)
+        // Portable line endings out: a Win32 control stores
+        // \r\n, hosts must not have to know that (gh-14).
+        portable(&sys::get_text(self.0.id))
     }
 
     /// Replaces the text; raises [`text_changed`](TextEdit::text_changed)
@@ -38,10 +60,13 @@ impl TextEdit {
     /// too: a multiline edit's `WM_SETTEXT` does not raise
     /// `EN_CHANGE` on Windows).
     pub fn set_text(&self, text: &str) -> Result<()> {
-        if self.text() == text {
+        // `text()` is already portable, so compare the input in
+        // its portable form: "a\r\nb" and "a\nb" are the same
+        // text (gh-14).
+        if self.text() == portable(text) {
             return Ok(());
         }
-        sys::set_text(self.0.id, text)?;
+        sys::set_text(self.0.id, &platform(text))?;
         self.0.raise_text_changed();
         // Compact height re-measures; walk does the same when the
         // line count changes.
@@ -59,7 +84,11 @@ impl TextEdit {
         if current.is_empty() {
             return self.set_text(text);
         }
-        self.set_text(&format!("{current}\r\n{text}"))
+        // Join portably; set_text converts to the platform
+        // ending on the way down (gh-14 — the hardcoded \r\n
+        // put a literal CR in front of every appended line on
+        // Unix).
+        self.set_text(&format!("{current}\n{text}"))
     }
 
     /// Returns whether the edit is read-only.
@@ -126,5 +155,31 @@ impl crate::core::sealed::Sealed for TextEdit {}
 impl Widget for TextEdit {
     fn core(&self) -> &Rc<Core> {
         &self.0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// gh-14: the boundary normalization — portable in, platform
+    /// out, and back to portable on read — so `set_text("a\nb")`
+    /// round-trips on every platform.
+    #[test]
+    fn line_endings_normalize_at_the_boundary() {
+        assert_eq!(portable("a\r\nb"), "a\nb", "CRLF becomes LF");
+        assert_eq!(portable("a\rb"), "a\nb", "a lone CR becomes LF");
+        assert_eq!(portable("a\nb"), "a\nb", "LF stays LF");
+
+        let stored = platform("a\nb");
+        #[cfg(windows)]
+        assert_eq!(stored, "a\r\nb", "the Win32 control needs CRLF");
+        #[cfg(not(windows))]
+        assert_eq!(stored, "a\nb", "Unix controls store LF");
+        assert_eq!(portable(&stored), "a\nb", "read back portable");
+
+        // Multi-line joins stay round-trippable.
+        let joined = platform(&format!("{}\n{}", portable("a\rb"), "c"));
+        assert_eq!(portable(&joined), "a\nb\nc");
     }
 }
