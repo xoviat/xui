@@ -3963,7 +3963,10 @@ pub(crate) fn measure(core: &Core) -> Measure {
             Measure { min: ideal, ideal }
         }
         Kind::PushButton | Kind::CheckBox | Kind::RadioButton => button_measure(core.id),
-        Kind::LineEdit => line_edit_measure(core.id),
+        // gh-11: the combo is sized like the line edit — its
+        // height follows the font, and without an arm it fell
+        // through to Measure::default (0x0, no size hint at all).
+        Kind::LineEdit | Kind::ComboBox => line_edit_measure(core.id),
         Kind::ProgressBar => {
             let ideal = unsafe { dialog_base_units_to_pixels(core.id, Size::new(50, 14)) };
             let min = unsafe { dialog_base_units_to_pixels(core.id, Size::new(10, 14)) };

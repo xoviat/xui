@@ -202,6 +202,10 @@ pub struct Core {
     /// re-applied when the control is resized.
     #[cfg_attr(target_os = "macos", allow(dead_code))]
     pub(crate) list_last_width: Cell<i32>,
+    /// A layout request arrived while the form was hidden
+    /// (gh-13); the show-time pass must run even if nothing else
+    /// asks for it.
+    pub(crate) layout_pending: Cell<bool>,
     /// The mouse went down/up/moved/double-clicked on this
     /// widget (walk's `MouseDown`/`MouseUp`/`MouseMove`/
     /// `MouseDoubleClick` — only widgets with our own window
@@ -343,6 +347,7 @@ impl Core {
             number_increment: Cell::new(1.0),
             item_styler: RefCell::new(None),
             list_last_width: Cell::new(0),
+            layout_pending: Cell::new(false),
         })
     }
 
@@ -552,6 +557,7 @@ impl Core {
             mouse_double_click: PayloadEvent::new(),
             item_styler: RefCell::new(None),
             list_last_width: Cell::new(0),
+            layout_pending: Cell::new(false),
         }
     }
 }
