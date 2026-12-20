@@ -52,6 +52,12 @@ fn tabs_and_toolbar_contracts() {
 
         let two = tabs.add_page("Two").expect("add_page Two");
         two.set_layout(BoxLayout::horizontal());
+        // The gh-1 regression watches the CURRENT page at
+        // collection time (page Two): a hidden page never
+        // allocates on GTK, so only the current one can be
+        // laid out with a real size.
+        let two_label = Label::new(&two).expect("label two");
+        two_label.set_text("page two").expect("set_text two");
         assert_eq!(tabs.page_count(), 2, "page count");
         assert_eq!(tabs.current_index(), 0, "adding keeps the selection");
         assert!(
@@ -84,11 +90,17 @@ fn tabs_and_toolbar_contracts() {
         // stopped at the TabWidget.
         {
             let bounds_tx = bounds_tx.clone();
-            let label = one_label.clone();
-            let _ = gtk4::glib::timeout_add_local(Duration::from_millis(250), move || {
+            let label = two_label.clone();
+            let mut attempt = 0;
+            let _ = gtk4::glib::timeout_add_local(Duration::from_millis(50), move || {
+                attempt += 1;
                 let bounds = label.bounds();
-                let _ = bounds_tx.send((bounds.width, bounds.height));
-                gtk4::glib::ControlFlow::Break
+                if bounds.width > 0 && bounds.height > 0 || attempt >= 8 {
+                    let _ = bounds_tx.send((bounds.width, bounds.height));
+                    gtk4::glib::ControlFlow::Break
+                } else {
+                    gtk4::glib::ControlFlow::Continue
+                }
             });
         }
 
