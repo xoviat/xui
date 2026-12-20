@@ -1005,6 +1005,18 @@ pub(crate) fn combo_current_index(_id: NativeId) -> i32 {
 
 pub(crate) fn combo_set_current_index(_id: NativeId, _index: i32) {}
 
+pub(crate) fn start_timer(
+    _window: NativeId,
+    _generation: u32,
+    _timer: crate::timer::TimerId,
+    _milliseconds: u32,
+) -> Result<()> {
+    // Timers are not ported on macOS yet; the gate.
+    Err(Error::Unsupported("MainWindow::start_timer"))
+}
+
+pub(crate) fn stop_timer(_window: NativeId, _timer: crate::timer::TimerId) {}
+
 pub(crate) fn set_accessible_name(_id: NativeId, _name: &str) -> Result<()> {
     // Accessibility is not ported on macOS yet; the gate.
     Err(Error::Unsupported("set_accessible_name"))

@@ -53,3 +53,9 @@ does not exist yet; each is a candidate for the batch that
 implements it. The ported examples build with everything else via
 `cargo build --all-targets` (CI) and run with
 `cargo run --example <name>`.
+
+xui-native examples (no walk counterpart):
+
+| example | what it shows |
+| --- | --- |
+| `timer` | `MainWindow::start_timer` — a label ticking on the UI thread, self-stop from the handler, the Stop button, and the macOS `Unsupported` gate (REVIEW.md gh-6) |
