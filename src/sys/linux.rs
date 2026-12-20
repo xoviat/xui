@@ -14,6 +14,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::OnceLock;
+use std::time::Duration;
 
 use gtk4::gio;
 use gtk4::glib;
@@ -723,6 +724,20 @@ pub(crate) fn create_widget(
         });
     });
     Ok(id)
+}
+
+/// The top-level form id for `id` — layout passes start at the
+/// window (`start_layout` debug-asserts a window kind), so a
+/// deferred re-layout reached from a nested widget must target
+/// the form root.
+fn form_root(mut id: NativeId) -> NativeId {
+    while let Some(core) = lookup(id) {
+        let Some(parent) = core.parent.borrow().upgrade() else {
+            break;
+        };
+        id = parent.id;
+    }
+    id
 }
 
 /// Schedules a layout pass for the form: deferred on the main loop,
@@ -1811,6 +1826,42 @@ pub(crate) fn tabwidget_add(tab: NativeId, page: NativeId, title: &str) -> Resul
         return Err(Error::Invalid("page widget is gone".into()));
     };
     notebook.append_page(&page, Some(&gtk4::Label::new(Some(title))));
+    // gh-1: the form's first layout pass runs before the notebook
+    // has allocated the page (its client size is still zero, so
+    // the page's children would be laid out at 0x0 and never
+    // again — the window size does not change to retrigger the
+    // layout tick; `map` fires even earlier than the allocation).
+    // The page's allocated width becoming non-zero means the
+    // notebook has placed it: re-run the form's layout then.
+    // Windows needs no such hook: TCM_ADJUSTRECT runs
+    // synchronously inside the pass itself.
+    let root = form_root(tab);
+    let page_for_map = page.clone();
+    let _ = page.connect_map(move |_| {
+        let root = root;
+        let page = page_for_map.clone();
+        let mut attempts = 0;
+        // `map` fires before the allocation lands, so poll the
+        // page's allocated size on the main loop and re-run the
+        // form's layout once it is real (a tick callback would
+        // be the natural choice, but the frame clock does not
+        // run it in headless test environments; the main-loop
+        // timeout always does). Bounded: after ~1s of a page
+        // that never allocates, give up — switching tabs
+        // requests a layout anyway.
+        glib::timeout_add_local(Duration::from_millis(16), move || {
+            attempts += 1;
+            let width = page.width();
+            if width > 0 {
+                schedule_layout(root);
+                glib::ControlFlow::Break
+            } else if attempts >= 60 {
+                glib::ControlFlow::Break
+            } else {
+                glib::ControlFlow::Continue
+            }
+        });
+    });
     Ok(())
 }
 

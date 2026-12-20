@@ -12,8 +12,8 @@ use std::time::Duration;
 
 use support::UiTestLock;
 use xui::{
-    Application, BoxLayout, Composite, Container, GridLayout, Label, MainWindow, Size96, Slider,
-    VSpacer,
+    Application, BoxLayout, Composite, Container, Form, GridLayout, Label, LineEdit, MainWindow,
+    Size96, Slider, VSpacer,
 };
 
 #[test]
@@ -70,6 +70,21 @@ fn grid_flow_ranges_and_errors() {
         let (row, column) = grid.place_next(1);
         grid.set_range(&labels[2], row, column, 1, 1).expect("move");
         assert_eq!(grid.range(&labels[2]), Some((row, column, 1, 1)));
+
+        // gh-10: the Form helper places label+control rows in
+        // one call — same flow, no manual place_next/set_range.
+        let form_box = Composite::new(&mw).expect("Form composite");
+        let form = Form::new(&form_box, 2).expect("Form::new");
+        let name = LineEdit::new(&form_box).expect("LineEdit::new");
+        form.row("Name", &name).expect("row Name");
+        let peer = LineEdit::new(&form_box).expect("LineEdit::new");
+        form.row("Peer", &peer).expect("row Peer");
+        assert_eq!(form.grid().range(&name), Some((0, 1, 1, 1)), "first control");
+        assert_eq!(form.grid().range(&peer), Some((1, 1, 1, 1)), "second control");
+        assert_eq!(form.grid().columns(), 2, "the form's columns");
+        // The form needs at least two columns.
+        let bad = Composite::new(&mw).expect("Composite::new");
+        assert!(Form::new(&bad, 1).is_err(), "one column must fail");
 
         let _ = gtk4::glib::timeout_add_local(Duration::from_millis(500), || {
             Application::get().exit(0);

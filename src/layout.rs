@@ -434,6 +434,37 @@ fn layout_container(container: &Rc<Core>, layout: &Rc<BoxLayout>, size: Size, ct
 /// layout kinds recurse here (the box pass and the grid solver
 /// share it).
 pub(crate) fn layout_child_recursively(child: &Rc<Core>, size: Size, ctx: &mut LayoutCtx) {
+    if child.kind == Kind::TabWidget {
+        // A tab widget receives its bounds from the parent's
+        // layout and positions its pages from them (walk's
+        // TCM_ADJUSTRECT path); what never happened was the pass
+        // over the CURRENT page's own children — `TabWidget` is
+        // not a `Kind::is_container()` member, so the recursion
+        // used to stop here and pages rendered empty (gh-1).
+        // Only the visible page needs it: switching tabs goes
+        // through `apply_current`, which requests a layout.
+        let page = child
+            .children
+            .borrow()
+            .iter()
+            .find(|page| page.visible.get())
+            .cloned();
+        if let Some(page) = page {
+            // The page's live client size, not its geometry:
+            // Windows positions pages through TCM_ADJUSTRECT
+            // (which updates geometry), but GTK's notebook
+            // allocates the page natively and our geometry
+            // stays at the creation values — asking the
+            // platform works on both (gh-1).
+            let page_size = crate::sys::client_size(page.id);
+            if let Some(page_layout) = page.layout.borrow().clone() {
+                layout_container(&page, &page_layout, page_size, ctx);
+            } else if let Some(page_grid) = page.grid.borrow().clone() {
+                crate::gridlayout::layout_grid_container(&page, &page_grid, page_size, ctx);
+            }
+        }
+        return;
+    }
     if !child.kind.is_container() {
         return;
     }

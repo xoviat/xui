@@ -104,7 +104,7 @@ pub use color::Color;
 pub use core::{Container, RadioButtonGroup, Widget};
 pub use error::{Error, Result};
 pub use event::{Event, PayloadEvent, PayloadSubscription, Subscription};
-pub use gridlayout::GridLayout;
+pub use gridlayout::{Form, GridLayout};
 pub use icon::Icon;
 pub use progressindicator::{ProgressHandle, ProgressIndicator, ProgressState};
 pub use geometry::{

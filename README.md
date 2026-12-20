@@ -22,7 +22,9 @@ Three backends work end to end on CI (Windows, Linux, macOS):
   (from images or files, applied with `MainWindow::set_icon` —
   Windows renders it; GTK4/macOS have no per-window icon API),
   `NumberEdit` (value, range,
-  increment), `GridLayout` (cells, spans, walk's flow),
+  increment), `GridLayout` (cells, spans, walk's flow) with a
+  `Form` row helper (`form.row("Name", &edit)` places a label
+  and its control in one call),
   `HSpacer`/`VSpacer`, `TableView` (columns, rows, checkboxes,
   multi-selection through a `TableModel`), `CheckBox`,
   `RadioButton` (with walk's group
@@ -45,9 +47,10 @@ Three backends work end to end on CI (Windows, Linux, macOS):
   hand-derived expectations and walk's own output
   (`tests/data/walk_golden.rs`).
 - **Win32**: message loop with dialog keys (Tab/Enter), per-monitor
-  DPI, default font, `WM_COMMAND`/scroll routing, the application
-  manifest as a real `RT_MANIFEST`, `PrintWindow` screenshots that
-  work while the window is hidden.
+  DPI, default font, `WM_COMMAND`/scroll routing, an application
+  manifest embedded as a real `RT_MANIFEST` **for xui's own
+  binaries** (hosts embed theirs too — see below), `PrintWindow`
+  screenshots that work while the window is hidden.
 - **GTK 4**: `GtkFixed` placement under walk's own layout engine,
   GTK measurement, resize tracking through a tick callback, signal
   wiring — tested end to end on CI under Xvfb, with a guard that
@@ -147,6 +150,53 @@ Three backends work end to end on CI (Windows, Linux, macOS):
   the name and role to its accessible properties, and macOS is
   gated. The values are stored portably, so the getters round-trip
   everywhere.
+
+### The application manifest: hosts embed their own
+
+`winresource`'s link arguments are package-scoped — a library
+build script cannot inject a resource into a dependent crate's
+executable. This repository's `build.rs` therefore themes **its
+own** binaries (examples, tests); a host application gets the
+Win95 look (classic buttons, tabs and progress bars) unless it
+embeds the same manifest itself. Add `winresource` to the host's
+build-dependencies:
+
+```toml
+[build-dependencies]
+winresource = "0.1"
+```
+
+and copy xui's `embed_manifest` into the host's `build.rs` —
+the manifest xui uses, verbatim:
+
+```rust
+fn main() {
+    #[cfg(windows)]
+    {
+        let mut res = winresource::WindowsResource::new();
+        res.set_manifest(r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
+    <assemblyIdentity version="0.1.0.0" processorArchitecture="*" name="xui" type="win32"/>
+    <dependency>
+        <dependentAssembly>
+            <assemblyIdentity type="win32" name="Microsoft.Windows.Common-Controls" version="6.0.0.0" processorArchitecture="*" publicKeyToken="6595b64144ccf1df" language="*"/>
+        </dependentAssembly>
+    </dependency>
+    <application xmlns="urn:schemas-microsoft-com:asm.v3">
+        <windowsSettings>
+            <dpiAwareness xmlns="http://schemas.microsoft.com/SMI/2016/WindowsSettings">PerMonitorV2, PerMonitor</dpiAwareness>
+            <dpiAware xmlns="http://schemas.microsoft.com/SMI/2005/WindowsSettings">True</dpiAware>
+        </windowsSettings>
+    </application>
+</assembly>"#);
+        res.compile().expect("failed to embed application manifest");
+    }
+    println!("cargo:rerun-if-changed=build.rs");
+}
+```
+
+`assemblyIdentity`'s `name` is the host's own assembly name —
+keep the rest verbatim.
 
 ## Example
 

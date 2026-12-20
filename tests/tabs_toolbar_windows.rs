@@ -110,6 +110,20 @@ fn tabs_and_toolbar_route_to_actions() {
     assert!(first_visible, "the current page never showed");
     assert!(second_hidden, "the new page stayed visible");
 
+    // gh-1 regression: the current page's contents must be laid
+    // out — they used to keep their creation (zero) bounds
+    // forever because the recursion stopped at the TabWidget.
+    let mut laid_out = false;
+    for _ in 0..30 {
+        let (_, _, w, h) = one_label.screen_bounds();
+        if w > 0 && h > 0 {
+            laid_out = true;
+            break;
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+    assert!(laid_out, "the page's label is laid out (gh-1)");
+
     // A user switch: select on the strip (silent, as TCM_SETCURSEL
     // is), then the TCN_SELCHANGE it would send to its parent —
     // which lands in our wrapper's dispatch through TAB_OF.
