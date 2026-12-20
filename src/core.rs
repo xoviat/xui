@@ -31,6 +31,7 @@ pub enum Kind {
     LogView,
     LinkLabel,
     ListBox,
+    ComboBox,
     TableView,
     ProgressBar,
     Slider,
