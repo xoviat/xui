@@ -72,6 +72,10 @@ impl TextEdit {
         // line count changes.
         if self.0.compact_height.get() {
             self.request_layout();
+            // The relayout may resize the control after the native
+            // text change invalidated its *old* bounds; invalidate
+            // the final area so the first frame is complete (gh-16).
+            sys::invalidate(self.0.id);
         }
         Ok(())
     }
