@@ -2,6 +2,7 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::rc::Rc;
 use std::sync::{Mutex, OnceLock};
 
 use crate::sys;
@@ -33,7 +34,11 @@ pub(crate) fn synchronize(
 /// registered under (UI thread only).
 struct WakeEntry {
     generation: u32,
-    handlers: Vec<Box<dyn Fn()>>,
+    // `Rc`, not `Box`: the drain clones the list out of the
+    // registry before running it, so a handler that destroys a
+    // window (Core::drop -> forget_window -> borrow_mut) cannot
+    // trip the RefCell (gh-15).
+    handlers: Vec<Rc<dyn Fn()>>,
 }
 
 thread_local! {
@@ -72,7 +77,7 @@ pub(crate) fn add_wake_handler(
                 handlers: Vec::new(),
             })
             .handlers
-            .push(handler);
+            .push(Rc::from(handler));
     });
 }
 
@@ -91,13 +96,24 @@ pub(crate) fn drain_synchronized(window: crate::sys::NativeId) {
     }
     // try_with: message handlers can run while thread locals are
     // tearing down (the stage-39 crash class).
-    let _ = WAKE_HANDLERS.try_with(|handlers| {
-        if let Some(entry) = handlers.borrow().get(&window) {
-            for handler in &entry.handlers {
-                handler();
-            }
-        }
-    });
+    //
+    // Clone the handler list out of the registry first (the
+    // SYNCHRONIZED queue above takes itself out the same way):
+    // a handler may destroy a window — Core::drop ->
+    // forget_window borrows the registry mutably — and that must
+    // not panic under an active borrow (gh-15).
+    let handlers: Vec<Rc<dyn Fn()>> = WAKE_HANDLERS
+        .try_with(|handlers| {
+            handlers
+                .borrow()
+                .get(&window)
+                .map(|entry| entry.handlers.clone())
+                .unwrap_or_default()
+        })
+        .unwrap_or_default();
+    for handler in handlers {
+        handler();
+    }
 }
 
 /// The window with this native id is gone: drop the portable
@@ -212,5 +228,28 @@ mod tests {
         forget_window(7);
         drain_synchronized(7);
         assert_eq!(fresh.get(), 1, "a forgotten window runs nothing");
+    }
+
+    /// gh-15: a handler that destroys a window while the wake is
+    /// running — what `Core::drop` -> `forget_window` does —
+    /// must not panic under the registry's borrow, and the entry
+    /// must stay removed afterwards.
+    #[test]
+    fn a_handler_may_forget_its_window_while_running() {
+        let ran: Rc<Cell<u32>> = Rc::new(Cell::new(0));
+        add_wake_handler(9, 1, {
+            let ran = ran.clone();
+            Box::new(move || {
+                forget_window(9);
+                ran.set(ran.get() + 1);
+            })
+        });
+        drain_synchronized(9);
+        assert_eq!(ran.get(), 1, "the handler ran to completion");
+
+        // forget_window during the run really removed the entry:
+        // nothing runs on the next drain.
+        drain_synchronized(9);
+        assert_eq!(ran.get(), 1, "the forgotten window runs nothing");
     }
 }
