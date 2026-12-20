@@ -74,6 +74,10 @@ impl LinkLabel {
         sys::set_text(self.0.id, text)?;
         *self.0.link_text.borrow_mut() = text.to_string();
         self.request_layout();
+        // The relayout may resize the control after the native
+        // text change invalidated its *old* bounds; invalidate
+        // the final area so the first frame is complete (gh-16).
+        sys::invalidate(self.0.id);
         self.0.raise_text_changed();
         Ok(())
     }

@@ -162,4 +162,10 @@ pub(crate) fn apply_current(tab: &Rc<Core>, index: usize) {
     }
     tab.raise_current_page_changed();
     crate::layout::request_layout(tab);
+    // The page became visible before the layout resized it: its
+    // show-time invalidation covered the old bounds only (the
+    // gh-16 class).
+    if let Some(page) = pages.get(index) {
+        sys::invalidate(page.id);
+    }
 }

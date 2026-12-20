@@ -105,8 +105,8 @@ impl ImageView {
             return;
         }
         self.0.imageview.borrow_mut().mode = mode;
-        self.invalidate();
         self.request_layout();
+        self.invalidate();
     }
 
     /// Returns the margin around the image, in 1/96 inch units.
@@ -127,10 +127,10 @@ impl ImageView {
             let mut state = self.0.imageview.borrow_mut();
             state.margin96 = margin;
         }
-        self.invalidate();
         if self.mode() == ImageViewMode::Ideal {
             self.request_layout();
         }
+        self.invalidate();
         self.0.raise_margin_changed();
     }
 
@@ -155,10 +155,10 @@ impl ImageView {
         let size96 = Size::new(pixels.width() as i32, pixels.height() as i32);
         let old_size = self.0.imageview.borrow().image.as_ref().map(|img| img.size96);
         self.0.imageview.borrow_mut().image = Some(LoadedImage { pixels, size96 });
-        self.invalidate();
         if self.mode() == ImageViewMode::Ideal && old_size != Some(size96) {
             self.request_layout();
         }
+        self.invalidate();
         self.0.raise_image_changed();
     }
 
@@ -172,10 +172,10 @@ impl ImageView {
         }
         let old_size = self.0.imageview.borrow().image.as_ref().map(|img| img.size96);
         self.0.imageview.borrow_mut().image = None;
-        self.invalidate();
         if self.mode() == ImageViewMode::Ideal && old_size.is_some() {
             self.request_layout();
         }
+        self.invalidate();
         self.0.raise_image_changed();
     }
 
