@@ -686,6 +686,14 @@ pub(crate) fn password(_id: NativeId) -> bool {
     false
 }
 
+pub(crate) fn set_indeterminate(_id: NativeId, _indeterminate: bool) -> Result<()> {
+    Err(Error::Unsupported("not implemented on macOS yet"))
+}
+
+pub(crate) fn indeterminate(_id: NativeId) -> bool {
+    false
+}
+
 pub(crate) fn invalidate(_id: NativeId) {
     // CustomWidget construction returns Unsupported on macOS, so
     // there is nothing to repaint yet.

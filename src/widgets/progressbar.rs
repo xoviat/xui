@@ -44,6 +44,20 @@ impl ProgressBar {
     pub fn set_value(&self, value: i32) {
         sys::set_value(self.0.id, value);
     }
+
+    /// Whether the bar runs in walk's indeterminate mode — the
+    /// self-animating marquee, where range and value do not
+    /// apply.
+    pub fn indeterminate(&self) -> bool {
+        sys::indeterminate(self.0.id)
+    }
+
+    /// Switches between determinate progress and the
+    /// indeterminate marquee (walk's `PBS_MARQUEE` + `Pulse`).
+    /// Not implemented on macOS yet.
+    pub fn set_indeterminate(&self, indeterminate: bool) -> Result<()> {
+        sys::set_indeterminate(self.0.id, indeterminate)
+    }
 }
 
 impl crate::core::sealed::Sealed for ProgressBar {}

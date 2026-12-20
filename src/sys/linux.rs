@@ -122,6 +122,11 @@ thread_local! {
     /// fraction, so walk's min/max live here.
     static PROGRESS_RANGE: RefCell<HashMap<NativeId, (i32, i32)>> =
         RefCell::new(HashMap::new());
+
+    /// The active indeterminate pulse timers (gh-5): GTK has no
+    /// marquee style, so the timer entry is the state.
+    static PULSE_TIMERS: RefCell<HashMap<NativeId, glib::SourceId>> =
+        RefCell::new(HashMap::new());
 }
 
 thread_local! {
@@ -2525,6 +2530,43 @@ pub(crate) fn set_value(id: NativeId, value: i32) {
         }
         None | Some(_) => {}
     }
+}
+
+/// Walk's indeterminate mode: a main-loop timer pulses the bar
+/// while the flag is set. Each tick looks the widget up by id,
+/// so a destroyed bar ends its own timer instead of being kept
+/// alive by it.
+pub(crate) fn set_indeterminate(id: NativeId, indeterminate: bool) -> Result<()> {
+    if kind_of(id) != Some(Kind::ProgressBar) {
+        return Err(Error::Unsupported(
+            "set_indeterminate on a non-progressbar",
+        ));
+    }
+    if indeterminate {
+        let already = PULSE_TIMERS.with(|timers| timers.borrow().contains_key(&id));
+        if already {
+            return Ok(());
+        }
+        let source = glib::timeout_add_local(Duration::from_millis(100), move || {
+            if let Ok(widget) = widget(id)
+                && let Ok(bar) = widget.downcast::<gtk4::ProgressBar>()
+            {
+                bar.pulse();
+                glib::ControlFlow::Continue
+            } else {
+                PULSE_TIMERS.with(|timers| timers.borrow_mut().remove(&id));
+                glib::ControlFlow::Break
+            }
+        });
+        PULSE_TIMERS.with(|timers| timers.borrow_mut().insert(id, source));
+    } else if let Some(source) = PULSE_TIMERS.with(|timers| timers.borrow_mut().remove(&id)) {
+        source.remove();
+    }
+    Ok(())
+}
+
+pub(crate) fn indeterminate(id: NativeId) -> bool {
+    PULSE_TIMERS.with(|timers| timers.borrow().contains_key(&id))
 }
 
 pub(crate) fn value(id: NativeId) -> i32 {

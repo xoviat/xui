@@ -18,7 +18,7 @@ use std::thread;
 use std::time::Duration;
 
 use support::UiTestLock;
-use windows::Win32::UI::Controls::{PBM_GETPOS, TB_ENDTRACK, TBM_GETRANGEMAX};
+use windows::Win32::UI::Controls::{PBM_GETPOS, PBS_MARQUEE, TB_ENDTRACK, TBM_GETRANGEMAX};
 use windows::Win32::UI::WindowsAndMessaging::{BM_GETCHECK, WM_HSCROLL};
 use xui::{
     AccRole, AccState, Alignment2D, BoxLayout, CheckBox, Color, Container, CustomWidget,
@@ -93,6 +93,17 @@ fn control_events_work() {
         });
 
         let progress = ProgressBar::new(&mw).expect("ProgressBar::new");
+        // Indeterminate mode round-trips through the native
+        // PBS_MARQUEE style bit (the getter reads it back).
+        // Done before the determinate values: starting the
+        // marquee discards the control's position, so a host
+        // that returns to determinate mode sets range and value
+        // afterwards — as this test then does.
+        assert!(!progress.indeterminate(), "starts determinate");
+        progress.set_indeterminate(true).expect("set_indeterminate");
+        assert!(progress.indeterminate(), "indeterminate after set");
+        progress.set_indeterminate(false).expect("unset indeterminate");
+        assert!(!progress.indeterminate(), "determinate again");
         progress.set_range(0, 100);
         progress.set_value(40);
 
@@ -259,6 +270,11 @@ fn control_events_work() {
         .find_child("msctls_progress32")
         .expect("no progress bar window");
     assert_eq!(progress.send(PBM_GETPOS, 0, 0), 40, "progress value");
+    assert_eq!(
+        progress.style() & PBS_MARQUEE,
+        0,
+        "the final state is the determinate style"
+    );
     let slider = window
         .find_child("msctls_trackbar32")
         .expect("no slider window");

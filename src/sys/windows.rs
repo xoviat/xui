@@ -26,7 +26,7 @@ use windows::Win32::Graphics::Gdi::{
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Controls::{
     BCM_GETIDEALSIZE, BST_CHECKED, BST_UNCHECKED, DRAWITEMSTRUCT, EM_GETPASSWORDCHAR,
-    EM_SETPASSWORDCHAR, EM_SETREADONLY,
+    EM_SETPASSWORDCHAR, EM_SETREADONLY, PBM_SETMARQUEE, PBS_MARQUEE,
     MEASUREITEMSTRUCT, ODA_DRAWENTIRE, ODS_SELECTED, ICC_BAR_CLASSES,
     ICC_LINK_CLASS, ICC_LISTVIEW_CLASSES, ICC_PROGRESS_CLASS, ICC_TAB_CLASSES,
     ICC_TREEVIEW_CLASSES, INITCOMMONCONTROLSEX, InitCommonControlsEx, LM_GETIDEALSIZE,
@@ -3442,6 +3442,35 @@ fn send_msg(id: NativeId, msg: u32, wp: usize, lp: isize) -> isize {
 /// The kind of a range widget, from the registry.
 fn kind_of(id: NativeId) -> Option<Kind> {
     lookup(id).map(|core| core.kind)
+}
+
+/// Walk's indeterminate mode: `PBS_MARQUEE` turns the control
+/// into a self-animating marquee (`PBM_SETMARQUEE` starts and
+/// stops the animation). The style bit is the state, so
+/// `indeterminate` reads the control back — no stored flag.
+pub(crate) fn set_indeterminate(id: NativeId, indeterminate: bool) -> Result<()> {
+    unsafe {
+        let hwnd = HWND(id as _);
+        let style = GetWindowLongW(hwnd, GWL_STYLE) as u32;
+        let style = if indeterminate {
+            style | PBS_MARQUEE
+        } else {
+            style & !PBS_MARQUEE
+        };
+        let _ = SetWindowLongW(hwnd, GWL_STYLE, style as i32);
+        let _ = SendMessageW(
+            hwnd,
+            PBM_SETMARQUEE,
+            Some(WPARAM(indeterminate as usize)),
+            None,
+        );
+        let _ = InvalidateRect(Some(hwnd), None, true);
+    }
+    Ok(())
+}
+
+pub(crate) fn indeterminate(id: NativeId) -> bool {
+    unsafe { GetWindowLongW(HWND(id as _), GWL_STYLE) as u32 & PBS_MARQUEE != 0 }
 }
 
 pub(crate) fn set_range(id: NativeId, min: i32, max: i32) {
