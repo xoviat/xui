@@ -77,6 +77,8 @@ pub(crate) struct FileDialogSpec<'a> {
     /// `"Text files (*.txt)|*.txt|All files (*.*)|*.*"`.
     pub filter: &'a str,
     pub filter_index: i32,
+    /// walk's `DefaultExtension`, without the leading dot.
+    pub default_extension: &'a str,
 }
 
 /// A file dialog, port of walk's `FileDialog`. The filter uses
@@ -91,6 +93,7 @@ pub struct FileDialog {
     initial_dir_path: std::path::PathBuf,
     filter: String,
     filter_index: i32,
+    default_extension: String,
     file_paths: Vec<std::path::PathBuf>,
 }
 
@@ -121,6 +124,27 @@ impl FileDialog {
     /// Sets the initially selected filter (1-based, as in walk).
     pub fn set_filter_index(&mut self, index: i32) {
         self.filter_index = index;
+    }
+
+    /// The extension the save dialog appends when the typed name
+    /// has none (walk's `DefaultExtension`), without the leading
+    /// dot; empty when unset.
+    pub fn default_extension(&self) -> &str {
+        &self.default_extension
+    }
+
+    /// Sets the extension the save dialog appends when the user
+    /// types no name ending in one (walk's `DefaultExtension`);
+    /// the leading dot is optional. Windows hands it to the
+    /// native dialog (`lpstrDefExt`). GTK has no native
+    /// counterpart, so xui appends it after the dialog returns
+    /// when the typed name carries no dot and the filter spec
+    /// has no catch-all pattern (`*.*` or `*`) — with a
+    /// catch-all present the user may have chosen it, and
+    /// appending would be wrong. Open dialogs are unaffected on
+    /// both backends.
+    pub fn set_default_extension(&mut self, extension: impl Into<String>) {
+        self.default_extension = extension.into();
     }
 
     /// The paths of the last accepted dialog (empty when
@@ -157,6 +181,7 @@ impl FileDialog {
             initial_dir_path: &self.initial_dir_path,
             filter: &self.filter,
             filter_index: self.filter_index,
+            default_extension: &self.default_extension,
         };
         let (paths, filter_index) = sys::show_file_dialog(None, kind, &spec)?;
         self.filter_index = filter_index;

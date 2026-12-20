@@ -2254,6 +2254,17 @@ pub(crate) fn show_file_dialog(
 
     let slot: Rc<RefCell<Option<DialogAnswer>>> = Rc::new(RefCell::new(None));
     let done = slot.clone();
+    // walk's DefaultExtension (gh-8): copied into the save arm
+    // (the closure is 'static) — the extension without its
+    // leading dot, and whether the filter spec contains a
+    // catch-all pattern, where appending would be wrong.
+    let default_extension = spec.default_extension.trim_start_matches('.').to_owned();
+    let has_catch_all = spec
+        .filter
+        .split('|')
+        .skip(1)
+        .step_by(2)
+        .any(|pattern| pattern == "*.*" || pattern == "*");
     match kind {
         FileDialogKind::Open => dialog.open(
             None::<&gtk4::Window>,
@@ -2272,8 +2283,25 @@ pub(crate) fn show_file_dialog(
             None::<&gtk4::Window>,
             None::<&gio::Cancellable>,
             move |answer| {
-                *done.borrow_mut() =
-                    Some(answer.map(|file| file_paths(vec![file])));
+                let paths = answer.map(|file| file_paths(vec![file])).map(|mut paths| {
+                    if !default_extension.is_empty()
+                        && !has_catch_all
+                        && let Some(first) = paths.first_mut()
+                        // The name carries no dot at all — the
+                        // same condition Win32's lpstrDefExt
+                        // uses (a dotfile counts as dotted).
+                        && first
+                            .file_name()
+                            .is_some_and(|name| !name.to_string_lossy().contains('.'))
+                    {
+                        let mut name = first.clone().into_os_string();
+                        name.push(".");
+                        name.push(&default_extension);
+                        *first = name.into();
+                    }
+                    paths
+                });
+                *done.borrow_mut() = Some(paths);
             },
         ),
         FileDialogKind::BrowseFolder => dialog.select_folder(

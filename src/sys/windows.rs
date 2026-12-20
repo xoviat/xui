@@ -3165,6 +3165,24 @@ fn open_or_save(spec: &FileDialogSpec<'_>, kind: FileDialogKind) -> Result<(Vec<
             .chain(std::iter::once(0))
             .collect();
 
+        // walk's DefaultExtension: the dialog appends it when
+        // the typed name has none — without the leading dot,
+        // for saves only, and null when unset (so an unset
+        // extension behaves exactly as before).
+        let default_extension_units: Vec<u16> = spec
+            .default_extension
+            .trim_start_matches('.')
+            .encode_utf16()
+            .chain(std::iter::once(0))
+            .collect();
+        let default_extension = if spec.default_extension.is_empty()
+            || kind != FileDialogKind::Save
+        {
+            PCWSTR::null()
+        } else {
+            PCWSTR(default_extension_units.as_ptr())
+        };
+
         let mut flags = OFN_FILEMUSTEXIST | OFN_HIDEREADONLY | OFN_NOCHANGEDIR;
         if multiple {
             flags |= OFN_ALLOWMULTISELECT | OFN_EXPLORER;
@@ -3180,6 +3198,7 @@ fn open_or_save(spec: &FileDialogSpec<'_>, kind: FileDialogKind) -> Result<(Vec<
             } else {
                 PCWSTR(dir.as_ptr())
             },
+            lpstrDefExt: default_extension,
             lpstrTitle: if title.is_empty() {
                 PCWSTR::null()
             } else {

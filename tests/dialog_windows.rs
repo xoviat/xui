@@ -45,6 +45,12 @@ fn msg_box_and_file_dialog_answer() {
         let mut dialog = FileDialog::new();
         dialog.set_title("xui file dialog");
         dialog.set_filter("Text files (*.txt)|*.txt|All files (*.*)|*.*");
+        dialog.set_default_extension("txt");
+        assert_eq!(
+            dialog.default_extension(),
+            "txt",
+            "default extension round-trips"
+        );
         let paths = dialog.show_open().expect("show_open");
         assert!(dialog.file_paths().is_empty() || !paths.is_empty());
 
