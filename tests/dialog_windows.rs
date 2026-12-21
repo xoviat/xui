@@ -91,3 +91,62 @@ fn msg_box_and_file_dialog_answer() {
 
     app.join().expect("application thread panicked");
 }
+
+#[test]
+fn folder_picker_is_new_style_and_owned() {
+    // One UI test at a time, across threads and processes.
+    let _lock = UiTestLock::acquire();
+
+    let (tx, rx) = mpsc::channel();
+    let (done_tx, done_rx) = mpsc::channel();
+    let app = thread::spawn(move || {
+        let mw = MainWindow::new().expect("MainWindow::new");
+        mw.set_title("xui folder owner").expect("set_title");
+        let mut dialog = FileDialog::new();
+        dialog.set_title("xui folder picker");
+        let paths = dialog
+            .show_browse_folder_in(&mw)
+            .expect("show_browse_folder_in");
+        tx.send(paths).expect("send paths");
+        // Keep the owner window alive until the test has read
+        // its state back.
+        let _ = done_rx.recv_timeout(Duration::from_secs(5));
+    });
+
+    // The caption IS the title: only walk's modern IFileDialog
+    // shows it — the classic SHBrowseForFolder window is
+    // captioned "Browse For Folder" and demotes the title to
+    // instruction text, so finding this window by its title
+    // pins the style.
+    let owner = support::Window::wait_for_title("xui folder owner", Duration::from_secs(5));
+    let picker = support::Window::wait_for_title("xui folder picker", Duration::from_secs(5));
+    picker.wait_visible(Duration::from_secs(5));
+    // The owner is disabled for the modal run; poll briefly in
+    // case the picker window becomes visible a beat ahead of
+    // the disable.
+    let disable_deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while owner.is_enabled() && std::time::Instant::now() < disable_deadline {
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert!(
+        !owner.is_enabled(),
+        "the owner is disabled while the picker is modal to it"
+    );
+
+    find_button(&picker, "Cancel").click();
+
+    let paths = rx
+        .recv_timeout(Duration::from_secs(10))
+        .expect("the picker answers");
+    assert!(
+        paths.is_empty(),
+        "a cancelled picker returns no paths, got {paths:?}"
+    );
+    assert!(
+        owner.is_enabled(),
+        "the owner re-enables when the picker closes"
+    );
+
+    let _ = done_tx.send(());
+    app.join().expect("application thread panicked");
+}

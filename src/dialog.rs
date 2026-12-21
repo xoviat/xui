@@ -172,14 +172,36 @@ impl FileDialog {
         self.show(FileDialogKind::Open)
     }
 
+    /// Shows the open dialog owned by `owner` — walk's
+    /// `ShowOpen(owner)`: modal to that window.
+    pub fn show_open_in(&mut self, owner: &dyn Widget) -> Result<Vec<std::path::PathBuf>> {
+        self.show_in(Some(owner), FileDialogKind::Open)
+    }
+
     /// Shows the open dialog for multiple files.
     pub fn show_open_multiple(&mut self) -> Result<Vec<std::path::PathBuf>> {
         self.show(FileDialogKind::OpenMultiple)
     }
 
+    /// Shows the multiple-selection open dialog owned by
+    /// `owner` — walk's `ShowOpenMultiple(owner)`: modal to
+    /// that window.
+    pub fn show_open_multiple_in(
+        &mut self,
+        owner: &dyn Widget,
+    ) -> Result<Vec<std::path::PathBuf>> {
+        self.show_in(Some(owner), FileDialogKind::OpenMultiple)
+    }
+
     /// Shows the save dialog.
     pub fn show_save(&mut self) -> Result<Vec<std::path::PathBuf>> {
         self.show(FileDialogKind::Save)
+    }
+
+    /// Shows the save dialog owned by `owner` — walk's
+    /// `ShowSave(owner)`: modal to that window.
+    pub fn show_save_in(&mut self, owner: &dyn Widget) -> Result<Vec<std::path::PathBuf>> {
+        self.show_in(Some(owner), FileDialogKind::Save)
     }
 
     /// Shows the folder picker; the chosen folder is the single
@@ -188,7 +210,26 @@ impl FileDialog {
         self.show(FileDialogKind::BrowseFolder)
     }
 
+    /// Shows the folder picker owned by `owner` — walk's
+    /// `ShowBrowseFolder(owner)`: modal to that window.
+    pub fn show_browse_folder_in(
+        &mut self,
+        owner: &dyn Widget,
+    ) -> Result<Vec<std::path::PathBuf>> {
+        self.show_in(Some(owner), FileDialogKind::BrowseFolder)
+    }
+
     fn show(&mut self, kind: FileDialogKind) -> Result<Vec<std::path::PathBuf>> {
+        self.show_in(None, kind)
+    }
+
+    /// The owner-taking half of the show methods — walk's
+    /// `Show*(owner Form)`: the dialog is modal to `owner`.
+    fn show_in(
+        &mut self,
+        owner: Option<&dyn Widget>,
+        kind: FileDialogKind,
+    ) -> Result<Vec<std::path::PathBuf>> {
         let spec = FileDialogSpec {
             title: &self.title,
             file_path: &self.file_path,
@@ -197,7 +238,8 @@ impl FileDialog {
             filter_index: self.filter_index,
             default_extension: &self.default_extension,
         };
-        let (paths, filter_index) = sys::show_file_dialog(None, kind, &spec)?;
+        let (paths, filter_index) =
+            sys::show_file_dialog(owner.map(|owner| owner.core().id), kind, &spec)?;
         self.filter_index = filter_index;
         self.file_paths = paths.clone();
         Ok(paths)
