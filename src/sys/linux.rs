@@ -2309,11 +2309,16 @@ type DialogAnswer = std::result::Result<Vec<std::path::PathBuf>, glib::Error>;
 /// The filter index has no GTK counterpart and round-trips
 /// unchanged.
 pub(crate) fn show_file_dialog(
-    _owner: Option<NativeId>,
+    owner: Option<NativeId>,
     kind: FileDialogKind,
     spec: &FileDialogSpec<'_>,
 ) -> Result<(Vec<std::path::PathBuf>, i32)> {
     let dialog = gtk4::FileDialog::new();
+    // walk passes the owner Form as the dialog's transient
+    // parent; the `_in` methods supply it.
+    let owner_window = owner
+        .and_then(|id| widget(id).ok())
+        .and_then(|window| window.downcast::<gtk4::Window>().ok());
     if !spec.title.is_empty() {
         dialog.set_title(spec.title);
     }
@@ -2354,7 +2359,7 @@ pub(crate) fn show_file_dialog(
         .any(|pattern| pattern == "*.*" || pattern == "*");
     match kind {
         FileDialogKind::Open => dialog.open(
-            None::<&gtk4::Window>,
+            owner_window.as_ref(),
             None::<&gio::Cancellable>,
             move |answer| {
                 *done.borrow_mut() =
@@ -2362,12 +2367,12 @@ pub(crate) fn show_file_dialog(
             },
         ),
         FileDialogKind::OpenMultiple => dialog.open_multiple(
-            None::<&gtk4::Window>,
+            owner_window.as_ref(),
             None::<&gio::Cancellable>,
             move |answer| *done.borrow_mut() = Some(answer.map(|model| model_files(&model))),
         ),
         FileDialogKind::Save => dialog.save(
-            None::<&gtk4::Window>,
+            owner_window.as_ref(),
             None::<&gio::Cancellable>,
             move |answer| {
                 let paths = answer.map(|file| file_paths(vec![file])).map(|mut paths| {
@@ -2392,7 +2397,7 @@ pub(crate) fn show_file_dialog(
             },
         ),
         FileDialogKind::BrowseFolder => dialog.select_folder(
-            None::<&gtk4::Window>,
+            owner_window.as_ref(),
             None::<&gio::Cancellable>,
             move |answer| {
                 *done.borrow_mut() =

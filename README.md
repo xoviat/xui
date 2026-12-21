@@ -238,7 +238,7 @@ alignment) and stretch factors.
 | --- | --- | --- | --- | --- | --- | --- |
 | `ProgressIndicator` | completed, overlay_icon, state, total | — | handle | ✓ | ✓ | ✓ |
 | `msg_box` | — | — | msg_box | ✓ | ✓ | gated (`msg_box`) |
-| `FileDialog` | default_extension, file_path, filter, filter_index, initial_dir_path, title | — | file_paths, show_browse_folder, show_open, show_open_multiple, show_save | ✓ | ✓ | gated (`show_file_dialog`) |
+| `FileDialog` | default_extension, file_path, filter, filter_index, initial_dir_path, title | — | file_paths, show_browse_folder, show_browse_folder_in, show_open, show_open_in, show_open_multiple, show_open_multiple_in, show_save, show_save_in | ✓ | ✓ | gated (`show_file_dialog`) |
 | `WebView` | — | navigation_completed, navigation_failed | load_html, navigate, navigate_to_file, navigation_error, phase, title, uri | ✓ | ✓ | gated (`webview_create`) |
 | `Action` | checkable, checked, enabled, text, visible | triggered | — | ✓ | ✓ | gated (`set_menu`) |
 | `Menu` | — | — | action, separator, submenu | ✓ | ✓ | gated (`set_menu`) |

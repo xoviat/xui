@@ -73,12 +73,14 @@ use windows::Win32::UI::Controls::Dialogs::{
 };
 use windows::Win32::UI::HiDpi::{AdjustWindowRectExForDpi, GetDpiForSystem, GetDpiForWindow};
 use windows::Win32::UI::Shell::{
-    BIF_RETURNONLYFSDIRS, BROWSEINFOW, SHBrowseForFolderW, SHGetPathFromIDListW,
+    FileOpenDialog, FILEOPENDIALOGOPTIONS, FOS_FORCEFILESYSTEM, FOS_NOCHANGEDIR,
+    FOS_PATHMUSTEXIST, FOS_PICKFOLDERS, IFileDialog, IShellItem, SHCreateItemFromParsingName,
+    SIGDN_FILESYSPATH,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, GetFocus, IsWindowEnabled, SetFocus, VK_RETURN};
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::Win32::UI::WindowsAndMessaging::{WM_DRAWITEM, WM_MEASUREITEM, WM_SETFOCUS};
-use windows::core::{BOOL, PCWSTR, PWSTR, w};
+use windows::core::{BOOL, HRESULT, PCWSTR, PWSTR, w};
 
 use super::{Measure, lookup};
 use crate::accessibility::{AccRole, AccState};
@@ -3188,17 +3190,21 @@ pub(crate) fn msg_box(
 /// folder picker), returning the chosen paths — empty when
 /// cancelled.
 pub(crate) fn show_file_dialog(
-    _owner: Option<NativeId>,
+    owner: Option<NativeId>,
     kind: FileDialogKind,
     spec: &FileDialogSpec<'_>,
 ) -> Result<(Vec<PathBuf>, i32)> {
     match kind {
-        FileDialogKind::BrowseFolder => browse_folder(spec),
-        _ => open_or_save(spec, kind),
+        FileDialogKind::BrowseFolder => browse_folder(owner, spec),
+        _ => open_or_save(owner, spec, kind),
     }
 }
 
-fn open_or_save(spec: &FileDialogSpec<'_>, kind: FileDialogKind) -> Result<(Vec<PathBuf>, i32)> {
+fn open_or_save(
+    owner: Option<NativeId>,
+    spec: &FileDialogSpec<'_>,
+    kind: FileDialogKind,
+) -> Result<(Vec<PathBuf>, i32)> {
     unsafe {
         let multiple = kind == FileDialogKind::OpenMultiple;
         let mut buffer = vec![0u16; if multiple { 65536 } else { 1024 }];
@@ -3250,6 +3256,11 @@ fn open_or_save(spec: &FileDialogSpec<'_>, kind: FileDialogKind) -> Result<(Vec<
         }
         let mut ofn = OPENFILENAMEW {
             lStructSize: std::mem::size_of::<OPENFILENAMEW>() as u32,
+            // walk passes the owner Form; the `_in` methods
+            // supply it (None = the ownerless dialog before).
+            hwndOwner: owner
+                .map(|id| HWND(id as *mut _))
+                .unwrap_or(HWND(std::ptr::null_mut())),
             lpstrFilter: PCWSTR(filter.as_ptr()),
             nFilterIndex: spec.filter_index as u32,
             lpstrFile: PWSTR(buffer.as_mut_ptr()),
@@ -3318,36 +3329,95 @@ fn open_or_save(spec: &FileDialogSpec<'_>, kind: FileDialogKind) -> Result<(Vec<
     }
 }
 
-fn browse_folder(spec: &FileDialogSpec<'_>) -> Result<(Vec<PathBuf>, i32)> {
+fn browse_folder(owner: Option<NativeId>, spec: &FileDialogSpec<'_>) -> Result<(Vec<PathBuf>, i32)> {
     unsafe {
-        let mut display = [0u16; 260];
-        let title: Vec<u16> = spec.title.encode_utf16().chain(std::iter::once(0)).collect();
-        // walk shows the folder picker through COM's IFileDialog;
-        // the classic shell picker needs no COM initialization and
-        // behaves the same for choosing a directory.
-        let browse = BROWSEINFOW {
-            hwndOwner: HWND(std::ptr::null_mut()),
-            pidlRoot: std::ptr::null_mut(),
-            pszDisplayName: PWSTR(display.as_mut_ptr()),
-            lpszTitle: PCWSTR(title.as_ptr()),
-            ulFlags: BIF_RETURNONLYFSDIRS,
-            ..Default::default()
+        // walk's ShowBrowseFolder: the modern IFileDialog with
+        // FOS_PICKFOLDERS — the file-open dialog with a "Select
+        // Folder" button — not the classic SHBrowseForFolder
+        // tree picker (which xui used early on and which shows
+        // the title only as instruction text, with no owner and
+        // no initial directory).
+        //
+        // COM must be initialized on this thread (walk calls
+        // OleInitialize at startup); an existing apartment —
+        // S_FALSE or another mode — is fine for this in-process
+        // server, so the result is ignored, as in
+        // `acc_prop_services`.
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let dialog: IFileDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)
+            .map_err(|e| Error::Platform(format!("CoCreateInstance(FileOpenDialog): {e}")))?;
+
+        let options = dialog
+            .GetOptions()
+            .map_err(|e| Error::Platform(format!("IFileDialog::GetOptions: {e}")))?;
+        let options = FILEOPENDIALOGOPTIONS(
+            options.0
+                | FOS_PICKFOLDERS.0
+                | FOS_FORCEFILESYSTEM.0
+                | FOS_PATHMUSTEXIST.0
+                | FOS_NOCHANGEDIR.0,
+        );
+        dialog
+            .SetOptions(options)
+            .map_err(|e| Error::Platform(format!("IFileDialog::SetOptions: {e}")))?;
+
+        if !spec.title.is_empty() {
+            let title: Vec<u16> = spec.title.encode_utf16().chain(std::iter::once(0)).collect();
+            dialog
+                .SetTitle(PCWSTR(title.as_ptr()))
+                .map_err(|e| Error::Platform(format!("IFileDialog::SetTitle: {e}")))?;
+        }
+
+        if !spec.initial_dir_path.as_os_str().is_empty() {
+            // A folder that does not exist is ignored; the
+            // dialog then starts in its default folder (walk's
+            // note on InitialDirPath).
+            let dir: Vec<u16> = spec
+                .initial_dir_path
+                .as_os_str()
+                .encode_wide()
+                .chain(std::iter::once(0))
+                .collect();
+            if let Ok(item) =
+                SHCreateItemFromParsingName::<_, _, IShellItem>(PCWSTR(dir.as_ptr()), None)
+            {
+                let _ = dialog.SetFolder(&item);
+            }
+        }
+
+        let owner_hwnd = owner.map(|id| HWND(id as *mut _));
+        match dialog.Show(owner_hwnd) {
+            Ok(()) => {}
+            // The user cancelled: not an error — walk returns
+            // accepted=false and no path.
+            Err(error) if error.code() == HRESULT(0x8007_04C7u32 as i32) => {
+                return Ok((Vec::new(), spec.filter_index));
+            }
+            Err(error) => return Err(Error::Platform(format!("IFileDialog::Show: {error}"))),
+        }
+
+        let item: IShellItem = dialog
+            .GetResult()
+            .map_err(|e| Error::Platform(format!("IFileDialog::GetResult: {e}")))?;
+        let path = item
+            .GetDisplayName(SIGDN_FILESYSPATH)
+            .map_err(|e| Error::Platform(format!("IShellItem::GetDisplayName: {e}")))?;
+        let paths = if path.0.is_null() {
+            Vec::new()
+        } else {
+            let mut len = 0;
+            while *path.0.add(len) != 0 {
+                len += 1;
+            }
+            if len == 0 {
+                Vec::new()
+            } else {
+                let units = std::slice::from_raw_parts(path.0, len);
+                vec![PathBuf::from(OsString::from_wide(units))]
+            }
         };
-        let pidl = SHBrowseForFolderW(&browse);
-        if pidl.is_null() {
-            return Ok((Vec::new(), spec.filter_index));
-        }
-        let mut path = [0u16; 260];
-        let ok = SHGetPathFromIDListW(pidl, &mut path).as_bool();
-        CoTaskMemFree(Some(pidl as *const _));
-        if !ok {
-            return Ok((Vec::new(), spec.filter_index));
-        }
-        let len = path.iter().position(|&unit| unit == 0).unwrap_or(path.len());
-        Ok((
-            vec![PathBuf::from(OsString::from_wide(&path[..len]))],
-            spec.filter_index,
-        ))
+        CoTaskMemFree(Some(path.0 as *const _));
+        Ok((paths, spec.filter_index))
     }
 }
 
