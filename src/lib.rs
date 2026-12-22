@@ -78,6 +78,7 @@ pub mod declarative;
 pub mod platform;
 mod dialog;
 mod drives;
+mod shell;
 mod error;
 mod event;
 mod geometry;
@@ -121,6 +122,9 @@ pub use dialog::{
     IDNO, IDOK, IDRETRY, IDTRY, IDYES,
 };
 pub use drives::drive_names;
+pub use shell::{
+    move_to_recycle_bin, move_to_recycle_bin_in, shell_open, shell_open_in,
+};
 #[cfg(feature = "webview")]
 pub use webview::{WebView, WebViewPhase};
 pub use menu::{Action, ActionInner, Menu, MenuBar};

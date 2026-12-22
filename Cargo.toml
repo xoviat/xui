@@ -28,6 +28,7 @@ windows = { version = "0.101", features = [
     "Win32_System_Memory", # GlobalAlloc in the drop-files test
     "Win32_System_LibraryLoader",
     "Win32_System_Ole", # VARIANT for Dynamic Annotation
+    "Win32_System_Registry", # SHELLEXECUTEINFOW carries an HKEY
     "Win32_System_Variant",
     "Win32_UI_Controls",
     "Win32_UI_Controls_Dialogs", # the common open/save dialogs

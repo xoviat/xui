@@ -867,6 +867,17 @@ pub(crate) fn msg_box(
     Err(Error::Unsupported("msg_box"))
 }
 
+pub(crate) fn shell_open(_owner: Option<NativeId>, _target: &std::ffi::OsStr) -> Result<()> {
+    Err(Error::Unsupported("shell_open"))
+}
+
+pub(crate) fn move_to_recycle_bin(
+    _owner: Option<NativeId>,
+    _paths: &[std::path::PathBuf],
+) -> Result<()> {
+    Err(Error::Unsupported("move_to_recycle_bin"))
+}
+
 pub(crate) fn show_file_dialog(
     _owner: Option<NativeId>,
     _kind: crate::dialog::FileDialogKind,

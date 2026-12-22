@@ -2308,6 +2308,31 @@ type DialogAnswer = std::result::Result<Vec<std::path::PathBuf>, glib::Error>;
 /// answered through its callback while the main context spins.
 /// The filter index has no GTK counterpart and round-trips
 /// unchanged.
+pub(crate) fn shell_open(_owner: Option<NativeId>, target: &std::ffi::OsStr) -> Result<()> {
+    // A target that already carries a scheme (https:, file:) is
+    // a URI; anything else is a path for the default handler.
+    let lossy = target.to_string_lossy();
+    let uri = if lossy.contains("://") {
+        lossy.into_owned()
+    } else {
+        gio::File::for_path(target).uri().to_string()
+    };
+    gio::AppInfo::launch_default_for_uri(&uri, None::<&gio::AppLaunchContext>)
+        .map_err(|e| Error::Platform(format!("open {uri:?}: {e}")))
+}
+
+pub(crate) fn move_to_recycle_bin(
+    _owner: Option<NativeId>,
+    paths: &[std::path::PathBuf],
+) -> Result<()> {
+    for path in paths {
+        gio::File::for_path(path)
+            .trash(None::<&gio::Cancellable>)
+            .map_err(|e| Error::Platform(format!("trash {path:?}: {e}")))?;
+    }
+    Ok(())
+}
+
 pub(crate) fn show_file_dialog(
     owner: Option<NativeId>,
     kind: FileDialogKind,

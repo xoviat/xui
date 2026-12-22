@@ -73,9 +73,11 @@ use windows::Win32::UI::Controls::Dialogs::{
 };
 use windows::Win32::UI::HiDpi::{AdjustWindowRectExForDpi, GetDpiForSystem, GetDpiForWindow};
 use windows::Win32::UI::Shell::{
-    FileOpenDialog, FILEOPENDIALOGOPTIONS, FOS_FORCEFILESYSTEM, FOS_NOCHANGEDIR,
-    FOS_PATHMUSTEXIST, FOS_PICKFOLDERS, IFileDialog, IShellItem, SHCreateItemFromParsingName,
-    SIGDN_FILESYSPATH,
+    FileOpenDialog, FileOperation, FILEOPERATION_FLAGS, FILEOPENDIALOGOPTIONS, FOF_ALLOWUNDO,
+    FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_SILENT, FOF_WANTNUKEWARNING, FOFX_RECYCLEONDELETE,
+    FOS_FORCEFILESYSTEM, FOS_NOCHANGEDIR, FOS_PATHMUSTEXIST, FOS_PICKFOLDERS, IFileDialog,
+    IFileOperation, IFileOperationProgressSink, IShellItem, SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC,
+    SHCreateItemFromParsingName, ShellExecuteExW, SHELLEXECUTEINFOW, SIGDN_FILESYSPATH,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, GetFocus, IsWindowEnabled, SetFocus, VK_RETURN};
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -3327,6 +3329,86 @@ fn open_or_save(
         };
         Ok((paths, filter_index))
     }
+}
+
+pub(crate) fn shell_open(owner: Option<NativeId>, target: &std::ffi::OsStr) -> Result<()> {
+    let units: Vec<u16> = target.encode_wide().chain(std::iter::once(0)).collect();
+    unsafe {
+        // walk wraps the call in withCOM.
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let mut info: SHELLEXECUTEINFOW = std::mem::zeroed();
+        info.cbSize = std::mem::size_of::<SHELLEXECUTEINFOW>() as u32;
+        // SEE_MASK_NOASYNC: finish before returning — the
+        // thread may not outlive the call (walk's note).
+        // SEE_MASK_FLAG_NO_UI: errors come back to the caller
+        // instead of a message box (walk's note).
+        info.fMask = SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI;
+        info.hwnd = owner
+            .map(|id| HWND(id as *mut _))
+            .unwrap_or(HWND(std::ptr::null_mut()));
+        info.lpFile = PCWSTR(units.as_ptr());
+        info.nShow = SW_SHOWNORMAL.0;
+        ShellExecuteExW(&mut info)
+            .map_err(|e| Error::Platform(format!("ShellExecuteEx({target:?}): {e}")))?;
+    }
+    Ok(())
+}
+
+pub(crate) fn move_to_recycle_bin(
+    owner: Option<NativeId>,
+    paths: &[std::path::PathBuf],
+) -> Result<()> {
+    if paths.is_empty() {
+        return Ok(());
+    }
+    unsafe {
+        // walk wraps the call in withCOM.
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let operation: IFileOperation = CoCreateInstance(&FileOperation, None, CLSCTX_INPROC_SERVER)
+            .map_err(|e| Error::Platform(format!("CoCreateInstance(FileOperation): {e}")))?;
+        // walk's flags: recycle with no confirmation, progress
+        // or error UI — only the nuke warning for items that
+        // cannot be recycled stays.
+        operation
+            .SetOperationFlags(FILEOPERATION_FLAGS(
+                FOF_ALLOWUNDO.0
+                    | FOFX_RECYCLEONDELETE.0
+                    | FOF_NOCONFIRMATION.0
+                    | FOF_WANTNUKEWARNING.0
+                    | FOF_NOERRORUI.0
+                    | FOF_SILENT.0,
+            ))
+            .map_err(|e| Error::Platform(format!("IFileOperation::SetOperationFlags: {e}")))?;
+        if let Some(id) = owner {
+            operation
+                .SetOwnerWindow(HWND(id as *mut _))
+                .map_err(|e| Error::Platform(format!("IFileOperation::SetOwnerWindow: {e}")))?;
+        }
+        for path in paths {
+            let units: Vec<u16> = path
+                .as_os_str()
+                .encode_wide()
+                .chain(std::iter::once(0))
+                .collect();
+            let item: IShellItem = SHCreateItemFromParsingName(PCWSTR(units.as_ptr()), None)
+                .map_err(|e| {
+                    Error::Platform(format!("SHCreateItemFromParsingName({path:?}): {e}"))
+                })?;
+            operation
+                .DeleteItem(&item, None::<&IFileOperationProgressSink>)
+                .map_err(|e| Error::Platform(format!("IFileOperation::DeleteItem: {e}")))?;
+        }
+        operation
+            .PerformOperations()
+            .map_err(|e| Error::Platform(format!("IFileOperation::PerformOperations: {e}")))?;
+        let aborted = operation.GetAnyOperationsAborted().map_err(|e| {
+            Error::Platform(format!("IFileOperation::GetAnyOperationsAborted: {e}"))
+        })?;
+        if aborted.as_bool() {
+            return Err(Error::Platform("moving to the Recycle Bin was aborted".into()));
+        }
+    }
+    Ok(())
 }
 
 fn browse_folder(owner: Option<NativeId>, spec: &FileDialogSpec<'_>) -> Result<(Vec<PathBuf>, i32)> {
