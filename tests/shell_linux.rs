@@ -14,7 +14,7 @@ fn recycle_bin_moves_the_file() {
     let path = std::env::temp_dir().join(format!("xui-shell-bin-{}", std::process::id()));
     std::fs::write(&path, b"recycle me").expect("write temp file");
     assert!(path.exists(), "the temp file was written");
-    match move_to_recycle_bin(&[path.clone()]) {
+    match move_to_recycle_bin(std::slice::from_ref(&path)) {
         Ok(()) => assert!(!path.exists(), "the file was moved to the trash"),
         // Env-blocked: no writable trash directory (read-only
         // home, sandboxed session) — same note-and-skip the

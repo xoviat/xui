@@ -3353,7 +3353,7 @@ pub(crate) fn task_dialog_available() -> bool {
         let Ok(module) = GetModuleHandleW(w!("comctl32.dll")) else {
             return false;
         };
-        GetProcAddress(module, windows::core::PCSTR(b"TaskDialogIndirect\0".as_ptr())).is_some()
+        GetProcAddress(module, windows::core::PCSTR(c"TaskDialogIndirect".as_ptr().cast())).is_some()
     }
 }
 

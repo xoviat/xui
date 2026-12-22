@@ -113,25 +113,29 @@ impl GlobalHotkey {
             return Err(Error::Invalid("the shortcut has no key".into()));
         }
         let core = owner.core();
-        // The smallest id this window does not use (walk's
-        // 0x0000..0xBFFF range, starting at 1).
-        let id = HOTKEYS.with(|hotkeys| {
-            let hotkeys = hotkeys.borrow();
-            (1u32..=0xBFFF)
-                .find(|id| !hotkeys.contains_key(&(core.id, *id)))
-                .ok_or_else(|| Error::Invalid("too many hotkeys for one window".into()))
-        })?;
-        sys::register_hotkey(core.id, id, modifiers.0, key, repeat)?;
         let activated = Event::new();
-        HOTKEYS.with(|hotkeys| {
-            hotkeys.borrow_mut().insert(
-                (core.id, id),
-                Entry {
-                    generation: core.generation,
-                    activated: activated.clone(),
-                },
-            );
-        });
+        // One borrow for id allocation, registration and the
+        // insert; try_with because this can run while thread
+        // locals are tearing down (the stage-39 crash class).
+        let id = HOTKEYS
+            .try_with(|hotkeys| -> Result<u32> {
+                let mut hotkeys = hotkeys.borrow_mut();
+                // The smallest id this window does not use
+                // (walk's 0x0000..0xBFFF range, starting at 1).
+                let id = (1u32..=0xBFFF)
+                    .find(|id| !hotkeys.contains_key(&(core.id, *id)))
+                    .ok_or_else(|| Error::Invalid("too many hotkeys for one window".into()))?;
+                sys::register_hotkey(core.id, id, modifiers.0, key, repeat)?;
+                hotkeys.insert(
+                    (core.id, id),
+                    Entry {
+                        generation: core.generation,
+                        activated: activated.clone(),
+                    },
+                );
+                Ok(id)
+            })
+            .map_err(|_| Error::Platform("the hotkey registry is unavailable".into()))??;
         Ok(Self {
             window: core.id,
             id,
@@ -177,12 +181,16 @@ impl GlobalHotkey {
     /// Unregisters the hotkey (walk's `Dispose`); further
     /// presses publish nothing. Idempotent.
     pub fn dispose(&self) {
-        let removed = HOTKEYS.with(|hotkeys| {
-            hotkeys
-                .borrow_mut()
-                .remove(&(self.window, self.id))
-                .is_some()
-        });
+        // try_with: Drop can run while thread locals are
+        // tearing down (the stage-39 crash class).
+        let removed = HOTKEYS
+            .try_with(|hotkeys| {
+                hotkeys
+                    .borrow_mut()
+                    .remove(&(self.window, self.id))
+                    .is_some()
+            })
+            .unwrap_or(false);
         if removed {
             sys::unregister_hotkey(self.window, self.id);
         }
@@ -206,13 +214,16 @@ impl Drop for GlobalHotkey {
 /// backends' `register_hotkey` is Unsupported).
 #[cfg_attr(not(windows), allow(dead_code))]
 pub(crate) fn fire(window: sys::NativeId, generation: u32, id: u32) -> bool {
-    let activated: Option<Event> = HOTKEYS.with(|hotkeys| {
-        hotkeys
-            .borrow()
-            .get(&(window, id))
-            .filter(|entry| entry.generation == generation)
-            .map(|entry| entry.activated.clone())
-    });
+    let activated: Option<Event> = HOTKEYS
+        .try_with(|hotkeys| {
+            hotkeys
+                .borrow()
+                .get(&(window, id))
+                .filter(|entry| entry.generation == generation)
+                .map(|entry| entry.activated.clone())
+        })
+        .ok()
+        .flatten();
     match activated {
         Some(activated) => {
             activated.publish();
@@ -225,16 +236,21 @@ pub(crate) fn fire(window: sys::NativeId, generation: u32, id: u32) -> bool {
 /// Unregisters every hotkey of a gone window (called from
 /// `application::forget_window` before the native window dies).
 pub(crate) fn forget_window(window: sys::NativeId) {
-    let ids: Vec<u32> = HOTKEYS.with(|hotkeys| {
-        hotkeys
-            .borrow()
-            .keys()
-            .filter(|(owner, _)| *owner == window)
-            .map(|(_, id)| *id)
-            .collect()
-    });
+    // try_with: this runs from Core::drop, which can happen
+    // while thread locals are tearing down (the stage-39
+    // crash class — the abort this fixes).
+    let ids: Vec<u32> = HOTKEYS
+        .try_with(|hotkeys| {
+            hotkeys
+                .borrow()
+                .keys()
+                .filter(|(owner, _)| *owner == window)
+                .map(|(_, id)| *id)
+                .collect()
+        })
+        .unwrap_or_default();
     for id in ids {
-        HOTKEYS.with(|hotkeys| hotkeys.borrow_mut().remove(&(window, id)));
+        let _ = HOTKEYS.try_with(|hotkeys| hotkeys.borrow_mut().remove(&(window, id)));
         sys::unregister_hotkey(window, id);
     }
 }

@@ -26,7 +26,7 @@ fn recycle_bin_and_shell_open() {
 
     let path = temp_file("bin");
     assert!(path.exists(), "the temp file was written");
-    move_to_recycle_bin(&[path.clone()]).expect("move_to_recycle_bin");
+    move_to_recycle_bin(std::slice::from_ref(&path)).expect("move_to_recycle_bin");
     assert!(!path.exists(), "the file went to the Recycle Bin");
 
     // SEE_MASK_FLAG_NO_UI: a missing target comes back as an
