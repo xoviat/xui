@@ -23,8 +23,8 @@ use objc2::runtime::{AnyObject, NSObject, NSObjectProtocol, ProtocolObject};
 use objc2::{DefinedClass, MainThreadOnly, Message, define_class, msg_send};
 use objc2_app_kit::{
     NSApplication, NSApplicationActivationPolicy, NSBackingStoreType, NSButton, NSEvent,
-    NSEventModifierFlags, NSEventType, NSTextField, NSView, NSWindow, NSWindowDelegate,
-    NSWindowStyleMask,
+    NSEventModifierFlags, NSEventType, NSDatePicker, NSDatePickerElementFlags,
+    NSDatePickerStyle, NSTextField, NSView, NSWindow, NSWindowDelegate, NSWindowStyleMask,
 };
 use objc2_core_foundation::CFRunLoop;
 use objc2_foundation::{NSDate, NSPoint, NSRect, NSRunLoop, NSSize, NSString};
@@ -72,6 +72,13 @@ enum Native {
         #[allow(dead_code)]
         target: Retained<ClickTarget>,
     },
+    /// A date or time picker: the control plus its action target
+    /// (same retention story as the button).
+    DatePicker {
+        picker: Retained<NSDatePicker>,
+        #[allow(dead_code)]
+        target: Retained<ClickTarget>,
+    },
 }
 
 impl Native {
@@ -84,6 +91,7 @@ impl Native {
             Native::View(view) => Some(view),
             Native::Label(label) => Some(label),
             Native::Button { button, .. } => Some(button),
+            Native::DatePicker { picker, .. } => Some(picker),
         }
     }
 }
@@ -154,6 +162,30 @@ define_class!(
             let id = self.ivars().id.get();
             if let Some(core) = lookup(id) {
                 core.raise_clicked();
+            }
+        }
+
+        /// The action of a date/time picker — walk's
+        /// `DTN_DATETIMECHANGE`: read the new value and commit
+        /// through the portable half.
+        #[unsafe(method(xuiDateChanged:))]
+        fn xui_date_changed(&self, _sender: Option<&AnyObject>) {
+            let id = self.ivars().id.get();
+            let Some(core) = lookup(id) else {
+                return;
+            };
+            match core.kind {
+                Kind::DateEdit => {
+                    if let Ok(date) = date_edit_date(id) {
+                        crate::widgets::DateEdit(core).commit(date);
+                    }
+                }
+                Kind::TimeEdit => {
+                    if let Ok(time) = time_edit_time(id) {
+                        crate::widgets::TimeEdit(core).commit(time);
+                    }
+                }
+                _ => {}
             }
         }
     }
@@ -376,6 +408,48 @@ pub(crate) fn create_widget(
             };
             Native::Button { button, target }
         }
+        // walk's DateEdit is the Win32 SysDateTimePick32; macOS
+        // gets NSDatePicker — the text-field-and-stepper style
+        // (the stepper is the up/down walk never exposes), with
+        // the element flags splitting date from time (walk hides
+        // that split inside its format string).
+        Kind::DateEdit | Kind::TimeEdit => {
+            let picker = NSDatePicker::initWithFrame(
+                NSDatePicker::alloc(mtm),
+                NSRect {
+                    origin: NSPoint { x: 0.0, y: 0.0 },
+                    size: NSSize {
+                        width: 120.0,
+                        height: 22.0,
+                    },
+                },
+            );
+            picker.setDatePickerStyle(NSDatePickerStyle::TextFieldAndStepper);
+            if kind == Kind::DateEdit {
+                picker.setDatePickerElements(NSDatePickerElementFlags::YearMonthDay);
+                if title == "none" {
+                    // The none option: no value at all (walk's
+                    // GDT_NONE).
+                    unsafe { picker.setObjectValue(None) };
+                } else {
+                    let today = nsdate(local_today(), jiff::civil::Time::default())?;
+                    picker.setDateValue(&today);
+                }
+            } else {
+                picker.setDatePickerElements(NSDatePickerElementFlags::HourMinute);
+                // Deterministic start: midnight, as the other
+                // two backends give (NSDatePicker would keep
+                // "now").
+                let start = nsdate(local_today(), jiff::civil::Time::default())?;
+                picker.setDateValue(&start);
+            }
+            let target = ClickTarget::new(id, mtm);
+            unsafe {
+                picker.setTarget(Some(&target));
+                picker.setAction(Some(objc2::sel!(xuiDateChanged:)));
+            }
+            Native::DatePicker { picker, target }
+        }
         _ => {
             return Err(Error::Unsupported(
                 "this widget is not implemented on macOS yet",
@@ -460,6 +534,9 @@ pub(crate) fn set_text(id: NativeId, text: &str) -> Result<()> {
         Native::Button { button, .. } => button.setTitle(&nsstring(&text)),
         Native::Window { window, .. } => window.setTitle(&nsstring(&text)),
         Native::View(_) => return Err(Error::Unsupported("set_text on a view")),
+        Native::DatePicker { .. } => {
+            return Err(Error::Unsupported("set_text on a date picker"))
+        }
     }
     Ok(())
 }
@@ -482,7 +559,7 @@ pub(crate) fn get_text(id: NativeId) -> String {
         Native::Label(label) => label.stringValue().to_string(),
         Native::Button { button, .. } => button.title().to_string(),
         Native::Window { window, .. } => window.title().to_string(),
-        Native::View(_) => String::new(),
+        Native::View(_) | Native::DatePicker { .. } => String::new(),
     }
 }
 
@@ -1354,3 +1431,123 @@ pub(crate) fn list_set_owner_draw(_id: NativeId, _on: bool) -> Result<()> {
 }
 
 pub(crate) fn list_set_item_height(_id: NativeId, _index: usize, _height: i32) {}
+
+// ---- DateEdit/TimeEdit: NSDatePicker ----
+
+/// The picker behind a date/time widget id.
+fn date_picker(id: NativeId) -> Result<Retained<NSDatePicker>> {
+    match &*widget(id)? {
+        Native::DatePicker { picker, .. } => Ok(picker.clone()),
+        _ => Err(Error::Invalid("not a date edit".into())),
+    }
+}
+
+/// The local calendar date every new edit starts on (the other
+/// backends read the same value from their controls).
+fn local_today() -> jiff::civil::Date {
+    jiff::Timestamp::now()
+        .to_zoned_datetime(jiff::tz::TimeZone::system())
+        .date()
+}
+
+/// A jiff date and time of day as an NSDate in the local zone
+/// (whole seconds — the picker never displays more).
+fn nsdate(date: jiff::civil::Date, time: jiff::civil::Time) -> Result<Retained<NSDate>> {
+    let dt = jiff::civil::DateTime::new(
+        date.year(),
+        date.month(),
+        date.day(),
+        time.hour(),
+        time.minute(),
+        time.second(),
+        time.subsec_nanosecond(),
+    )
+    .map_err(|e| Error::Platform(format!("date and time: {e}")))?;
+    let zdt = dt
+        .to_zoned_datetime(jiff::tz::TimeZone::system())
+        .map_err(|e| Error::Platform(format!("local zone: {e}")))?;
+    Ok(NSDate::dateWithTimeIntervalSince1970(
+        zdt.timestamp().as_second() as f64,
+    ))
+}
+
+/// An NSDate as the local calendar date and time of day.
+fn jiff_of(ns: &NSDate) -> Result<(jiff::civil::Date, jiff::civil::Time)> {
+    let ts = jiff::Timestamp::from_second(ns.timeIntervalSince1970() as i64)
+        .map_err(|e| Error::Platform(format!("timestamp: {e}")))?;
+    let dt = ts.to_zoned_datetime(jiff::tz::TimeZone::system()).datetime();
+    Ok((dt.date(), dt.time()))
+}
+
+/// The control's date: `None` while it holds no value (the
+/// none option).
+pub(crate) fn date_edit_date(id: NativeId) -> Result<Option<jiff::civil::Date>> {
+    let picker = date_picker(id)?;
+    if picker.objectValue().is_none() {
+        return Ok(None);
+    }
+    let (date, _) = jiff_of(&picker.dateValue())?;
+    Ok(Some(date))
+}
+
+pub(crate) fn date_edit_set_date(id: NativeId, date: jiff::civil::Date) -> Result<()> {
+    let picker = date_picker(id)?;
+    let ns = nsdate(date, jiff::civil::Time::default())?;
+    picker.setDateValue(&ns);
+    Ok(())
+}
+
+pub(crate) fn date_edit_clear(id: NativeId) -> Result<()> {
+    let picker = date_picker(id)?;
+    unsafe { picker.setObjectValue(None) };
+    Ok(())
+}
+
+pub(crate) fn date_edit_set_range(
+    id: NativeId,
+    min: Option<jiff::civil::Date>,
+    max: Option<jiff::civil::Date>,
+) -> Result<()> {
+    let picker = date_picker(id)?;
+    // The bounds are dates: the minimum starts its day, the
+    // maximum ends its, so the whole day stays pickable.
+    match min {
+        Some(min) => {
+            let ns = nsdate(min, jiff::civil::Time::default())?;
+            picker.setMinDate(Some(&ns));
+        }
+        None => picker.setMinDate(None),
+    }
+    let end_of_day = jiff::civil::Time::new(23, 59, 59, 0).expect("a valid time");
+    match max {
+        Some(max) => {
+            let ns = nsdate(max, end_of_day)?;
+            picker.setMaxDate(Some(&ns));
+        }
+        None => picker.setMaxDate(None),
+    }
+    Ok(())
+}
+
+pub(crate) fn time_edit_time(id: NativeId) -> Result<jiff::civil::Time> {
+    let picker = date_picker(id)?;
+    let (_, time) = jiff_of(&picker.dateValue())?;
+    Ok(time)
+}
+
+pub(crate) fn time_edit_set_time(id: NativeId, time: jiff::civil::Time) -> Result<()> {
+    let picker = date_picker(id)?;
+    let ns = nsdate(local_today(), time)?;
+    picker.setDateValue(&ns);
+    Ok(())
+}
+
+pub(crate) fn time_edit_set_show_seconds(id: NativeId, show: bool) -> Result<()> {
+    let picker = date_picker(id)?;
+    picker.setDatePickerElements(if show {
+        NSDatePickerElementFlags::HourMinuteSecond
+    } else {
+        NSDatePickerElementFlags::HourMinute
+    });
+    Ok(())
+}

@@ -9,7 +9,9 @@ use std::iter;
 use std::rc::Rc;
 use std::sync::OnceLock;
 
-use windows::Win32::Foundation::{COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM};
+use windows::Win32::Foundation::{
+    COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, SYSTEMTIME, WPARAM,
+};
 use windows::Win32::Graphics::Gdi::{
     BeginPaint, BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BitBlt, BS_HATCHED, COLOR_BTNFACE,
     COLOR_HIGHLIGHT, COLOR_HIGHLIGHTTEXT, COLOR_WINDOW, ScreenToClient,
@@ -47,6 +49,13 @@ use windows::Win32::UI::Controls::{
     TBS_TOOLTIPS, TBS_VERT, TCM_ADJUSTRECT, TCM_GETCURSEL, TCM_GETITEMCOUNT,
     TCM_INSERTITEMW, TCM_SETCURSEL, ICC_UPDOWN_CLASS, NMUPDOWN, UDM_SETBUDDY,
     UDN_DELTAPOS,
+    // DateEdit/TimeEdit (walk's dateedit.go on
+    // SysDateTimePick32): the control's messages, style bits and
+    // notification.
+    ICC_DATE_CLASSES, DTM_GETSYSTEMTIME, DTM_SETRANGE,
+    DTM_SETFORMAT, DTM_SETSYSTEMTIME, DTN_DATETIMECHANGE, DTS_SHOWNONE,
+    DTS_SHORTDATEFORMAT, DTS_TIMEFORMAT, DTS_UPDOWN, GDTR_MAX, GDTR_MIN,
+    GDT_NONE, GDT_VALID,
     // TreeView (walk's treeview.go): the tree control, its
     // messages and notifications.
     HTREEITEM, NMTREEVIEWW, NM_DBLCLK, TVGN_CARET, TVE_EXPAND, TVI_ROOT, TVINSERTSTRUCTW,
@@ -303,7 +312,8 @@ fn ensure_window_classes() -> Result<()> {
                 | ICC_TAB_CLASSES
                 | ICC_TREEVIEW_CLASSES
                 | ICC_BAR_CLASSES
-                | ICC_UPDOWN_CLASS,
+                | ICC_UPDOWN_CLASS
+                | ICC_DATE_CLASSES,
         };
         let _ = InitCommonControlsEx(&init);
 
@@ -890,6 +900,7 @@ fn dispatch_form(core: &Rc<Core>, msg: u32, wp: usize, lp: isize) -> Option<isiz
                 || hdr.code == NM_RETURN
                 || hdr.code == TCN_SELCHANGE
                 || hdr.code == UDN_DELTAPOS
+                || hdr.code == DTN_DATETIMECHANGE
                 || hdr.code == LVN_ITEMCHANGED
                 || hdr.code == LVN_ITEMACTIVATE
                 || hdr.code == TVN_SELCHANGEDW
@@ -957,6 +968,23 @@ fn dispatch_form(core: &Rc<Core>, msg: u32, wp: usize, lp: isize) -> Option<isiz
                         if next != target.number_value.get() {
                             let _ = number_set_value(target.id, next);
                             edit.commit(next);
+                        }
+                        return Some(0);
+                    }
+                    // The date/time value changed (walk's
+                    // DTN_DATETIMECHANGE in DateEdit.WndProc):
+                    // read the control and commit through the
+                    // portable half — commit's equality check
+                    // collapses the echo of a programmatic set.
+                    Kind::DateEdit if hdr.code == DTN_DATETIMECHANGE => {
+                        if let Ok(date) = date_edit_date(target.id) {
+                            crate::widgets::DateEdit(target.clone()).commit(date);
+                        }
+                        return Some(0);
+                    }
+                    Kind::TimeEdit if hdr.code == DTN_DATETIMECHANGE => {
+                        if let Ok(time) = time_edit_time(target.id) {
+                            crate::widgets::TimeEdit(target.clone()).commit(time);
                         }
                         return Some(0);
                     }
@@ -1186,6 +1214,9 @@ pub(crate) fn create_widget(
     let hinstance = unsafe { GetModuleHandleW(PCWSTR::null()) }
         .map_err(|e| Error::Platform(format!("GetModuleHandleW: {e}")))?;
 
+    // Before the title is converted: DateEdit's creation hint
+    // (the none option) is a plain string compare.
+    let date_none = title == "none";
     let title: Vec<u16> = title.encode_utf16().chain(iter::once(0)).collect();
     let title = PCWSTR(title.as_ptr());
 
@@ -1349,6 +1380,32 @@ pub(crate) fn create_widget(
                 COMPOSITE_CLASS,
                 WS_CHILD | WS_VISIBLE,
                 WS_EX_CONTROLPARENT,
+            ),
+            // walk's DateEdit: the common date picker with its
+            // dropdown calendar (DTS_SHORTDATEFORMAT); the
+            // creation title carries the none option — the
+            // control fixes DTS_SHOWNONE at creation (walk
+            // passes it in its style).
+            Kind::DateEdit => (
+                w!("SysDateTimePick32"),
+                WS_CHILD
+                    | WS_VISIBLE
+                    | WS_TABSTOP
+                    | WINDOW_STYLE(
+                        DTS_SHORTDATEFORMAT
+                            | if date_none { DTS_SHOWNONE } else { 0 },
+                    ),
+                Default::default(),
+            ),
+            // xui's TimeEdit: the same control in time format
+            // with the up/down spinner — walk shows time only
+            // inside DateEdit's format string and never exposes
+            // the spinner; this is the WinForms DateTimePicker's
+            // Format = Time + ShowUpDown = true.
+            Kind::TimeEdit => (
+                w!("SysDateTimePick32"),
+                WS_CHILD | WS_VISIBLE | WS_TABSTOP | WINDOW_STYLE(DTS_TIMEFORMAT | DTS_UPDOWN),
+                Default::default(),
             ),
             // walk's toolbar: the common control, flat with list
             // style so the button text sits beside its (absent)
@@ -2536,6 +2593,182 @@ pub(crate) fn number_set_range(_id: NativeId, _min: f64, _max: f64) -> Result<()
 /// `edit.increment`), so Windows applies it directly — nothing
 /// native to configure.
 pub(crate) fn number_set_increment(_id: NativeId, _increment: f64) -> Result<()> {
+    Ok(())
+}
+
+// ---- DateEdit/TimeEdit: walk's DateEdit on SysDateTimePick32 ----
+
+/// The date/time widget's own window (a child id is its hwnd).
+fn date_hwnd(id: NativeId) -> HWND {
+    HWND(id as _)
+}
+
+fn date_to_systemtime(date: jiff::civil::Date) -> SYSTEMTIME {
+    SYSTEMTIME {
+        wYear: date.year() as u16,
+        wMonth: date.month() as u16,
+        wDay: date.day() as u16,
+        ..Default::default()
+    }
+}
+
+fn systemtime_to_date(st: &SYSTEMTIME) -> Result<jiff::civil::Date> {
+    jiff::civil::Date::new(st.wYear as i16, st.wMonth as i8, st.wDay as i8)
+        .map_err(|e| Error::Platform(format!("SYSTEMTIME date: {e}")))
+}
+
+/// The control's current date (walk's `systemTime`): `None` when
+/// it shows no date (`GDT_NONE`, only with `DTS_SHOWNONE`).
+pub(crate) fn date_edit_date(id: NativeId) -> Result<Option<jiff::civil::Date>> {
+    let mut st = SYSTEMTIME::default();
+    let ret = unsafe {
+        SendMessageW(
+            date_hwnd(id),
+            DTM_GETSYSTEMTIME,
+            Some(WPARAM(0)),
+            Some(LPARAM(&mut st as *mut SYSTEMTIME as isize)),
+        )
+    };
+    if ret.0 as u32 == GDT_VALID.0 {
+        Ok(Some(systemtime_to_date(&st)?))
+    } else if ret.0 as u32 == GDT_NONE.0 {
+        Ok(None)
+    } else {
+        Err(Error::Platform(format!("DTM_GETSYSTEMTIME: {}", ret.0)))
+    }
+}
+
+pub(crate) fn date_edit_set_date(id: NativeId, date: jiff::civil::Date) -> Result<()> {
+    let st = date_to_systemtime(date);
+    let ret = unsafe {
+        SendMessageW(
+            date_hwnd(id),
+            DTM_SETSYSTEMTIME,
+            Some(WPARAM(GDT_VALID.0 as usize)),
+            Some(LPARAM(&st as *const SYSTEMTIME as isize)),
+        )
+    };
+    if ret.0 == 0 {
+        return Err(Error::Platform("DTM_SETSYSTEMTIME failed".into()));
+    }
+    Ok(())
+}
+
+pub(crate) fn date_edit_clear(id: NativeId) -> Result<()> {
+    let ret = unsafe {
+        SendMessageW(
+            date_hwnd(id),
+            DTM_SETSYSTEMTIME,
+            Some(WPARAM(GDT_NONE.0 as usize)),
+            Some(LPARAM(0)),
+        )
+    };
+    if ret.0 == 0 {
+        return Err(Error::Platform("DTM_SETSYSTEMTIME(GDT_NONE) failed".into()));
+    }
+    Ok(())
+}
+
+pub(crate) fn date_edit_set_range(
+    id: NativeId,
+    min: Option<jiff::civil::Date>,
+    max: Option<jiff::civil::Date>,
+) -> Result<()> {
+    let mut flags = 0u32;
+    let mut st = [SYSTEMTIME::default(); 2];
+    if let Some(min) = min {
+        flags |= GDTR_MIN;
+        st[0] = date_to_systemtime(min);
+    }
+    if let Some(max) = max {
+        flags |= GDTR_MAX;
+        st[1] = date_to_systemtime(max);
+    }
+    let ret = unsafe {
+        SendMessageW(
+            date_hwnd(id),
+            DTM_SETRANGE,
+            Some(WPARAM(flags as usize)),
+            Some(LPARAM(st.as_mut_ptr() as isize)),
+        )
+    };
+    if ret.0 == 0 && flags != 0 {
+        return Err(Error::Platform("DTM_SETRANGE failed".into()));
+    }
+    Ok(())
+}
+
+/// The time control's current value (for the DTN dispatch and
+/// the tests' read-back).
+pub(crate) fn time_edit_time(id: NativeId) -> Result<jiff::civil::Time> {
+    let mut st = SYSTEMTIME::default();
+    let ret = unsafe {
+        SendMessageW(
+            date_hwnd(id),
+            DTM_GETSYSTEMTIME,
+            Some(WPARAM(0)),
+            Some(LPARAM(&mut st as *mut SYSTEMTIME as isize)),
+        )
+    };
+    if ret.0 as u32 != GDT_VALID.0 {
+        return Err(Error::Platform(format!("DTM_GETSYSTEMTIME: {}", ret.0)));
+    }
+    jiff::civil::Time::new(
+        st.wHour as i8,
+        st.wMinute as i8,
+        st.wSecond as i8,
+        (st.wMilliseconds as i32) * 1_000_000,
+    )
+    .map_err(|e| Error::Platform(format!("SYSTEMTIME time: {e}")))
+}
+
+pub(crate) fn time_edit_set_time(id: NativeId, time: jiff::civil::Time) -> Result<()> {
+    let st = SYSTEMTIME {
+        // The control validates the date fields even in time
+        // mode (walk's timeToSystemTime fills 1601-01-01 for
+        // the same reason): a zero date is refused.
+        wYear: 1601,
+        wMonth: 1,
+        wDay: 1,
+        wDayOfWeek: 0,
+        wHour: time.hour() as u16,
+        wMinute: time.minute() as u16,
+        wSecond: time.second() as u16,
+        wMilliseconds: (time.subsec_nanosecond() / 1_000_000) as u16,
+    };
+    let ret = unsafe {
+        SendMessageW(
+            date_hwnd(id),
+            DTM_SETSYSTEMTIME,
+            Some(WPARAM(GDT_VALID.0 as usize)),
+            Some(LPARAM(&st as *const SYSTEMTIME as isize)),
+        )
+    };
+    if ret.0 == 0 {
+        return Err(Error::Platform("DTM_SETSYSTEMTIME failed".into()));
+    }
+    Ok(())
+}
+
+/// The fixed display of walk's format string: hours and minutes,
+/// plus seconds when asked (walk's `timeOfDayDisplayed` sniffs
+/// the format instead).
+pub(crate) fn time_edit_set_show_seconds(id: NativeId, show: bool) -> Result<()> {
+    let format: Vec<u16> = if show { "HH:mm:ss" } else { "HH:mm" }
+        .encode_utf16()
+        .chain(iter::once(0))
+        .collect();
+    let ret = unsafe {
+        SendMessageW(
+            date_hwnd(id),
+            DTM_SETFORMAT,
+            Some(WPARAM(0)),
+            Some(LPARAM(format.as_ptr() as isize)),
+        )
+    };
+    if ret.0 == 0 {
+        return Err(Error::Platform("DTM_SETFORMAT failed".into()));
+    }
     Ok(())
 }
 
@@ -4351,6 +4584,13 @@ pub(crate) fn measure(core: &Core) -> Measure {
             min: unsafe { dialog_base_units_to_pixels(core.id, Size::new(20, 12)) },
             ideal: unsafe { dialog_base_units_to_pixels(core.id, Size::new(50, 12)) },
         },
+        // walk's dateEditLayoutItem: the dialog-unit size 80x12
+        // with min = ideal (the GrowableHorz comes from
+        // layout.rs).
+        Kind::DateEdit | Kind::TimeEdit => {
+            let size = unsafe { dialog_base_units_to_pixels(core.id, Size::new(80, 12)) };
+            Measure { min: size, ideal: size }
+        }
         // walk sizes a tab widget to its pages plus the strip
         // chrome; v1: the strip's natural height (captured at
         // creation) — the greedy flags in layout.rs take the

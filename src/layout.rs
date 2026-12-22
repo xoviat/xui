@@ -849,6 +849,9 @@ fn leaf_layout_flags(core: &Core) -> LayoutFlags {
         // walk's numberEditLayoutItem: flags zero (its sizes come
         // from measure).
         Kind::NumberEdit => LayoutFlags::NONE,
+        // walk's dateEditLayoutItem: GrowableHorz, sizes from
+        // measure (both halves of the DateEdit/TimeEdit split).
+        Kind::DateEdit | Kind::TimeEdit => LayoutFlags::GROWABLE_HORZ,
         // walk's spacers: Shrinkable+Growable on the other axis
         // and Greedy on their own (NewHSpacer/NewVSpacer flags);
         // which one it is came from creation's orientation.

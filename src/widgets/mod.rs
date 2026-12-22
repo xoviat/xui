@@ -8,6 +8,7 @@ mod checkbox;
 mod composite;
 mod externalwidget;
 mod customwidget;
+mod dateedit;
 mod dialog;
 mod gradientcomposite;
 mod groupbox;
@@ -30,6 +31,7 @@ mod spacer;
 mod statusbar;
 mod tabwidget;
 mod textedit;
+mod timeedit;
 mod toolbar;
 
 pub use button::PushButton;
@@ -37,6 +39,7 @@ pub use checkbox::CheckBox;
 pub use composite::Composite;
 pub use externalwidget::{register_window_class, ExternalWidget};
 pub use customwidget::CustomWidget;
+pub use dateedit::DateEdit;
 pub use dialog::Dialog;
 pub use gradientcomposite::GradientComposite;
 pub use groupbox::GroupBox;
@@ -60,6 +63,7 @@ pub use statusbar::{StatusBar, StatusBarItem, StatusBarItems};
 pub use tabwidget::{TabPage, TabWidget};
 pub use toolbar::ToolBar;
 pub use textedit::TextEdit;
+pub use timeedit::TimeEdit;
 
 // Called by the backends when a radio button is clicked. Only the
 // backends that can have radio buttons need it; they are gated on
@@ -95,7 +99,20 @@ pub(crate) fn create_child(
     parent: &Rc<Core>,
     orientation: Orientation,
 ) -> Result<Rc<Core>> {
-    let id = sys::create_widget(kind, Some(parent.id), "", orientation)?;
+    create_child_with(kind, parent, orientation, "")
+}
+
+/// [`create_child`] with a creation hint in the title channel:
+/// backends that need an option the portable API cannot express
+/// after creation read it from `title` (DateEdit's none option —
+/// the Win32 control fixes `DTS_SHOWNONE` at creation).
+pub(crate) fn create_child_with(
+    kind: Kind,
+    parent: &Rc<Core>,
+    orientation: Orientation,
+    title: &str,
+) -> Result<Rc<Core>> {
+    let id = sys::create_widget(kind, Some(parent.id), title, orientation)?;
     let core = Core::new(id, kind, true);
     core.orientation.set(orientation);
     sys::register(id, &core);

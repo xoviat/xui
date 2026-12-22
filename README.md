@@ -22,7 +22,9 @@ Three backends work end to end on CI (Windows, Linux, macOS):
   (from images or files, applied with `MainWindow::set_icon` —
   Windows renders it; GTK4/macOS have no per-window icon API),
   `NumberEdit` (value, range,
-  increment), `GridLayout` (cells, spans, walk's flow) with a
+  increment), `DateEdit`/`TimeEdit` (walk's `DateEdit` split
+  into date and time — the native calendar and spinner
+  editors), `GridLayout` (cells, spans, walk's flow) with a
   `Form` row helper (`form.row("Name", &edit)` places a label
   and its control in one call),
   `HSpacer`/`VSpacer`, `TableView` (columns, rows, checkboxes,
@@ -251,6 +253,7 @@ alignment) and stretch factors.
 | `ComboBox` | current_index, items | current_index_changed | item_text | ✓ | ✓ | gated |
 | `Composite` | — | — | child, children, layout | ✓ | ✓ | ✓ |
 | `CustomWidget` | invalidates_on_resize, paint_mode | — | invalidate | ✓ | ✓ | gated |
+| `DateEdit` | date, range | date_changed | clear, with_none | ✓ | ✓ | ✓ |
 | `Dialog` | cancel_button, center_in_owner, client_size, default_button, owner, title | — | accept, cancel, close, new_without_owner, result, run, show | ✓ | ✓ | ✓ |
 | `ExternalWidget` | — | — | — | ✓ | ✓ | ✓ |
 | `GradientComposite` | color1, color2, vertical | — | on_color1_changed, on_color2_changed, on_vertical_changed | ✓ | ✓ | ✓ |
@@ -275,6 +278,7 @@ alignment) and stretch factors.
 | `TabPage` | — | — | — | ✓ | ✓ | gated |
 | `TabWidget` | current_index | current_page_changed | add_page, page, page_count | ✓ | ✓ | gated |
 | `TextEdit` | compact_height, read_only, text | text_changed | append_text | ✓ | ✓ | gated |
+| `TimeEdit` | show_seconds, time | time_changed | — | ✓ | ✓ | ✓ |
 | `ToolBar` | — | — | add_action, add_separator, item_count, with_orientation | ✓ | ✓ | gated |
 | `VSpacer` | — | — | — | ✓ | ✓ | gated |
 <!-- apidump:end -->
