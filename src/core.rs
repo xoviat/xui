@@ -36,6 +36,8 @@ pub enum Kind {
     ProgressBar,
     Slider,
     NumberEdit,
+    DateEdit,
+    TimeEdit,
     CustomWidget,
     ImageView,
     StatusBar,
@@ -159,6 +161,12 @@ pub struct Core {
     /// Published when a slider's value changes — by the user or by
     /// `set_value`.
     pub(crate) value_changed: Event,
+    /// Published when a date edit's date changes — by the user or
+    /// by `set_date`/`clear` (walk's `DateChanged`).
+    pub(crate) date_changed: Event,
+    /// Published when a time edit's time changes — by the user or
+    /// by `set_time`.
+    pub(crate) time_changed: Event,
     /// The radio group this button belongs to, if any (walk's
     /// `RadioButton.group`): consecutive radio buttons in the same
     /// parent form one group.
@@ -274,6 +282,17 @@ pub struct Core {
     pub(crate) number_min: Cell<f64>,
     pub(crate) number_max: Cell<f64>,
     pub(crate) number_increment: Cell<f64>,
+    /// The date edit's value, range and none-option state, and the
+    /// time edit's value and seconds display (walk's DateEdit
+    /// keeps all of this in the native control; xui keeps it
+    /// portably so the getters are the single source and native
+    /// changes commit through the same path).
+    pub(crate) date_value: Cell<Option<jiff::civil::Date>>,
+    pub(crate) date_min: Cell<Option<jiff::civil::Date>>,
+    pub(crate) date_max: Cell<Option<jiff::civil::Date>>,
+    pub(crate) date_none: Cell<bool>,
+    pub(crate) time_value: Cell<jiff::civil::Time>,
+    pub(crate) time_show_seconds: Cell<bool>,
 }
 
 /// The next widget generation — one per `Core`, so a destroyed
@@ -308,6 +327,8 @@ impl Core {
             clicked: Event::new(),
             checked_changed: Event::new(),
             value_changed: Event::new(),
+            date_changed: Event::new(),
+            time_changed: Event::new(),
             radio_group: RefCell::new(None),
             paint: RefCell::new(None),
             paint_mode: Cell::new(crate::canvas::PaintMode::Normal),
@@ -345,6 +366,12 @@ impl Core {
             number_min: Cell::new(f64::MIN),
             number_max: Cell::new(f64::MAX),
             number_increment: Cell::new(1.0),
+            date_value: Cell::new(None),
+            date_min: Cell::new(None),
+            date_max: Cell::new(None),
+            date_none: Cell::new(false),
+            time_value: Cell::new(jiff::civil::Time::default()),
+            time_show_seconds: Cell::new(false),
             item_styler: RefCell::new(None),
             list_last_width: Cell::new(0),
             layout_pending: Cell::new(false),
@@ -379,6 +406,14 @@ impl Core {
 
     pub(crate) fn raise_value_changed(&self) {
         self.value_changed.publish();
+    }
+
+    pub(crate) fn raise_date_changed(&self) {
+        self.date_changed.publish();
+    }
+
+    pub(crate) fn raise_time_changed(&self) {
+        self.time_changed.publish();
     }
 
     pub(crate) fn raise_current_index_changed(&self) {
@@ -518,6 +553,8 @@ impl Core {
             clicked: Event::new(),
             checked_changed: Event::new(),
             value_changed: Event::new(),
+            date_changed: Event::new(),
+            time_changed: Event::new(),
             radio_group: RefCell::new(None),
             paint: RefCell::new(None),
             paint_mode: Cell::new(crate::canvas::PaintMode::Normal),
@@ -545,6 +582,12 @@ impl Core {
             number_min: Cell::new(f64::MIN),
             number_max: Cell::new(f64::MAX),
             number_increment: Cell::new(1.0),
+            date_value: Cell::new(None),
+            date_min: Cell::new(None),
+            date_max: Cell::new(None),
+            date_none: Cell::new(false),
+            time_value: Cell::new(jiff::civil::Time::default()),
+            time_show_seconds: Cell::new(false),
             background: RefCell::new(None),
             dialog_default: RefCell::new(Weak::new()),
             dialog_cancel: RefCell::new(Weak::new()),

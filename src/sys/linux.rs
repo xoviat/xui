@@ -47,6 +47,12 @@ thread_local! {
     /// like the blocked `toggled`/`value_changed` handlers do for
     /// their widgets.
     static SETTING_TEXT: RefCell<HashSet<NativeId>> = RefCell::new(HashSet::new());
+    /// A date/time value is being set programmatically (the
+    /// SETTING_TEXT pattern): the spinners fire per field and
+    /// the calendar fires day-selected, but the portable side
+    /// publishes exactly once — and in its own order, matching
+    /// Windows, where the control does not notify at all.
+    static SETTING_DATE_TIME: RefCell<HashSet<NativeId>> = RefCell::new(HashSet::new());
 
     /// The next widget id. Backends choose their own id scheme;
     /// Windows uses the HWND itself.
@@ -693,6 +699,110 @@ pub(crate) fn create_widget(
                 }
             });
             (spin.upcast(), None, None)
+        }
+        // walk's DateEdit is the Win32 SysDateTimePick32; GTK
+        // ships no date editor, so an entry with a GtkCalendar
+        // popover in a box carries the value — the native
+        // calendar for picking, an ISO date for display (walk's
+        // Win32 format string has no GTK equivalent).
+        Kind::DateEdit => {
+            let date_box = gtk4::Box::new(gtk4::Orientation::Horizontal, 4);
+            let entry = gtk4::Entry::new();
+            entry.set_width_chars(12);
+            let button = gtk4::MenuButton::new();
+            button.set_icon_name("x-office-calendar-symbolic");
+            let popover = gtk4::Popover::new();
+            let calendar = gtk4::Calendar::new();
+            popover.set_child(Some(&calendar));
+            button.set_popover(Some(&popover));
+            if title != "none" {
+                let today = local_today();
+                entry.set_text(&today.to_string());
+                if let Some(today) = glib_date(today) {
+                    calendar.select_day(&today);
+                }
+            }
+            date_box.append(&entry);
+            date_box.append(&button);
+            // A calendar pick fills the entry and commits.
+            {
+                let entry = entry.clone();
+                calendar.connect_day_selected(move |cal| {
+                    if SETTING_DATE_TIME
+                        .try_with(|setting| setting.borrow().contains(&id))
+                        .unwrap_or(false)
+                    {
+                        return;
+                    }
+                    let Some(date) = calendar_date(cal) else {
+                        return;
+                    };
+                    entry.set_text(&date.to_string());
+                    if let Some(core) = lookup(id) {
+                        crate::widgets::DateEdit(core).commit(Some(date));
+                    }
+                });
+            }
+            // The entry accepts typed dates: Enter commits, a
+            // failed parse restores the displayed value (walk's
+            // edit refuses invalid input the same way).
+            {
+                let entry = entry.clone();
+                entry.connect_activate(move |entry| date_entry_commit(id, entry));
+                let focus = gtk4::EventControllerFocus::new();
+                focus.connect_leave({
+                    let entry = entry.clone();
+                    move |_| date_entry_commit(id, &entry)
+                });
+                entry.add_controller(focus);
+            }
+            DATE_EDITS.with(|parts| {
+                parts.borrow_mut().insert(
+                    id,
+                    DateEditParts {
+                        entry: entry.clone(),
+                        calendar,
+                    },
+                );
+            });
+            (date_box.upcast(), None, None)
+        }
+        // walk shows time inside DateEdit's format string; xui's
+        // TimeEdit is hour:minute:second spin buttons — GTK has
+        // no native time picker (and walk never exposes the
+        // up/down spinner either).
+        Kind::TimeEdit => {
+            let time_box = gtk4::Box::new(gtk4::Orientation::Horizontal, 0);
+            let hour = gtk4::SpinButton::with_range(0.0, 23.0, 1.0);
+            let minute = gtk4::SpinButton::with_range(0.0, 59.0, 1.0);
+            let second = gtk4::SpinButton::with_range(0.0, 59.0, 1.0);
+            for spin in [&hour, &minute, &second] {
+                spin.set_digits(0);
+                spin.set_value(0.0);
+            }
+            let colon = gtk4::Label::new(Some(":"));
+            let second_colon = gtk4::Label::new(Some(":"));
+            time_box.append(&hour);
+            time_box.append(&colon);
+            time_box.append(&minute);
+            time_box.append(&second_colon);
+            time_box.append(&second);
+            for spin in [&hour, &minute, &second] {
+                let spin = spin.clone();
+                spin.connect_value_changed(move |_| time_commit(id));
+            }
+            TIME_EDITS.with(|parts| {
+                parts.borrow_mut().insert(
+                    id,
+                    TimeEditParts {
+                        hour,
+                        minute,
+                        second,
+                        second_colon,
+                    },
+                );
+            });
+            (time_box.upcast(), None, None)
         }
         // walk's toolbar: a flat row; GTK4 has no toolbar widget,
         // so buttons and separators fill a box (like the status
@@ -1907,6 +2017,259 @@ pub(crate) fn number_set_increment(id: NativeId, increment: f64) -> Result<()> {
     };
     spin.adjustment().set_step_increment(increment);
     Ok(())
+}
+
+// ---- DateEdit/TimeEdit: walk's DateEdit, GTK flavor ----
+
+/// The date edit's parts (the native root is a box holding the
+/// entry and the calendar button).
+struct DateEditParts {
+    entry: gtk4::Entry,
+    calendar: gtk4::Calendar,
+}
+
+/// The time edit's spin buttons.
+struct TimeEditParts {
+    hour: gtk4::SpinButton,
+    minute: gtk4::SpinButton,
+    second: gtk4::SpinButton,
+    second_colon: gtk4::Label,
+}
+
+thread_local! {
+    static DATE_EDITS: RefCell<HashMap<NativeId, DateEditParts>> =
+        RefCell::new(HashMap::new());
+    static TIME_EDITS: RefCell<HashMap<NativeId, TimeEditParts>> =
+        RefCell::new(HashMap::new());
+}
+
+/// Raises a `SETTING_*` flag for one widget for the duration of
+/// a programmatic set (the SETTING_TEXT pattern, RAII so a panic
+/// cannot leave it set).
+struct SetFlag(NativeId);
+
+impl SetFlag {
+    fn new(id: NativeId) -> Self {
+        let _ = SETTING_DATE_TIME.try_with(|setting| {
+            setting.borrow_mut().insert(id);
+        });
+        Self(id)
+    }
+}
+
+impl Drop for SetFlag {
+    fn drop(&mut self) {
+        let _ = SETTING_DATE_TIME.try_with(|setting| {
+            setting.borrow_mut().remove(&self.0);
+        });
+    }
+}
+
+/// The display format of the date entry: ISO, unambiguous on a
+/// toolkit with no locale date format API (walk's Win32 control
+/// shows the locale short date).
+fn parse_date(text: &str) -> Option<jiff::civil::Date> {
+    let mut parts = text.split('-');
+    let year: i16 = parts.next()?.trim().parse().ok()?;
+    let month: i8 = parts.next()?.trim().parse().ok()?;
+    let day: i8 = parts.next()?.trim().parse().ok()?;
+    if parts.next().is_some() {
+        return None;
+    }
+    jiff::civil::Date::new(year, month, day).ok()
+}
+
+fn local_today() -> jiff::civil::Date {
+    jiff::Timestamp::now()
+        .to_zoned_datetime(jiff::tz::TimeZone::system())
+        .date()
+}
+
+fn glib_date(date: jiff::civil::Date) -> Option<glib::DateTime> {
+    glib::DateTime::new(
+        &glib::TimeZone::local(),
+        i32::from(date.year()),
+        i32::from(date.month()),
+        i32::from(date.day()),
+        0,
+        0,
+        0.0,
+    )
+    .ok()
+}
+
+fn calendar_date(calendar: &gtk4::Calendar) -> Option<jiff::civil::Date> {
+    // The probe: selecting 2024-06-15 reads back month=5 —
+    // GtkCalendar's month is 0-based, its day 1-based.
+    jiff::civil::Date::new(
+        calendar.year() as i16,
+        calendar.month() as i8 + 1,
+        calendar.day() as i8,
+    )
+    .ok()
+}
+
+/// The entry half's commit: parse and commit, or restore the
+/// displayed value on invalid input.
+fn date_entry_commit(id: NativeId, entry: &gtk4::Entry) {
+    match parse_date(&entry.text()) {
+        Some(date) => {
+            if let Some(core) = lookup(id) {
+                crate::widgets::DateEdit(core).commit(Some(date));
+            }
+        }
+        None => {
+            let current = lookup(id)
+                .map(crate::widgets::DateEdit)
+                .and_then(|edit| edit.date());
+            entry.set_text(&current.map(|date| date.to_string()).unwrap_or_default());
+        }
+    }
+}
+
+/// The spinners' shared commit path.
+fn time_commit(id: NativeId) {
+    if SETTING_DATE_TIME
+        .try_with(|setting| setting.borrow().contains(&id))
+        .unwrap_or(false)
+    {
+        return;
+    }
+    let time = TIME_EDITS.with(|parts| {
+        let parts = parts.borrow();
+        let parts = parts.get(&id)?;
+        jiff::civil::Time::new(
+            parts.hour.value() as i8,
+            parts.minute.value() as i8,
+            parts.second.value() as i8,
+            0,
+        )
+        .ok()
+    });
+    let Some(time) = time else {
+        return;
+    };
+    if let Some(core) = lookup(id) {
+        crate::widgets::TimeEdit(core).commit(time);
+    }
+}
+
+/// The entry's current date: `None` while it is empty (the none
+/// option) or holding a parse failure the commit path is about
+/// to restore.
+pub(crate) fn date_edit_date(id: NativeId) -> Result<Option<jiff::civil::Date>> {
+    let text = DATE_EDITS
+        .with(|parts| {
+            parts
+                .borrow()
+                .get(&id)
+                .map(|parts| parts.entry.text().to_string())
+        })
+        .ok_or_else(|| Error::Invalid("not a date edit".into()))?;
+    if text.trim().is_empty() {
+        return Ok(None);
+    }
+    parse_date(&text)
+        .map(Some)
+        .ok_or_else(|| Error::Invalid(format!("unparsable date: {text}")))
+}
+
+pub(crate) fn date_edit_set_date(id: NativeId, date: jiff::civil::Date) -> Result<()> {
+    // Validate the key before raising the flag, so no `?` can
+    // leave it set.
+    DATE_EDITS.with(|parts| {
+        if parts.borrow().get(&id).is_none() {
+            return Err(Error::Invalid("not a date edit".into()));
+        }
+        Ok(())
+    })?;
+    let _guard = SetFlag::new(id);
+    DATE_EDITS.with(|parts| {
+        let parts = parts.borrow();
+        let parts = parts.get(&id).expect("checked above");
+        parts.entry.set_text(&date.to_string());
+        if let Some(date) = glib_date(date) {
+            parts.calendar.select_day(&date);
+        }
+        Ok(())
+    })
+}
+
+pub(crate) fn date_edit_clear(id: NativeId) -> Result<()> {
+    DATE_EDITS.with(|parts| {
+        let parts = parts.borrow();
+        let parts = parts
+            .get(&id)
+            .ok_or_else(|| Error::Invalid("not a date edit".into()))?;
+        parts.entry.set_text("");
+        Ok(())
+    })
+}
+
+/// GTK's `GtkCalendar` has no range: the portable half enforces
+/// the range on every set and clamps user picks, so there is
+/// nothing to configure natively (walk's Win32 control bounds
+/// its dropdown visually).
+pub(crate) fn date_edit_set_range(
+    _id: NativeId,
+    _min: Option<jiff::civil::Date>,
+    _max: Option<jiff::civil::Date>,
+) -> Result<()> {
+    Ok(())
+}
+
+// Only the Windows (DTN dispatch) and macOS (picker action)
+// backends read the value back natively: GTK commits straight
+// from its signals.
+#[allow(dead_code)]
+pub(crate) fn time_edit_time(id: NativeId) -> Result<jiff::civil::Time> {
+    TIME_EDITS
+        .with(|parts| {
+            let parts = parts.borrow();
+            let parts = parts.get(&id).ok_or_else(|| {
+                Error::Invalid("not a time edit".into())
+            })?;
+            jiff::civil::Time::new(
+                parts.hour.value() as i8,
+                parts.minute.value() as i8,
+                parts.second.value() as i8,
+                0,
+            )
+            .map_err(|e| Error::Platform(format!("spinners: {e}")))
+        })
+}
+
+pub(crate) fn time_edit_set_time(id: NativeId, time: jiff::civil::Time) -> Result<()> {
+    TIME_EDITS.with(|parts| {
+        if parts.borrow().get(&id).is_none() {
+            return Err(Error::Invalid("not a time edit".into()));
+        }
+        Ok(())
+    })?;
+    // The value-changed signals fire per field; the flag makes
+    // time_commit ignore them — the portable side publishes
+    // once (SETTING_TEXT pattern).
+    let _guard = SetFlag::new(id);
+    TIME_EDITS.with(|parts| {
+        let parts = parts.borrow();
+        let parts = parts.get(&id).expect("checked above");
+        parts.hour.set_value(f64::from(time.hour()));
+        parts.minute.set_value(f64::from(time.minute()));
+        parts.second.set_value(f64::from(time.second()));
+        Ok(())
+    })
+}
+
+pub(crate) fn time_edit_set_show_seconds(id: NativeId, show: bool) -> Result<()> {
+    TIME_EDITS.with(|parts| {
+        let parts = parts.borrow();
+        let parts = parts
+            .get(&id)
+            .ok_or_else(|| Error::Invalid("not a time edit".into()))?;
+        parts.second.set_visible(show);
+        parts.second_colon.set_visible(show);
+        Ok(())
+    })
 }
 
 /// GTK4 has no API for setting a window icon from pixels — the
@@ -3453,7 +3816,7 @@ pub(crate) fn set_background_image(id: NativeId, image: Option<&image::RgbaImage
         }}"
     );
     let provider = CssProvider::new();
-    provider.load_from_data(&css);
+    provider.load_from_string(&css);
     widget.add_css_class(&class_name);
     gtk4::style_context_add_provider_for_display(
         &widget.display(),

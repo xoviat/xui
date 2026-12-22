@@ -81,6 +81,10 @@ image = { version = "0.25", default-features = false, features = [
 ] }
 
 # The library's manifest is embedded by build.rs on Windows.
+# Date and time values for the DateEdit/TimeEdit widgets (walk
+# uses Go's time.Time for these).
+jiff = "1"
+
 [target.'cfg(windows)'.build-dependencies]
 winresource = "0.1"
 
@@ -105,7 +109,7 @@ log = { version = "0.4", features = ["std"] }
 jiff = "1"
 
 [target.'cfg(target_os = "linux")'.dependencies]
-gtk4 = { version = "0.11", features = ["v4_10"] }
+gtk4 = { version = "0.11", features = ["v4_14"] }
 # The webview feature's engine (WebKitGTK 6 matches the GTK4
 # stack; wry would drag in GTK3 — REVIEW: no second toolkit).
 webkit6 = { version = "0.6.1", optional = true }
