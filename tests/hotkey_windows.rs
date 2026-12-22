@@ -85,12 +85,14 @@ fn global_hotkey_registers_fires_and_unregisters() {
         }
         assert_eq!(fired.get(), 1, "a disposed hotkey publishes nothing");
 
-        // A second hotkey of the same window takes the next id,
-        // and dropping the window with it live unregisters
-        // without panicking (forget_window's path).
+        // A second hotkey of the same window takes the
+        // smallest free id — with the first disposed that is
+        // 1 again (walk's allocation reuses freed ids) — and
+        // dropping the window with it live unregisters without
+        // panicking (forget_window's path).
         let second = GlobalHotkey::new(&mw, Modifiers::CONTROL | Modifiers::ALT, VK_F23)
             .expect("second register");
-        assert_eq!(second.id(), 2, "ids grow per window");
+        assert_eq!(second.id(), 1, "the freed id is reused");
         drop(mw);
         for _ in 0..5 {
             Application::get().pump_events();
