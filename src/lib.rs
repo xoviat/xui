@@ -78,6 +78,9 @@ pub mod declarative;
 pub mod platform;
 mod dialog;
 mod drives;
+mod hotkey;
+mod taskdialog;
+mod shell;
 mod error;
 mod event;
 mod geometry;
@@ -100,6 +103,10 @@ mod webview;
 pub use accessibility::{AccLiveSetting, AccRole, AccState};
 pub use binding::{Binding, Computed, DataBinder, Observable, Property};
 pub use application::{Application, WakeHandle};
+pub use hotkey::{GlobalHotkey, Modifiers};
+pub use taskdialog::{
+    TaskDialog, TaskDialogButton, TaskDialogCommonButtons, TaskDialogIcon, TaskDialogResult,
+};
 pub use timer::TimerId;
 pub use bitmap::Bitmap;
 pub use brush::{Background, GradientBrush, GradientStop, GradientTriangle, GradientVertex};
@@ -121,6 +128,9 @@ pub use dialog::{
     IDNO, IDOK, IDRETRY, IDTRY, IDYES,
 };
 pub use drives::drive_names;
+pub use shell::{
+    move_to_recycle_bin, move_to_recycle_bin_in, shell_open, shell_open_in,
+};
 #[cfg(feature = "webview")]
 pub use webview::{WebView, WebViewPhase};
 pub use menu::{Action, ActionInner, Menu, MenuBar};

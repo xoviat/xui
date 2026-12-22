@@ -867,6 +867,44 @@ pub(crate) fn msg_box(
     Err(Error::Unsupported("msg_box"))
 }
 
+pub(crate) fn task_dialog_available() -> bool {
+    false
+}
+
+pub(crate) fn task_dialog(
+    _owner: Option<NativeId>,
+    _dialog: &crate::taskdialog::TaskDialog,
+) -> Result<crate::taskdialog::TaskDialogResult> {
+    Err(Error::Unsupported("TaskDialog"))
+}
+
+pub(crate) fn register_hotkey(
+    _window: NativeId,
+    _id: u32,
+    _modifiers: u8,
+    _key: u16,
+    _repeat: bool,
+) -> Result<()> {
+    Err(Error::Unsupported("GlobalHotkey"))
+}
+
+pub(crate) fn unregister_hotkey(_window: NativeId, _id: u32) {}
+
+pub(crate) fn set_owner(_id: NativeId, _owner: Option<NativeId>) -> Result<()> {
+    Err(Error::Unsupported("set_owner"))
+}
+
+pub(crate) fn shell_open(_owner: Option<NativeId>, _target: &std::ffi::OsStr) -> Result<()> {
+    Err(Error::Unsupported("shell_open"))
+}
+
+pub(crate) fn move_to_recycle_bin(
+    _owner: Option<NativeId>,
+    _paths: &[std::path::PathBuf],
+) -> Result<()> {
+    Err(Error::Unsupported("move_to_recycle_bin"))
+}
+
 pub(crate) fn show_file_dialog(
     _owner: Option<NativeId>,
     _kind: crate::dialog::FileDialogKind,

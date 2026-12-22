@@ -251,7 +251,7 @@ alignment) and stretch factors.
 | `ComboBox` | current_index, items | current_index_changed | item_text | ✓ | ✓ | gated |
 | `Composite` | — | — | child, children, layout | ✓ | ✓ | ✓ |
 | `CustomWidget` | invalidates_on_resize, paint_mode | — | invalidate | ✓ | ✓ | gated |
-| `Dialog` | cancel_button, center_in_owner, client_size, default_button, title | — | accept, cancel, close, new_without_owner, result, run, show | ✓ | ✓ | ✓ |
+| `Dialog` | cancel_button, center_in_owner, client_size, default_button, owner, title | — | accept, cancel, close, new_without_owner, result, run, show | ✓ | ✓ | ✓ |
 | `ExternalWidget` | — | — | — | ✓ | ✓ | ✓ |
 | `GradientComposite` | color1, color2, vertical | — | on_color1_changed, on_color2_changed, on_vertical_changed | ✓ | ✓ | ✓ |
 | `GroupBox` | title | — | child, children, layout | ✓ | ✓ | gated |
@@ -262,8 +262,8 @@ alignment) and stretch factors.
 | `LinkLabel` | text | text_changed, link_activated | — | ✓ | ✓ | gated |
 | `ListBox` | current_index, item_styler, items | current_index_changed, item_activated | append_item, apply_item_heights, ensure_item_visible, item_text, item_visible | ✓ | ✓ | gated |
 | `LogView` | — | — | append_text, output, text | ✓ | ✓ | gated |
-| `MainWindow` | client_size, icon, menu, size, title | drop_files | build, child, children, layout, on_wake, run, start_timer, stop_timer, synchronize, wake_handle | ✓ | ✓ | ✓ |
-| `MdiChildWindow` | bounds, title | — | activate, close, is_active, is_maximized, is_minimized, maximize, minimize, restore | ✓ | gated | gated (`mdi_create_client`) |
+| `MainWindow` | client_size, icon, menu, owner, size, title | drop_files | build, child, children, layout, on_wake, run, start_timer, stop_timer, synchronize, wake_handle | ✓ | ✓ | ✓ |
+| `MdiChildWindow` | bounds, owner, title | — | activate, close, is_active, is_maximized, is_minimized, maximize, minimize, restore | ✓ | gated | gated (`mdi_create_client`) |
 | `MdiMainWindow` | menu, size, title, window_menu | active_mdi_child_changed | activate_next_mdi_child, activate_previous_mdi_child, active_mdi_child, arrange_icons, cascade, close_all_mdi_children, mdi_children, new_child, run, tile_horizontally, tile_vertically | ✓ | gated | gated (`mdi_create_client`) |
 | `NotifyIcon` | context_menu, icon, tool_tip, visible | activated, message_clicked, mouse_down, mouse_up, mouse_double_click | dispose, downgrade, show_custom, show_error, show_info, show_message, show_warning | ✓ | ✓ | ✓ |
 | `NumberEdit` | increment, range, value | value_changed | — | ✓ | ✓ | gated |

@@ -73,14 +73,24 @@ use windows::Win32::UI::Controls::Dialogs::{
 };
 use windows::Win32::UI::HiDpi::{AdjustWindowRectExForDpi, GetDpiForSystem, GetDpiForWindow};
 use windows::Win32::UI::Shell::{
-    FileOpenDialog, FILEOPENDIALOGOPTIONS, FOS_FORCEFILESYSTEM, FOS_NOCHANGEDIR,
-    FOS_PATHMUSTEXIST, FOS_PICKFOLDERS, IFileDialog, IShellItem, SHCreateItemFromParsingName,
-    SIGDN_FILESYSPATH,
+    FileOpenDialog, FileOperation, FILEOPERATION_FLAGS, FILEOPENDIALOGOPTIONS, FOF_ALLOWUNDO,
+    FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_SILENT, FOF_WANTNUKEWARNING, FOFX_RECYCLEONDELETE,
+    FOS_FORCEFILESYSTEM, FOS_NOCHANGEDIR, FOS_PATHMUSTEXIST, FOS_PICKFOLDERS, IFileDialog,
+    IFileOperation, IFileOperationProgressSink, IShellItem, SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC,
+    SHCreateItemFromParsingName, ShellExecuteExW, SHELLEXECUTEINFOW, SIGDN_FILESYSPATH,
 };
-use windows::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, GetFocus, IsWindowEnabled, SetFocus, VK_RETURN};
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    EnableWindow, GetFocus, HOT_KEY_MODIFIERS, IsWindowEnabled, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT,
+    MOD_SHIFT, MOD_WIN, RegisterHotKey, SetFocus, UnregisterHotKey, VK_RETURN,
+};
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::Win32::UI::WindowsAndMessaging::{WM_DRAWITEM, WM_MEASUREITEM, WM_SETFOCUS};
 use windows::core::{BOOL, HRESULT, PCWSTR, PWSTR, w};
+
+use crate::hotkey::Modifiers;
+use windows::Win32::System::LibraryLoader::GetProcAddress;
+use windows::Win32::UI::Controls::TDN_HYPERLINK_CLICKED;
+use windows::Win32::System::Threading::GetCurrentThreadId;
 
 use super::{Measure, lookup};
 use crate::accessibility::{AccRole, AccState};
@@ -1139,6 +1149,12 @@ fn dispatch_form(core: &Rc<Core>, msg: u32, wp: usize, lp: isize) -> Option<isiz
             if !keep {
                 stop_timer(core.id, timer);
             }
+            Some(0)
+        }
+        WM_HOTKEY => {
+            // The id is the hotkey's; a stale one (window gone,
+            // id reused) simply does not match.
+            crate::hotkey::fire(core.id, core.generation, wp as u32);
             Some(0)
         }
 
@@ -3327,6 +3343,388 @@ fn open_or_save(
         };
         Ok((paths, filter_index))
     }
+}
+
+/// walk's `TaskDialogIndirectAvailable`: whether the export
+/// exists — the dialog itself also needs common controls v6,
+/// which the program's manifest asks for.
+pub(crate) fn task_dialog_available() -> bool {
+    unsafe {
+        let Ok(module) = GetModuleHandleW(w!("comctl32.dll")) else {
+            return false;
+        };
+        GetProcAddress(module, windows::core::PCSTR(c"TaskDialogIndirect".as_ptr().cast())).is_some()
+    }
+}
+
+thread_local! {
+    /// The dialogs with a hyperlink callback, keyed by the
+    /// `lpCallbackData` the callback receives — walk's
+    /// `taskDialogs` map. The raw pointer is the `&TaskDialog`
+    /// of the show that registered it: `TaskDialogIndirect` is
+    /// synchronous, so it outlives every callback.
+    static HYPERLINKS: RefCell<HashMap<isize, *const crate::taskdialog::TaskDialog>> =
+        RefCell::new(HashMap::new());
+    static NEXT_HYPERLINK_ID: Cell<isize> = const { Cell::new(0) };
+}
+
+unsafe extern "system" fn task_dialog_callback(
+    _hwnd: HWND,
+    msg: u32,
+    _wparam: WPARAM,
+    lparam: LPARAM,
+    ref_data: isize,
+) -> HRESULT {
+    if msg == TDN_HYPERLINK_CLICKED.0 as u32 {
+        let target = HYPERLINKS.with(|links| links.borrow().get(&ref_data).copied());
+        if let Some(dialog) = target {
+            // Safety: the pointer names the TaskDialog of the
+            // still-running TaskDialogIndirect call (above).
+            let dialog = unsafe { &*dialog };
+            if let Some(on_clicked) = &dialog.on_hyperlink_clicked {
+                let href = PCWSTR(lparam.0 as *const u16);
+                // Safety: the callback runs on the UI thread
+                // during TaskDialogIndirect, which owns the
+                // string lparam points at.
+                let text = unsafe {
+                    if href.is_null() {
+                        String::new()
+                    } else {
+                        let mut len = 0;
+                        while *href.0.add(len) != 0 {
+                            len += 1;
+                        }
+                        String::from_utf16_lossy(std::slice::from_raw_parts(href.0, len))
+                    }
+                };
+                on_clicked(text);
+            }
+        }
+    }
+    HRESULT(0)
+}
+
+/// The `utf16Ptr` of walk's taskdialog.go: empty means null,
+/// and a NUL in the text becomes the ␀ symbol (as MsgBox
+/// shows it).
+fn task_dialog_units(text: &str) -> Vec<u16> {
+    if text.is_empty() {
+        return Vec::new();
+    }
+    text.replace('\0', "\u{2420}")
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect()
+}
+
+fn task_dialog_str(units: &[u16]) -> PCWSTR {
+    if units.is_empty() {
+        PCWSTR::null()
+    } else {
+        PCWSTR(units.as_ptr())
+    }
+}
+
+pub(crate) fn task_dialog(
+    owner: Option<NativeId>,
+    dialog: &crate::taskdialog::TaskDialog,
+) -> Result<crate::taskdialog::TaskDialogResult> {
+    use crate::taskdialog::{TaskDialogIcon, TaskDialogResult};
+    use windows::Win32::UI::Controls::{
+        TASKDIALOGCONFIG, TASKDIALOGCONFIG_0, TASKDIALOG_BUTTON,
+        TASKDIALOG_COMMON_BUTTON_FLAGS, TASKDIALOG_FLAGS, TD_ERROR_ICON, TD_INFORMATION_ICON,
+        TD_SHIELD_ICON, TD_WARNING_ICON, TDF_ALLOW_DIALOG_CANCELLATION, TDF_ENABLE_HYPERLINKS,
+        TDF_EXPANDED_BY_DEFAULT, TDF_NO_DEFAULT_RADIO_BUTTON, TDF_POSITION_RELATIVE_TO_WINDOW,
+        TDF_USE_COMMAND_LINKS, TDF_VERIFICATION_FLAG_CHECKED, TaskDialogIndirect,
+    };
+
+    // Every string's units live until TaskDialogIndirect
+    // returns; the config points into them.
+    let title = task_dialog_units(&dialog.title);
+    let instruction = task_dialog_units(&dialog.main_instruction);
+    let content = task_dialog_units(&dialog.content);
+    let footer = task_dialog_units(&dialog.footer);
+    let verification = task_dialog_units(&dialog.verification_text);
+    let expanded = task_dialog_units(&dialog.expanded_information);
+    let expanded_control = task_dialog_units(&dialog.expanded_control_text);
+    let collapsed_control = task_dialog_units(&dialog.collapsed_control_text);
+    let button_units: Vec<Vec<u16>> = dialog.buttons.iter().map(|b| task_dialog_units(&b.text)).collect();
+    let buttons: Vec<TASKDIALOG_BUTTON> = dialog
+        .buttons
+        .iter()
+        .zip(&button_units)
+        .map(|(button, units)| TASKDIALOG_BUTTON {
+            nButtonID: button.id,
+            pszButtonText: task_dialog_str(units),
+        })
+        .collect();
+    let radio_units: Vec<Vec<u16>> = dialog
+        .radio_buttons
+        .iter()
+        .map(|button| task_dialog_units(&button.text))
+        .collect();
+    let radio_buttons: Vec<TASKDIALOG_BUTTON> = dialog
+        .radio_buttons
+        .iter()
+        .zip(&radio_units)
+        .map(|(button, units)| TASKDIALOG_BUTTON {
+            nButtonID: button.id,
+            pszButtonText: task_dialog_str(units),
+        })
+        .collect();
+
+    // TASKDIALOG_FLAGS is i32 in windows-rs.
+    let mut flags = 0i32;
+    if dialog.command_links {
+        flags |= TDF_USE_COMMAND_LINKS.0;
+    }
+    if dialog.no_default_radio_button {
+        flags |= TDF_NO_DEFAULT_RADIO_BUTTON.0;
+    }
+    if dialog.verification_checked {
+        flags |= TDF_VERIFICATION_FLAG_CHECKED.0;
+    }
+    if dialog.expanded_by_default {
+        flags |= TDF_EXPANDED_BY_DEFAULT.0;
+    }
+    if dialog.allow_cancel {
+        flags |= TDF_ALLOW_DIALOG_CANCELLATION.0;
+    }
+    if owner.is_some() {
+        flags |= TDF_POSITION_RELATIVE_TO_WINDOW.0;
+    }
+    let mut hyperlink_id = 0isize;
+    if dialog.on_hyperlink_clicked.is_some() {
+        flags |= TDF_ENABLE_HYPERLINKS.0;
+        hyperlink_id = NEXT_HYPERLINK_ID.with(|next| {
+            let id = next.get() + 1;
+            next.set(id);
+            id
+        });
+        HYPERLINKS.with(|links| links.borrow_mut().insert(hyperlink_id, dialog));
+    }
+
+    let main_icon = match dialog.icon {
+        TaskDialogIcon::NoIcon => windows::core::PCWSTR::null(),
+        TaskDialogIcon::Information => TD_INFORMATION_ICON,
+        TaskDialogIcon::Warning => TD_WARNING_ICON,
+        TaskDialogIcon::Error => TD_ERROR_ICON,
+        TaskDialogIcon::Shield => TD_SHIELD_ICON,
+    };
+
+    let mut config: TASKDIALOGCONFIG = unsafe { std::mem::zeroed() };
+    config.cbSize = std::mem::size_of::<TASKDIALOGCONFIG>() as u32;
+    config.hwndParent = owner
+        .map(|id| HWND(id as *mut _))
+        .unwrap_or(HWND(std::ptr::null_mut()));
+    config.dwFlags = TASKDIALOG_FLAGS(flags);
+    config.dwCommonButtons = TASKDIALOG_COMMON_BUTTON_FLAGS(
+        dialog.common_buttons.0 as i32,
+    );
+    config.pszWindowTitle = task_dialog_str(&title);
+    config.Anonymous1 = TASKDIALOGCONFIG_0 {
+        pszMainIcon: main_icon,
+    };
+    config.pszMainInstruction = task_dialog_str(&instruction);
+    config.pszContent = task_dialog_str(&content);
+    config.cButtons = buttons.len() as u32;
+    config.pButtons = if buttons.is_empty() {
+        std::ptr::null()
+    } else {
+        buttons.as_ptr()
+    };
+    config.nDefaultButton = dialog.default_button;
+    config.cRadioButtons = radio_buttons.len() as u32;
+    config.pRadioButtons = if radio_buttons.is_empty() {
+        std::ptr::null()
+    } else {
+        radio_buttons.as_ptr()
+    };
+    config.nDefaultRadioButton = dialog.default_radio_button;
+    config.pszVerificationText = task_dialog_str(&verification);
+    config.pszExpandedInformation = task_dialog_str(&expanded);
+    config.pszExpandedControlText = task_dialog_str(&expanded_control);
+    config.pszCollapsedControlText = task_dialog_str(&collapsed_control);
+    config.pszFooter = task_dialog_str(&footer);
+    if dialog.on_hyperlink_clicked.is_some() {
+        config.pfCallback = Some(task_dialog_callback);
+        config.lpCallbackData = hyperlink_id;
+    }
+
+    let mut button = 0i32;
+    let mut radio = 0i32;
+    let mut verification_checked = BOOL(0);
+    let result = unsafe {
+        TaskDialogIndirect(
+            &config,
+            Some(std::ptr::from_mut(&mut button)),
+            Some(std::ptr::from_mut(&mut radio)),
+            Some(std::ptr::from_mut(&mut verification_checked)),
+        )
+    };
+    if dialog.on_hyperlink_clicked.is_some() {
+        HYPERLINKS.with(|links| links.borrow_mut().remove(&hyperlink_id));
+    }
+    result.map_err(|error| Error::Platform(format!("TaskDialogIndirect: {error}")))?;
+    Ok(TaskDialogResult {
+        button,
+        radio_button: radio,
+        verification_checked: verification_checked.as_bool(),
+    })
+}
+
+pub(crate) fn register_hotkey(
+    window: NativeId,
+    id: u32,
+    modifiers: u8,
+    key: u16,
+    repeat: bool,
+) -> Result<()> {
+    unsafe {
+        // walk: registration must happen on the owner window's
+        // thread — Windows posts WM_HOTKEY to the thread that
+        // registered the hotkey.
+        let owner_thread = GetWindowThreadProcessId(HWND(window as *mut _), None);
+        if owner_thread != GetCurrentThreadId() {
+            return Err(Error::Invalid(
+                "GlobalHotkey must be registered on the owner window's thread".into(),
+            ));
+        }
+        let mut flags = 0u32;
+        if modifiers & Modifiers::ALT.0 != 0 {
+            flags |= MOD_ALT.0;
+        }
+        if modifiers & Modifiers::CONTROL.0 != 0 {
+            flags |= MOD_CONTROL.0;
+        }
+        if modifiers & Modifiers::SHIFT.0 != 0 {
+            flags |= MOD_SHIFT.0;
+        }
+        if modifiers & Modifiers::WIN.0 != 0 {
+            flags |= MOD_WIN.0;
+        }
+        if !repeat {
+            flags |= MOD_NOREPEAT.0;
+        }
+        RegisterHotKey(
+            Some(HWND(window as *mut _)),
+            id as i32,
+            HOT_KEY_MODIFIERS(flags),
+            key as u32,
+        )
+        .map_err(|error| {
+            // HRESULT_FROM_WIN32(ERROR_HOTKEY_ALREADY_REGISTERED).
+            if error.code() == HRESULT(0x8007_0581u32 as i32) {
+                Error::Platform(
+                    "the key combination is already registered, by this or another program"
+                        .into(),
+                )
+            } else {
+                Error::Platform(format!("RegisterHotKey: {error}"))
+            }
+        })?;
+    }
+    Ok(())
+}
+
+pub(crate) fn unregister_hotkey(window: NativeId, id: u32) {
+    unsafe {
+        let _ = UnregisterHotKey(Some(HWND(window as *mut _)), id as i32);
+    }
+}
+
+pub(crate) fn set_owner(id: NativeId, owner: Option<NativeId>) -> Result<()> {
+    unsafe {
+        // walk's FormBase::SetOwner: GWL_HWNDPARENT is the
+        // owner link of an owned top-level window; None clears
+        // it (walk passes a null HWND).
+        let _ = SetWindowLongPtrW(
+            HWND(id as *mut _),
+            GWL_HWNDPARENT,
+            owner.unwrap_or(0),
+        );
+    }
+    Ok(())
+}
+
+pub(crate) fn shell_open(owner: Option<NativeId>, target: &std::ffi::OsStr) -> Result<()> {
+    let units: Vec<u16> = target.encode_wide().chain(std::iter::once(0)).collect();
+    unsafe {
+        // walk wraps the call in withCOM.
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let mut info: SHELLEXECUTEINFOW = std::mem::zeroed();
+        info.cbSize = std::mem::size_of::<SHELLEXECUTEINFOW>() as u32;
+        // SEE_MASK_NOASYNC: finish before returning — the
+        // thread may not outlive the call (walk's note).
+        // SEE_MASK_FLAG_NO_UI: errors come back to the caller
+        // instead of a message box (walk's note).
+        info.fMask = SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI;
+        info.hwnd = owner
+            .map(|id| HWND(id as *mut _))
+            .unwrap_or(HWND(std::ptr::null_mut()));
+        info.lpFile = PCWSTR(units.as_ptr());
+        info.nShow = SW_SHOWNORMAL.0;
+        ShellExecuteExW(&mut info)
+            .map_err(|e| Error::Platform(format!("ShellExecuteEx({target:?}): {e}")))?;
+    }
+    Ok(())
+}
+
+pub(crate) fn move_to_recycle_bin(
+    owner: Option<NativeId>,
+    paths: &[std::path::PathBuf],
+) -> Result<()> {
+    if paths.is_empty() {
+        return Ok(());
+    }
+    unsafe {
+        // walk wraps the call in withCOM.
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let operation: IFileOperation = CoCreateInstance(&FileOperation, None, CLSCTX_INPROC_SERVER)
+            .map_err(|e| Error::Platform(format!("CoCreateInstance(FileOperation): {e}")))?;
+        // walk's flags: recycle with no confirmation, progress
+        // or error UI — only the nuke warning for items that
+        // cannot be recycled stays.
+        operation
+            .SetOperationFlags(FILEOPERATION_FLAGS(
+                FOF_ALLOWUNDO.0
+                    | FOFX_RECYCLEONDELETE.0
+                    | FOF_NOCONFIRMATION.0
+                    | FOF_WANTNUKEWARNING.0
+                    | FOF_NOERRORUI.0
+                    | FOF_SILENT.0,
+            ))
+            .map_err(|e| Error::Platform(format!("IFileOperation::SetOperationFlags: {e}")))?;
+        if let Some(id) = owner {
+            operation
+                .SetOwnerWindow(HWND(id as *mut _))
+                .map_err(|e| Error::Platform(format!("IFileOperation::SetOwnerWindow: {e}")))?;
+        }
+        for path in paths {
+            let units: Vec<u16> = path
+                .as_os_str()
+                .encode_wide()
+                .chain(std::iter::once(0))
+                .collect();
+            let item: IShellItem = SHCreateItemFromParsingName(PCWSTR(units.as_ptr()), None)
+                .map_err(|e| {
+                    Error::Platform(format!("SHCreateItemFromParsingName({path:?}): {e}"))
+                })?;
+            operation
+                .DeleteItem(&item, None::<&IFileOperationProgressSink>)
+                .map_err(|e| Error::Platform(format!("IFileOperation::DeleteItem: {e}")))?;
+        }
+        operation
+            .PerformOperations()
+            .map_err(|e| Error::Platform(format!("IFileOperation::PerformOperations: {e}")))?;
+        let aborted = operation.GetAnyOperationsAborted().map_err(|e| {
+            Error::Platform(format!("IFileOperation::GetAnyOperationsAborted: {e}"))
+        })?;
+        if aborted.as_bool() {
+            return Err(Error::Platform("moving to the Recycle Bin was aborted".into()));
+        }
+    }
+    Ok(())
 }
 
 fn browse_folder(owner: Option<NativeId>, spec: &FileDialogSpec<'_>) -> Result<(Vec<PathBuf>, i32)> {

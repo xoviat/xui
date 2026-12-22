@@ -2308,6 +2308,76 @@ type DialogAnswer = std::result::Result<Vec<std::path::PathBuf>, glib::Error>;
 /// answered through its callback while the main context spins.
 /// The filter index has no GTK counterpart and round-trips
 /// unchanged.
+pub(crate) fn task_dialog_available() -> bool {
+    false
+}
+
+pub(crate) fn task_dialog(
+    _owner: Option<NativeId>,
+    _dialog: &crate::taskdialog::TaskDialog,
+) -> Result<crate::taskdialog::TaskDialogResult> {
+    Err(Error::Unsupported("TaskDialog"))
+}
+
+pub(crate) fn register_hotkey(
+    _window: NativeId,
+    _id: u32,
+    _modifiers: u8,
+    _key: u16,
+    _repeat: bool,
+) -> Result<()> {
+    // walk's GlobalHotkey is behind a windows build tag; a
+    // global grab needs compositor-specific code X11 and
+    // Wayland do not share.
+    Err(Error::Unsupported("GlobalHotkey"))
+}
+
+pub(crate) fn unregister_hotkey(_window: NativeId, _id: u32) {}
+
+pub(crate) fn set_owner(id: NativeId, owner: Option<NativeId>) -> Result<()> {
+    // walk's FormBase::SetOwner: the owner link is GTK's
+    // transient parent — what keeps the owned window above its
+    // owner and lets it center in it.
+    let window = widget(id)?
+        .downcast::<gtk4::Window>()
+        .map_err(|_| Error::Platform(format!("widget {id} is not a window")))?;
+    let owner_window = match owner {
+        Some(owner) => Some(
+            widget(owner)?
+                .downcast::<gtk4::Window>()
+                .map_err(|_| Error::Platform(format!("widget {owner} is not a window")))?,
+        ),
+        None => None,
+    };
+    window.set_transient_for(owner_window.as_ref());
+    Ok(())
+}
+
+pub(crate) fn shell_open(_owner: Option<NativeId>, target: &std::ffi::OsStr) -> Result<()> {
+    // A target that already carries a scheme (https:, file:) is
+    // a URI; anything else is a path for the default handler.
+    let lossy = target.to_string_lossy();
+    let uri = if lossy.contains("://") {
+        lossy.into_owned()
+    } else {
+        gio::File::for_path(target).uri().to_string()
+    };
+    gio::AppInfo::launch_default_for_uri(&uri, None::<&gio::AppLaunchContext>)
+        .map_err(|e| Error::Platform(format!("open {uri:?}: {e}")))
+}
+
+pub(crate) fn move_to_recycle_bin(
+    _owner: Option<NativeId>,
+    paths: &[std::path::PathBuf],
+) -> Result<()> {
+    for path in paths {
+        gio::File::for_path(path)
+            .trash(None::<&gio::Cancellable>)
+            .map_err(|e| Error::Platform(format!("trash {path:?}: {e}")))?;
+    }
+    Ok(())
+}
+
 pub(crate) fn show_file_dialog(
     owner: Option<NativeId>,
     kind: FileDialogKind,

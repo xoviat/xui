@@ -125,6 +125,7 @@ pub(crate) fn forget_window(window: crate::sys::NativeId) {
         handlers.borrow_mut().remove(&window);
     });
     crate::timer::forget_window(window);
+    crate::hotkey::forget_window(window);
     crate::menu::forget_window(window);
     crate::sys::forget_posted_text(window);
     crate::sys::forget_native_window(window);

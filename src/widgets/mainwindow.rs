@@ -117,6 +117,13 @@ impl MainWindow {
 
     /// Sets the outer size of the window, in 1/96 inch units
     /// ([`Size96`]), as in walk's `SetSize`.
+    /// Sets the owner window — walk's `FormBase.SetOwner`:
+    /// an owned window stays above its owner, and `None`
+    /// clears the link.
+    pub fn set_owner(&self, owner: Option<&dyn Widget>) -> Result<()> {
+        sys::set_owner(self.0.id, owner.map(|owner| owner.core().id))
+    }
+
     pub fn set_size(&self, size: Size96) {
         let dpi = sys::dpi(self.0.id);
         sys::set_size_pixels(self.0.id, int_from_96dpi_size(size, dpi));
