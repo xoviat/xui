@@ -199,6 +199,13 @@ impl Dialog {
     }
 
     /// Sets the window title (walk's `SetTitle`).
+    /// Sets the owner window — walk's `FormBase.SetOwner`:
+    /// the link the dialog was created with can be moved or
+    /// cleared (`None`) later.
+    pub fn set_owner(&self, owner: Option<&dyn Widget>) -> Result<()> {
+        crate::sys::set_owner(self.core.id, owner.map(|owner| owner.core().id))
+    }
+
     pub fn set_title(&self, title: &str) -> Result<()> {
         sys::set_title(self.core.id, title)
     }

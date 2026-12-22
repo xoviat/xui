@@ -263,6 +263,15 @@ impl MdiChildWindow {
         sys::mdi_set_child_title(self.frame, self.client, self.hwnd, title)
     }
 
+    /// walk's `MdiChildWindow.SetOwner`: an MDI child belongs
+    /// to its frame and has no owner — walk returns an error
+    /// from the `Window` interface method, and so does xui.
+    pub fn set_owner(&self, _owner: Option<&dyn Widget>) -> Result<()> {
+        Err(crate::error::Error::Invalid(
+            "an MDI child window has no owner".into(),
+        ))
+    }
+
     /// Sets the bounds, relative to the MDI client (walk's
     /// `SetBoundsPixels`).
     pub fn set_bounds(&self, bounds: Rectangle) {

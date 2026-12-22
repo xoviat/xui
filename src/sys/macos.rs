@@ -867,6 +867,10 @@ pub(crate) fn msg_box(
     Err(Error::Unsupported("msg_box"))
 }
 
+pub(crate) fn set_owner(_id: NativeId, _owner: Option<NativeId>) -> Result<()> {
+    Err(Error::Unsupported("set_owner"))
+}
+
 pub(crate) fn shell_open(_owner: Option<NativeId>, _target: &std::ffi::OsStr) -> Result<()> {
     Err(Error::Unsupported("shell_open"))
 }

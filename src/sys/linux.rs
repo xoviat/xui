@@ -2308,6 +2308,25 @@ type DialogAnswer = std::result::Result<Vec<std::path::PathBuf>, glib::Error>;
 /// answered through its callback while the main context spins.
 /// The filter index has no GTK counterpart and round-trips
 /// unchanged.
+pub(crate) fn set_owner(id: NativeId, owner: Option<NativeId>) -> Result<()> {
+    // walk's FormBase::SetOwner: the owner link is GTK's
+    // transient parent — what keeps the owned window above its
+    // owner and lets it center in it.
+    let window = widget(id)?
+        .downcast::<gtk4::Window>()
+        .map_err(|_| Error::Platform(format!("widget {id} is not a window")))?;
+    let owner_window = match owner {
+        Some(owner) => Some(
+            widget(owner)?
+                .downcast::<gtk4::Window>()
+                .map_err(|_| Error::Platform(format!("widget {owner} is not a window")))?,
+        ),
+        None => None,
+    };
+    window.set_transient_for(owner_window.as_ref());
+    Ok(())
+}
+
 pub(crate) fn shell_open(_owner: Option<NativeId>, target: &std::ffi::OsStr) -> Result<()> {
     // A target that already carries a scheme (https:, file:) is
     // a URI; anything else is a path for the default handler.

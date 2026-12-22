@@ -14,10 +14,11 @@ use windows::Win32::Foundation::RECT;
 use windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled;
 use windows::Win32::UI::WindowsAndMessaging::{
     EnumChildWindows, EnumWindows, GetClassNameW, GetMenu, GetMenuItemCount,
-    GetMenuItemInfoW, GetMenuState, GetParent, GetWindowLongW, GetWindowTextLengthW,
-    GetWindowTextW, GetWindowRect, HMENU, IsWindowVisible, MENUITEMINFOW, MF_BYCOMMAND,
-    MIIM_ID, MIIM_STRING, MIIM_SUBMENU, SendMessageW, SetWindowPos, SWP_NOACTIVATE,
-    SWP_NOMOVE, SWP_NOZORDER, WM_CLOSE, WM_GETTEXT, WM_GETTEXTLENGTH, WM_SETTEXT, GWL_STYLE,
+    GetMenuItemInfoW, GetMenuState, GetParent, GetWindowLongPtrW, GetWindowLongW,
+    GetWindowTextLengthW, GetWindowTextW, GetWindowRect, HMENU, IsWindowVisible,
+    MENUITEMINFOW, MF_BYCOMMAND, MIIM_ID, MIIM_STRING, MIIM_SUBMENU, SendMessageW,
+    SetWindowPos, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER, WM_CLOSE, WM_GETTEXT,
+    WM_GETTEXTLENGTH, WM_SETTEXT, GWL_HWNDPARENT, GWL_STYLE,
 };
 
 /// Press and release a button control as a mouse would.
@@ -207,6 +208,12 @@ impl Window {
     /// window (such as `WM_HSCROLL`'s lParam).
     pub fn handle(&self) -> isize {
         self.0.0 as isize
+    }
+
+    /// The window's owner link (`GWLP_HWNDPARENT`) — what
+    /// `set_owner` moves (walk's `FormBase::SetOwner`).
+    pub fn owner_handle(&self) -> isize {
+        unsafe { GetWindowLongPtrW(self.0, GWL_HWNDPARENT) }
     }
 
     /// The window's style bits (`GWL_STYLE`), for asserting style

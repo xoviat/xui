@@ -3331,6 +3331,20 @@ fn open_or_save(
     }
 }
 
+pub(crate) fn set_owner(id: NativeId, owner: Option<NativeId>) -> Result<()> {
+    unsafe {
+        // walk's FormBase::SetOwner: GWL_HWNDPARENT is the
+        // owner link of an owned top-level window; None clears
+        // it (walk passes a null HWND).
+        let _ = SetWindowLongPtrW(
+            HWND(id as *mut _),
+            GWL_HWNDPARENT,
+            owner.unwrap_or(0),
+        );
+    }
+    Ok(())
+}
+
 pub(crate) fn shell_open(owner: Option<NativeId>, target: &std::ffi::OsStr) -> Result<()> {
     let units: Vec<u16> = target.encode_wide().chain(std::iter::once(0)).collect();
     unsafe {
