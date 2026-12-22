@@ -2308,6 +2308,17 @@ type DialogAnswer = std::result::Result<Vec<std::path::PathBuf>, glib::Error>;
 /// answered through its callback while the main context spins.
 /// The filter index has no GTK counterpart and round-trips
 /// unchanged.
+pub(crate) fn task_dialog_available() -> bool {
+    false
+}
+
+pub(crate) fn task_dialog(
+    _owner: Option<NativeId>,
+    _dialog: &crate::taskdialog::TaskDialog,
+) -> Result<crate::taskdialog::TaskDialogResult> {
+    Err(Error::Unsupported("TaskDialog"))
+}
+
 pub(crate) fn register_hotkey(
     _window: NativeId,
     _id: u32,

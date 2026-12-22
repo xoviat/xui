@@ -867,6 +867,17 @@ pub(crate) fn msg_box(
     Err(Error::Unsupported("msg_box"))
 }
 
+pub(crate) fn task_dialog_available() -> bool {
+    false
+}
+
+pub(crate) fn task_dialog(
+    _owner: Option<NativeId>,
+    _dialog: &crate::taskdialog::TaskDialog,
+) -> Result<crate::taskdialog::TaskDialogResult> {
+    Err(Error::Unsupported("TaskDialog"))
+}
+
 pub(crate) fn register_hotkey(
     _window: NativeId,
     _id: u32,

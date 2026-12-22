@@ -88,6 +88,8 @@ use windows::Win32::UI::WindowsAndMessaging::{WM_DRAWITEM, WM_MEASUREITEM, WM_SE
 use windows::core::{BOOL, HRESULT, PCWSTR, PWSTR, w};
 
 use crate::hotkey::Modifiers;
+use windows::Win32::System::LibraryLoader::GetProcAddress;
+use windows::Win32::UI::Controls::TDN_HYPERLINK_CLICKED;
 use windows::Win32::System::Threading::GetCurrentThreadId;
 
 use super::{Measure, lookup};
@@ -3341,6 +3343,234 @@ fn open_or_save(
         };
         Ok((paths, filter_index))
     }
+}
+
+/// walk's `TaskDialogIndirectAvailable`: whether the export
+/// exists — the dialog itself also needs common controls v6,
+/// which the program's manifest asks for.
+pub(crate) fn task_dialog_available() -> bool {
+    unsafe {
+        let Ok(module) = GetModuleHandleW(w!("comctl32.dll")) else {
+            return false;
+        };
+        GetProcAddress(module, windows::core::PCSTR(b"TaskDialogIndirect\0".as_ptr())).is_some()
+    }
+}
+
+thread_local! {
+    /// The dialogs with a hyperlink callback, keyed by the
+    /// `lpCallbackData` the callback receives — walk's
+    /// `taskDialogs` map. The raw pointer is the `&TaskDialog`
+    /// of the show that registered it: `TaskDialogIndirect` is
+    /// synchronous, so it outlives every callback.
+    static HYPERLINKS: RefCell<HashMap<isize, *const crate::taskdialog::TaskDialog>> =
+        RefCell::new(HashMap::new());
+    static NEXT_HYPERLINK_ID: Cell<isize> = const { Cell::new(0) };
+}
+
+unsafe extern "system" fn task_dialog_callback(
+    _hwnd: HWND,
+    msg: u32,
+    _wparam: WPARAM,
+    lparam: LPARAM,
+    ref_data: isize,
+) -> HRESULT {
+    if msg == TDN_HYPERLINK_CLICKED.0 as u32 {
+        let target = HYPERLINKS.with(|links| links.borrow().get(&ref_data).copied());
+        if let Some(dialog) = target {
+            // Safety: the pointer names the TaskDialog of the
+            // still-running TaskDialogIndirect call (above).
+            let dialog = unsafe { &*dialog };
+            if let Some(on_clicked) = &dialog.on_hyperlink_clicked {
+                let href = PCWSTR(lparam.0 as *const u16);
+                // Safety: the callback runs on the UI thread
+                // during TaskDialogIndirect, which owns the
+                // string lparam points at.
+                let text = unsafe {
+                    if href.is_null() {
+                        String::new()
+                    } else {
+                        let mut len = 0;
+                        while *href.0.add(len) != 0 {
+                            len += 1;
+                        }
+                        String::from_utf16_lossy(std::slice::from_raw_parts(href.0, len))
+                    }
+                };
+                on_clicked(text);
+            }
+        }
+    }
+    HRESULT(0)
+}
+
+/// The `utf16Ptr` of walk's taskdialog.go: empty means null,
+/// and a NUL in the text becomes the ␀ symbol (as MsgBox
+/// shows it).
+fn task_dialog_units(text: &str) -> Vec<u16> {
+    if text.is_empty() {
+        return Vec::new();
+    }
+    text.replace('\0', "\u{2420}")
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect()
+}
+
+fn task_dialog_str(units: &[u16]) -> PCWSTR {
+    if units.is_empty() {
+        PCWSTR::null()
+    } else {
+        PCWSTR(units.as_ptr())
+    }
+}
+
+pub(crate) fn task_dialog(
+    owner: Option<NativeId>,
+    dialog: &crate::taskdialog::TaskDialog,
+) -> Result<crate::taskdialog::TaskDialogResult> {
+    use crate::taskdialog::{TaskDialogIcon, TaskDialogResult};
+    use windows::Win32::UI::Controls::{
+        TASKDIALOGCONFIG, TASKDIALOGCONFIG_0, TASKDIALOG_BUTTON,
+        TASKDIALOG_COMMON_BUTTON_FLAGS, TASKDIALOG_FLAGS, TD_ERROR_ICON, TD_INFORMATION_ICON,
+        TD_SHIELD_ICON, TD_WARNING_ICON, TDF_ALLOW_DIALOG_CANCELLATION, TDF_ENABLE_HYPERLINKS,
+        TDF_EXPANDED_BY_DEFAULT, TDF_NO_DEFAULT_RADIO_BUTTON, TDF_POSITION_RELATIVE_TO_WINDOW,
+        TDF_USE_COMMAND_LINKS, TDF_VERIFICATION_FLAG_CHECKED, TaskDialogIndirect,
+    };
+
+    // Every string's units live until TaskDialogIndirect
+    // returns; the config points into them.
+    let title = task_dialog_units(&dialog.title);
+    let instruction = task_dialog_units(&dialog.main_instruction);
+    let content = task_dialog_units(&dialog.content);
+    let footer = task_dialog_units(&dialog.footer);
+    let verification = task_dialog_units(&dialog.verification_text);
+    let expanded = task_dialog_units(&dialog.expanded_information);
+    let expanded_control = task_dialog_units(&dialog.expanded_control_text);
+    let collapsed_control = task_dialog_units(&dialog.collapsed_control_text);
+    let button_units: Vec<Vec<u16>> = dialog.buttons.iter().map(|b| task_dialog_units(&b.text)).collect();
+    let buttons: Vec<TASKDIALOG_BUTTON> = dialog
+        .buttons
+        .iter()
+        .zip(&button_units)
+        .map(|(button, units)| TASKDIALOG_BUTTON {
+            nButtonID: button.id,
+            pszButtonText: task_dialog_str(units),
+        })
+        .collect();
+    let radio_units: Vec<Vec<u16>> = dialog
+        .radio_buttons
+        .iter()
+        .map(|button| task_dialog_units(&button.text))
+        .collect();
+    let radio_buttons: Vec<TASKDIALOG_BUTTON> = dialog
+        .radio_buttons
+        .iter()
+        .zip(&radio_units)
+        .map(|(button, units)| TASKDIALOG_BUTTON {
+            nButtonID: button.id,
+            pszButtonText: task_dialog_str(units),
+        })
+        .collect();
+
+    // TASKDIALOG_FLAGS is i32 in windows-rs.
+    let mut flags = 0i32;
+    if dialog.command_links {
+        flags |= TDF_USE_COMMAND_LINKS.0;
+    }
+    if dialog.no_default_radio_button {
+        flags |= TDF_NO_DEFAULT_RADIO_BUTTON.0;
+    }
+    if dialog.verification_checked {
+        flags |= TDF_VERIFICATION_FLAG_CHECKED.0;
+    }
+    if dialog.expanded_by_default {
+        flags |= TDF_EXPANDED_BY_DEFAULT.0;
+    }
+    if dialog.allow_cancel {
+        flags |= TDF_ALLOW_DIALOG_CANCELLATION.0;
+    }
+    if owner.is_some() {
+        flags |= TDF_POSITION_RELATIVE_TO_WINDOW.0;
+    }
+    let mut hyperlink_id = 0isize;
+    if dialog.on_hyperlink_clicked.is_some() {
+        flags |= TDF_ENABLE_HYPERLINKS.0;
+        hyperlink_id = NEXT_HYPERLINK_ID.with(|next| {
+            let id = next.get() + 1;
+            next.set(id);
+            id
+        });
+        HYPERLINKS.with(|links| links.borrow_mut().insert(hyperlink_id, dialog));
+    }
+
+    let main_icon = match dialog.icon {
+        TaskDialogIcon::NoIcon => windows::core::PCWSTR::null(),
+        TaskDialogIcon::Information => TD_INFORMATION_ICON,
+        TaskDialogIcon::Warning => TD_WARNING_ICON,
+        TaskDialogIcon::Error => TD_ERROR_ICON,
+        TaskDialogIcon::Shield => TD_SHIELD_ICON,
+    };
+
+    let mut config: TASKDIALOGCONFIG = unsafe { std::mem::zeroed() };
+    config.cbSize = std::mem::size_of::<TASKDIALOGCONFIG>() as u32;
+    config.hwndParent = owner
+        .map(|id| HWND(id as *mut _))
+        .unwrap_or(HWND(std::ptr::null_mut()));
+    config.dwFlags = TASKDIALOG_FLAGS(flags);
+    config.dwCommonButtons = TASKDIALOG_COMMON_BUTTON_FLAGS(
+        dialog.common_buttons.0 as i32,
+    );
+    config.pszWindowTitle = task_dialog_str(&title);
+    config.Anonymous1 = TASKDIALOGCONFIG_0 {
+        pszMainIcon: main_icon,
+    };
+    config.pszMainInstruction = task_dialog_str(&instruction);
+    config.pszContent = task_dialog_str(&content);
+    config.cButtons = buttons.len() as u32;
+    config.pButtons = if buttons.is_empty() {
+        std::ptr::null()
+    } else {
+        buttons.as_ptr()
+    };
+    config.nDefaultButton = dialog.default_button;
+    config.cRadioButtons = radio_buttons.len() as u32;
+    config.pRadioButtons = if radio_buttons.is_empty() {
+        std::ptr::null()
+    } else {
+        radio_buttons.as_ptr()
+    };
+    config.nDefaultRadioButton = dialog.default_radio_button;
+    config.pszVerificationText = task_dialog_str(&verification);
+    config.pszExpandedInformation = task_dialog_str(&expanded);
+    config.pszExpandedControlText = task_dialog_str(&expanded_control);
+    config.pszCollapsedControlText = task_dialog_str(&collapsed_control);
+    config.pszFooter = task_dialog_str(&footer);
+    if dialog.on_hyperlink_clicked.is_some() {
+        config.pfCallback = Some(task_dialog_callback);
+        config.lpCallbackData = hyperlink_id;
+    }
+
+    let mut button = 0i32;
+    let mut radio = 0i32;
+    let mut verification_checked = BOOL(0);
+    let result = unsafe {
+        TaskDialogIndirect(
+            &config,
+            Some(std::ptr::from_mut(&mut button)),
+            Some(std::ptr::from_mut(&mut radio)),
+            Some(std::ptr::from_mut(&mut verification_checked)),
+        )
+    };
+    if dialog.on_hyperlink_clicked.is_some() {
+        HYPERLINKS.with(|links| links.borrow_mut().remove(&hyperlink_id));
+    }
+    result.map_err(|error| Error::Platform(format!("TaskDialogIndirect: {error}")))?;
+    Ok(TaskDialogResult {
+        button,
+        radio_button: radio,
+        verification_checked: verification_checked.as_bool(),
+    })
 }
 
 pub(crate) fn register_hotkey(

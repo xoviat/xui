@@ -79,6 +79,7 @@ pub mod platform;
 mod dialog;
 mod drives;
 mod hotkey;
+mod taskdialog;
 mod shell;
 mod error;
 mod event;
@@ -103,6 +104,9 @@ pub use accessibility::{AccLiveSetting, AccRole, AccState};
 pub use binding::{Binding, Computed, DataBinder, Observable, Property};
 pub use application::{Application, WakeHandle};
 pub use hotkey::{GlobalHotkey, Modifiers};
+pub use taskdialog::{
+    TaskDialog, TaskDialogButton, TaskDialogCommonButtons, TaskDialogIcon, TaskDialogResult,
+};
 pub use timer::TimerId;
 pub use bitmap::Bitmap;
 pub use brush::{Background, GradientBrush, GradientStop, GradientTriangle, GradientVertex};
