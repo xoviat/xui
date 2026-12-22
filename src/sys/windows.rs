@@ -79,10 +79,16 @@ use windows::Win32::UI::Shell::{
     IFileOperation, IFileOperationProgressSink, IShellItem, SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC,
     SHCreateItemFromParsingName, ShellExecuteExW, SHELLEXECUTEINFOW, SIGDN_FILESYSPATH,
 };
-use windows::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, GetFocus, IsWindowEnabled, SetFocus, VK_RETURN};
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    EnableWindow, GetFocus, HOT_KEY_MODIFIERS, IsWindowEnabled, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT,
+    MOD_SHIFT, MOD_WIN, RegisterHotKey, SetFocus, UnregisterHotKey, VK_RETURN,
+};
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::Win32::UI::WindowsAndMessaging::{WM_DRAWITEM, WM_MEASUREITEM, WM_SETFOCUS};
 use windows::core::{BOOL, HRESULT, PCWSTR, PWSTR, w};
+
+use crate::hotkey::Modifiers;
+use windows::Win32::System::Threading::GetCurrentThreadId;
 
 use super::{Measure, lookup};
 use crate::accessibility::{AccRole, AccState};
@@ -1141,6 +1147,12 @@ fn dispatch_form(core: &Rc<Core>, msg: u32, wp: usize, lp: isize) -> Option<isiz
             if !keep {
                 stop_timer(core.id, timer);
             }
+            Some(0)
+        }
+        WM_HOTKEY => {
+            // The id is the hotkey's; a stale one (window gone,
+            // id reused) simply does not match.
+            crate::hotkey::fire(core.id, core.generation, wp as u32);
             Some(0)
         }
 
@@ -3328,6 +3340,66 @@ fn open_or_save(
             }
         };
         Ok((paths, filter_index))
+    }
+}
+
+pub(crate) fn register_hotkey(
+    window: NativeId,
+    id: u32,
+    modifiers: u8,
+    key: u16,
+    repeat: bool,
+) -> Result<()> {
+    unsafe {
+        // walk: registration must happen on the owner window's
+        // thread — Windows posts WM_HOTKEY to the thread that
+        // registered the hotkey.
+        let owner_thread = GetWindowThreadProcessId(HWND(window as *mut _), None);
+        if owner_thread != GetCurrentThreadId() {
+            return Err(Error::Invalid(
+                "GlobalHotkey must be registered on the owner window's thread".into(),
+            ));
+        }
+        let mut flags = 0u32;
+        if modifiers & Modifiers::ALT.0 != 0 {
+            flags |= MOD_ALT.0;
+        }
+        if modifiers & Modifiers::CONTROL.0 != 0 {
+            flags |= MOD_CONTROL.0;
+        }
+        if modifiers & Modifiers::SHIFT.0 != 0 {
+            flags |= MOD_SHIFT.0;
+        }
+        if modifiers & Modifiers::WIN.0 != 0 {
+            flags |= MOD_WIN.0;
+        }
+        if !repeat {
+            flags |= MOD_NOREPEAT.0;
+        }
+        RegisterHotKey(
+            Some(HWND(window as *mut _)),
+            id as i32,
+            HOT_KEY_MODIFIERS(flags),
+            key as u32,
+        )
+        .map_err(|error| {
+            // HRESULT_FROM_WIN32(ERROR_HOTKEY_ALREADY_REGISTERED).
+            if error.code() == HRESULT(0x8007_0581u32 as i32) {
+                Error::Platform(
+                    "the key combination is already registered, by this or another program"
+                        .into(),
+                )
+            } else {
+                Error::Platform(format!("RegisterHotKey: {error}"))
+            }
+        })?;
+    }
+    Ok(())
+}
+
+pub(crate) fn unregister_hotkey(window: NativeId, id: u32) {
+    unsafe {
+        let _ = UnregisterHotKey(Some(HWND(window as *mut _)), id as i32);
     }
 }
 

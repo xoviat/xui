@@ -867,6 +867,18 @@ pub(crate) fn msg_box(
     Err(Error::Unsupported("msg_box"))
 }
 
+pub(crate) fn register_hotkey(
+    _window: NativeId,
+    _id: u32,
+    _modifiers: u8,
+    _key: u16,
+    _repeat: bool,
+) -> Result<()> {
+    Err(Error::Unsupported("GlobalHotkey"))
+}
+
+pub(crate) fn unregister_hotkey(_window: NativeId, _id: u32) {}
+
 pub(crate) fn set_owner(_id: NativeId, _owner: Option<NativeId>) -> Result<()> {
     Err(Error::Unsupported("set_owner"))
 }

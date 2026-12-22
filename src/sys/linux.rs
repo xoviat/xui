@@ -2308,6 +2308,21 @@ type DialogAnswer = std::result::Result<Vec<std::path::PathBuf>, glib::Error>;
 /// answered through its callback while the main context spins.
 /// The filter index has no GTK counterpart and round-trips
 /// unchanged.
+pub(crate) fn register_hotkey(
+    _window: NativeId,
+    _id: u32,
+    _modifiers: u8,
+    _key: u16,
+    _repeat: bool,
+) -> Result<()> {
+    // walk's GlobalHotkey is behind a windows build tag; a
+    // global grab needs compositor-specific code X11 and
+    // Wayland do not share.
+    Err(Error::Unsupported("GlobalHotkey"))
+}
+
+pub(crate) fn unregister_hotkey(_window: NativeId, _id: u32) {}
+
 pub(crate) fn set_owner(id: NativeId, owner: Option<NativeId>) -> Result<()> {
     // walk's FormBase::SetOwner: the owner link is GTK's
     // transient parent — what keeps the owned window above its
