@@ -2558,7 +2558,7 @@ checksum = "ea6fc2961e4ef194dcbfe56bb845534d0dc8098940c7e5c012a258bfec6701bd"
 
 [[package]]
 name = "xui-toolkit"
-version = "0.2.0"
+version = "0.1.3"
 dependencies = [
  "arboard",
  "gdk4-wayland",
